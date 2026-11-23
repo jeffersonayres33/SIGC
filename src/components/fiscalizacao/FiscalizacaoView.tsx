@@ -1,10 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { TabletAppView } from './TabletAppView';
 import { TermosInspecaoView } from './TermosInspecaoView';
+import { PerfilAssistenciaView } from './PerfilAssistenciaView';
+
+export type FiscalizacaoSubTab = 'eletronica' | 'termo_inspecao' | 'perfil_assistencia';
 
 interface FiscalizacaoViewProps {
-  initialTab?: 'eletronica' | 'termo_inspecao';
-  onTabChange?: (tab: 'eletronica' | 'termo_inspecao') => void;
+  initialTab?: FiscalizacaoSubTab;
+  onTabChange?: (tab: FiscalizacaoSubTab) => void;
   onExitFiscalizacao?: () => void;
   isTopBarHidden?: boolean;
   onToggleTopBar?: () => void;
@@ -17,7 +20,7 @@ export const FiscalizacaoView: React.FC<FiscalizacaoViewProps> = ({
   isTopBarHidden,
   onToggleTopBar
 }) => {
-  const [activeSubTab, setActiveSubTab] = useState<'eletronica' | 'termo_inspecao'>(initialTab);
+  const [activeSubTab, setActiveSubTab] = useState<FiscalizacaoSubTab>(initialTab);
 
   useEffect(() => {
     if (initialTab) {
@@ -25,7 +28,7 @@ export const FiscalizacaoView: React.FC<FiscalizacaoViewProps> = ({
     }
   }, [initialTab]);
 
-  const handleTabSelect = (tab: 'eletronica' | 'termo_inspecao') => {
+  const handleTabSelect = (tab: FiscalizacaoSubTab) => {
     setActiveSubTab(tab);
     if (onTabChange) {
       onTabChange(tab);
@@ -41,7 +44,16 @@ export const FiscalizacaoView: React.FC<FiscalizacaoViewProps> = ({
     );
   }
 
-  // 2. Sub-seção: Fiscalização Eletrônica (Tablet App de Campo)
+  // 2. Sub-seção: Perfil de Assistência Farmacêutica
+  if (activeSubTab === 'perfil_assistencia') {
+    return (
+      <div className="relative animate-in fade-in duration-150">
+        <PerfilAssistenciaView />
+      </div>
+    );
+  }
+
+  // 3. Sub-seção: Fiscalização Eletrônica (Tablet App de Campo)
   return (
     <div className="relative animate-in fade-in duration-150">
       <TabletAppView 

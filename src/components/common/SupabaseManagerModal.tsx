@@ -358,7 +358,8 @@ const TABLES_LIST = [
   { name: 'website_config', label: 'Configurações do WebSITE', desc: 'Logo institucional, paginação de notícias por página e menus dinâmicos com links.' },
   { name: 'website_noticias', label: 'Notícias do WebSITE', desc: 'Publicações, comunicados, categorias e destaques exibidos no site público.' },
   { name: 'website_banners', label: 'Banners do WebSITE', desc: 'Banners rotativos, imagens de capa, legendas e botões de ação do site.' },
-  { name: 'transparencia_documentos', label: 'Portal Transparência', desc: 'Balanços patrimoniais, orçamentários, relatórios de gestão e arquivos públicos originais.' }
+  { name: 'transparencia_documentos', label: 'Portal Transparência', desc: 'Balanços patrimoniais, orçamentários, relatórios de gestão e arquivos públicos originais.' },
+  { name: 'perfis_assistencia_farmaceutica', label: 'Perfil de Assistência Farmacêutica', desc: 'Histórico de avaliações de percentual de presença e classificação em Perfis 1 a 5.' }
 ];
 
 const SQL_SCHEMA_SNIPPET = `-- ==============================================================================
@@ -378,7 +379,8 @@ DECLARE
         'processos_cobranca', 'termos_fiscalizacao', 'protocolos_processos',
         'formularios_dinamicos', 'respostas_formularios', 'historico_vinculos_profissionais',
         'historico_auditoria', 'funcionarios', 'perfis_permissoes_usuario',
-        'website_config', 'website_noticias', 'website_banners', 'transparencia_documentos'
+        'website_config', 'website_noticias', 'website_banners', 'transparencia_documentos',
+        'perfis_assistencia_farmaceutica'
     ];
 BEGIN
     FOR pol IN SELECT tablename, policyname FROM pg_policies WHERE schemaname = 'public' AND tablename = ANY(target_tables) LOOP
@@ -442,6 +444,8 @@ ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS protocolo_regras_core
 ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS protocolo_mostrar_legenda_dias BOOLEAN DEFAULT TRUE;
 ALTER TABLE public.cadastros_basicos ADD COLUMN IF NOT EXISTS zona_obrigatoria BOOLEAN DEFAULT FALSE;
 ALTER TABLE public.empresas ADD COLUMN IF NOT EXISTS zona VARCHAR(100);
+ALTER TABLE public.termos_fiscalizacao ADD COLUMN IF NOT EXISTS incluir_perfil_no_termo BOOLEAN DEFAULT FALSE;
+ALTER TABLE public.termos_fiscalizacao ADD COLUMN IF NOT EXISTS perfil_assistencia_resumo VARCHAR(255);
 
 -- Novas Tabelas: Módulo WebSITE e Portal Transparência:
 CREATE TABLE IF NOT EXISTS public.website_config (
@@ -508,10 +512,34 @@ CREATE TABLE IF NOT EXISTS public.transparencia_documentos (
     updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS public.perfis_assistencia_farmaceutica (
+    id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+    empresa_id TEXT NOT NULL,
+    empresa_inscricao VARCHAR(50),
+    empresa_nome VARCHAR(255) NOT NULL,
+    cnpj VARCHAR(30) NOT NULL,
+    periodo_label VARCHAR(120) NOT NULL DEFAULT 'Últimos 24 meses',
+    periodo_meses INTEGER,
+    data_inicio VARCHAR(30),
+    data_fim VARCHAR(30),
+    total_inspecoes INTEGER NOT NULL DEFAULT 0,
+    qtd_presente INTEGER NOT NULL DEFAULT 0,
+    qtd_ausente INTEGER NOT NULL DEFAULT 0,
+    qtd_outros INTEGER NOT NULL DEFAULT 0,
+    percentual_presenca NUMERIC(5,2) NOT NULL DEFAULT 0,
+    perfil_numero INTEGER NOT NULL,
+    perfil_titulo VARCHAR(150) NOT NULL,
+    condicao_empresa VARCHAR(50) DEFAULT 'Regular',
+    calculado_por VARCHAR(150) DEFAULT 'SISTEMA',
+    calculado_em TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
+    updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
 DO $$
 DECLARE
     tbl text;
-    tables text[] := ARRAY['website_config', 'website_noticias', 'website_banners', 'transparencia_documentos'];
+    tables text[] := ARRAY['website_config', 'website_noticias', 'website_banners', 'transparencia_documentos', 'perfis_assistencia_farmaceutica'];
 BEGIN
     FOREACH tbl IN ARRAY tables LOOP
         EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY;', tbl);

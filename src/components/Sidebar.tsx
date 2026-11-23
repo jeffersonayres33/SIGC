@@ -463,6 +463,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <FileText className="w-3.5 h-3.5 text-blue-600" />
                     <span>Termos de Inspeção/ Visita</span>
                   </button>
+
+                  <button
+                    onClick={() => handleSelect('fiscalizacao', 'perfil_assistencia')}
+                    className={`w-full flex items-center space-x-2 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                      activeSection === 'fiscalizacao' && activeSubTab === 'perfil_assistencia'
+                        ? 'bg-emerald-50 text-emerald-800 font-bold border-l-2 border-emerald-500'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>Perfil de Assistência</span>
+                  </button>
                 </div>
               )}
             </div>

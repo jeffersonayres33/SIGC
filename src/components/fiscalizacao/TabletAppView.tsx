@@ -56,6 +56,7 @@ import { printTermoFiscalizacao } from '../../utils/printTermoFiscalizacao';
 import { ModalEnviarTermoEmail } from './ModalEnviarTermoEmail';
 import { ModalEditarTermoFiscalizacao } from './ModalEditarTermoFiscalizacao';
 import { SIGCON_LOGO } from '../../constants/assets';
+import { calcularPerfilAssistencia, getPerfilStyleMeta } from '../../utils/perfilAssistencia';
 
 interface TabletAppViewProps {
   onSwitchToWebAdmin?: () => void;
@@ -173,6 +174,7 @@ export const TabletAppView: React.FC<TabletAppViewProps> = ({
   const [rtPresenteMomentoNome, setRtPresenteMomentoNome] = useState('');
   const [observacaoFiscais, setObservacaoFiscais] = useState('');
   const [outrasObservacoesGerais, setOutrasObservacoesGerais] = useState('');
+  const [incluirPerfilNoTermo, setIncluirPerfilNoTermo] = useState(false);
 
   // Notificação (Screen 4)
   const [notificacaoAtiva, setNotificacaoAtiva] = useState(false);
@@ -998,6 +1000,11 @@ export const TabletAppView: React.FC<TabletAppViewProps> = ({
       rtPresenteMomentoNome: rtPresenteMomentoNome || undefined,
       observacao: observacaoFiscais || undefined,
       outrasObservacoesGerais: observacaoFiscais || outrasObservacoesGerais || undefined,
+      incluirPerfilNoTermo,
+      perfilAssistenciaResumo:
+        incluirPerfilNoTermo && perfilAssistenciaEmpresa && perfilAssistenciaMeta
+          ? `${perfilAssistenciaMeta.label}, ${perfilAssistenciaEmpresa.percentualPresenca}% de presença nos últimos 24 meses`
+          : undefined,
 
       // Notificação
       notificacaoAtiva,
@@ -1069,6 +1076,7 @@ export const TabletAppView: React.FC<TabletAppViewProps> = ({
     setIntimacaoAtiva(false);
     setNumeroIntimacao('');
     setObservacaoFiscais('');
+    setIncluirPerfilNoTermo(false);
     setAtendenteInscricao('');
     setAutuacaoAtiva(false);
     setAutuacaoAusente(false);
@@ -1122,6 +1130,13 @@ export const TabletAppView: React.FC<TabletAppViewProps> = ({
         return bIdTs - aIdTs;
       })
     : [];
+
+  const perfilAssistenciaEmpresa = selectedEmpresa
+    ? calcularPerfilAssistencia(selectedEmpresa, allTermos, { meses: 24 })
+    : null;
+  const perfilAssistenciaMeta = perfilAssistenciaEmpresa
+    ? getPerfilStyleMeta(perfilAssistenciaEmpresa.perfil)
+    : null;
 
   const ultimoTermoId = termosDaEmpresa.length > 0 ? termosDaEmpresa[0].id : null;
 
@@ -1898,6 +1913,50 @@ export const TabletAppView: React.FC<TabletAppViewProps> = ({
                   </div>
                 </div>
 
+                {/* Perfil de Assistência Farmacêutica (Últimos 24 Meses) */}
+                {perfilAssistenciaEmpresa && perfilAssistenciaMeta && (
+                  <div className={`rounded-2xl border p-5 shadow-2xs ${perfilAssistenciaMeta.cardClass}`}>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <h2 className="text-xs font-bold uppercase tracking-wider flex items-center text-slate-700">
+                          <ShieldCheck className="w-4 h-4 mr-1.5 text-emerald-600" />
+                          Perfil de Assistência Farmacêutica (Últimos 24 Meses)
+                        </h2>
+                        <div className="flex flex-wrap items-center gap-2 mt-2">
+                          <span className={`px-2.5 py-0.5 rounded-lg text-xs font-black border ${perfilAssistenciaMeta.badgeClass}`}>
+                            {perfilAssistenciaMeta.label}
+                          </span>
+                          <span className="text-xs font-bold text-slate-800">
+                            {perfilAssistenciaMeta.criterio}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-600 mt-1.5">
+                          {perfilAssistenciaEmpresa.perfilDescricao}
+                        </p>
+                      </div>
+
+                      <div className="bg-white/80 rounded-xl border border-slate-200/80 px-4 py-2.5 text-left sm:text-right shrink-0">
+                        <span className="text-[10px] font-bold uppercase text-slate-500 block">
+                          Percentual de Presença
+                        </span>
+                        <span className={`text-2xl font-black ${perfilAssistenciaMeta.accentText}`}>
+                          {perfilAssistenciaEmpresa.percentualPresenca}%
+                        </span>
+                        <span className="text-[10px] text-slate-500 block">
+                          {perfilAssistenciaEmpresa.presentes} presente(s) • {perfilAssistenciaEmpresa.ausentes} ausente(s) • {perfilAssistenciaEmpresa.totalInspecoes} termo(s)
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="w-full h-2 bg-white/80 rounded-full overflow-hidden mt-3 border border-slate-200/60">
+                      <div
+                        className={`h-full rounded-full transition-all ${perfilAssistenciaMeta.barClass}`}
+                        style={{ width: `${Math.min(100, Math.max(0, perfilAssistenciaEmpresa.percentualPresenca))}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
                 {/* Horário de Funcionamento do Estabelecimento (Photo 12) */}
                 <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
                   <h2 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3 flex items-center">
@@ -2230,6 +2289,16 @@ export const TabletAppView: React.FC<TabletAppViewProps> = ({
                   <h1 className="text-base sm:text-lg font-black text-slate-900 mt-0.5 break-words">
                     {selectedEmpresa.nomeFantasia}
                   </h1>
+                  {perfilAssistenciaEmpresa && perfilAssistenciaMeta && (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                      <span className={`px-2 py-0.5 rounded-md text-[10px] font-black border ${perfilAssistenciaMeta.badgeClass}`}>
+                        {perfilAssistenciaMeta.label} • {perfilAssistenciaEmpresa.percentualPresenca}% de presença
+                      </span>
+                      <span className="text-[11px] text-slate-500 font-medium">
+                        Últimos 24 meses: {perfilAssistenciaEmpresa.presentes} presente(s) / {perfilAssistenciaEmpresa.ausentes} ausente(s) ({perfilAssistenciaEmpresa.totalInspecoes} inspeção(ões))
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -2425,6 +2494,33 @@ export const TabletAppView: React.FC<TabletAppViewProps> = ({
                   className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 font-normal leading-relaxed"
                 />
               </div>
+
+              {/* CAMPO: Incluir perfil no termo de inspeção */}
+              {perfilAssistenciaEmpresa && perfilAssistenciaMeta && (
+                <div className={`p-3.5 rounded-xl border transition-colors ${
+                  incluirPerfilNoTermo ? 'bg-emerald-50/70 border-emerald-300' : 'bg-slate-50 border-slate-200'
+                }`}>
+                  <label className="flex items-start space-x-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={incluirPerfilNoTermo}
+                      onChange={(e) => setIncluirPerfilNoTermo(e.target.checked)}
+                      className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                    />
+                    <div className="text-xs">
+                      <span className="font-bold text-slate-900 block">
+                        Incluir perfil no termo de inspeção
+                      </span>
+                      <span className="text-[11px] text-slate-600 block mt-0.5">
+                        Texto que constará no termo gerado:{' '}
+                        <strong className="text-slate-800">
+                          {perfilAssistenciaMeta.label}, {perfilAssistenciaEmpresa.percentualPresenca}% de presença nos últimos 24 meses
+                        </strong>
+                      </span>
+                    </div>
+                  </label>
+                </div>
+              )}
             </div>
 
             {/* SEÇÃO 2: NOTIFICAÇÃO (Renomeado de NOTIFICAÇÃO FISCAL REGULATÓRIA) */}
@@ -3542,6 +3638,11 @@ export const TabletAppView: React.FC<TabletAppViewProps> = ({
                             </span>
                           )}
                         </div>
+                        {selectedTermoParaVisualizar.incluirPerfilNoTermo && selectedTermoParaVisualizar.perfilAssistenciaResumo && (
+                          <div className="pt-2 border-t border-slate-100 text-xs text-slate-800">
+                            <strong>Perfil de Assistência:</strong> {selectedTermoParaVisualizar.perfilAssistenciaResumo}
+                          </div>
+                        )}
                       </div>
 
                       {/* Relato Fiscal / Observações */}

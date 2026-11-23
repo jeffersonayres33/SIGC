@@ -509,6 +509,51 @@ export interface TermoFiscalizacao {
   assinaturaEstabelecimento?: string;
   assinaturaEstabelecimentoDataHora?: string;
   observacaoRecusa?: string;
+
+  // Perfil de Assistência incluído opcionalmente no termo
+  incluirPerfilNoTermo?: boolean;
+  perfilAssistenciaResumo?: string;
+}
+
+export type PerfilAssistenciaNumero = 1 | 2 | 3 | 4 | 5;
+
+export interface PerfilAssistenciaResultado {
+  empresaId: string;
+  perfil: PerfilAssistenciaNumero;
+  perfilTitulo: string;
+  perfilDescricao: string;
+  percentualPresenca: number;
+  totalInspecoes: number;
+  presentes: number;
+  ausentes: number;
+  outros: number;
+  ehIrregularOuIlegal: boolean;
+  periodoLabel: string;
+  dataInicioIso: string | null;
+  dataFimIso: string | null;
+  termosNoPeriodo: TermoFiscalizacao[];
+}
+
+export interface PerfilAssistenciaSnapshot {
+  id: string;
+  empresaId: string;
+  empresaInscricao?: string;
+  empresaNome: string;
+  cnpj: string;
+  periodoLabel: string;
+  periodoMeses?: number | null;
+  dataInicio?: string;
+  dataFim?: string;
+  totalInspecoes: number;
+  qtdPresente: number;
+  qtdAusente: number;
+  qtdOutros: number;
+  percentualPresenca: number;
+  perfilNumero: PerfilAssistenciaNumero;
+  perfilTitulo: string;
+  condicaoEmpresa: string;
+  calculadoPor: string;
+  calculadoEm: string;
 }
 
 export interface RelatorioFiltro {

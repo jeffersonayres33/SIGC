@@ -1148,6 +1148,11 @@ export const TermosInspecaoView: React.FC = () => {
                   <div><strong>Situação do RT:</strong> {selectedTermoForDetails.presencaRT || selectedTermoForDetails.rtSituacao === 'Presente' ? '✅ Presente' : '⚠️ Ausente'}</div>
                   <div><strong>Quem Atendeu:</strong> {selectedTermoForDetails.atendenteNome || selectedTermoForDetails.nomeSignatarioNotificado || 'Responsável'}</div>
                   <div><strong>Cargo do Atendente:</strong> {selectedTermoForDetails.atendenteCargo || selectedTermoForDetails.cargoSignatarioNotificado || '---'}</div>
+                  {selectedTermoForDetails.incluirPerfilNoTermo && selectedTermoForDetails.perfilAssistenciaResumo && (
+                    <div className="sm:col-span-2">
+                      <strong>Perfil de Assistência:</strong> {selectedTermoForDetails.perfilAssistenciaResumo}
+                    </div>
+                  )}
                   {selectedTermoForDetails.observacao && (
                     <div className="sm:col-span-2 mt-2 pt-2 border-t border-slate-200">
                       <strong className="block text-slate-800 font-bold mb-1">Relato Fiscal:</strong>

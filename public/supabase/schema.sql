@@ -663,6 +663,8 @@ ALTER TABLE public.termos_fiscalizacao ADD COLUMN IF NOT EXISTS foto_evidencias 
 ALTER TABLE public.termos_fiscalizacao ADD COLUMN IF NOT EXISTS sincronizado BOOLEAN DEFAULT TRUE;
 ALTER TABLE public.termos_fiscalizacao ADD COLUMN IF NOT EXISTS data_edicao VARCHAR(50);
 ALTER TABLE public.termos_fiscalizacao ADD COLUMN IF NOT EXISTS editado_por VARCHAR(255);
+ALTER TABLE public.termos_fiscalizacao ADD COLUMN IF NOT EXISTS incluir_perfil_no_termo BOOLEAN DEFAULT FALSE;
+ALTER TABLE public.termos_fiscalizacao ADD COLUMN IF NOT EXISTS perfil_assistencia_resumo VARCHAR(255);
 
 CREATE INDEX IF NOT EXISTS idx_termos_numero ON public.termos_fiscalizacao(numero_termo);
 CREATE INDEX IF NOT EXISTS idx_termos_status ON public.termos_fiscalizacao(status);
@@ -1135,6 +1137,46 @@ CREATE INDEX IF NOT EXISTS idx_transparencia_categoria ON public.transparencia_d
 CREATE INDEX IF NOT EXISTS idx_transparencia_publicado ON public.transparencia_documentos(publicado);
 
 -- ------------------------------------------------------------------------------
+-- 15.B PERFIL DE ASSISTÊNCIA FARMACÊUTICA (HISTÓRICO DE AVALIAÇÕES E SNAPSHOTS)
+-- ------------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.perfis_assistencia_farmaceutica (
+    id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+    empresa_id TEXT NOT NULL,
+    empresa_inscricao VARCHAR(50),
+    empresa_nome VARCHAR(255) NOT NULL,
+    cnpj VARCHAR(30) NOT NULL,
+    periodo_label VARCHAR(120) NOT NULL DEFAULT 'Últimos 24 meses',
+    periodo_meses INTEGER,
+    data_inicio VARCHAR(30),
+    data_fim VARCHAR(30),
+    total_inspecoes INTEGER NOT NULL DEFAULT 0,
+    qtd_presente INTEGER NOT NULL DEFAULT 0,
+    qtd_ausente INTEGER NOT NULL DEFAULT 0,
+    qtd_outros INTEGER NOT NULL DEFAULT 0,
+    percentual_presenca NUMERIC(5,2) NOT NULL DEFAULT 0,
+    perfil_numero INTEGER NOT NULL,
+    perfil_titulo VARCHAR(150) NOT NULL,
+    condicao_empresa VARCHAR(50) DEFAULT 'Regular',
+    calculado_por VARCHAR(150) DEFAULT 'SISTEMA',
+    calculado_em TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
+    updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+ALTER TABLE public.perfis_assistencia_farmaceutica ADD COLUMN IF NOT EXISTS empresa_inscricao VARCHAR(50);
+ALTER TABLE public.perfis_assistencia_farmaceutica ADD COLUMN IF NOT EXISTS periodo_meses INTEGER;
+ALTER TABLE public.perfis_assistencia_farmaceutica ADD COLUMN IF NOT EXISTS data_inicio VARCHAR(30);
+ALTER TABLE public.perfis_assistencia_farmaceutica ADD COLUMN IF NOT EXISTS data_fim VARCHAR(30);
+ALTER TABLE public.perfis_assistencia_farmaceutica ADD COLUMN IF NOT EXISTS qtd_outros INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE public.perfis_assistencia_farmaceutica ADD COLUMN IF NOT EXISTS condicao_empresa VARCHAR(50) DEFAULT 'Regular';
+ALTER TABLE public.perfis_assistencia_farmaceutica ADD COLUMN IF NOT EXISTS calculado_por VARCHAR(150) DEFAULT 'SISTEMA';
+ALTER TABLE public.perfis_assistencia_farmaceutica ADD COLUMN IF NOT EXISTS calculado_em TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_perfis_assistencia_empresa_id ON public.perfis_assistencia_farmaceutica(empresa_id);
+CREATE INDEX IF NOT EXISTS idx_perfis_assistencia_perfil_num ON public.perfis_assistencia_farmaceutica(perfil_numero);
+CREATE INDEX IF NOT EXISTS idx_perfis_assistencia_percentual ON public.perfis_assistencia_farmaceutica(percentual_presenca);
+
+-- ------------------------------------------------------------------------------
 -- 16. TRIGGERS DE ATUALIZAÇÃO E ROW LEVEL SECURITY (RLS) 100% IDEMPOTENTE
 -- ------------------------------------------------------------------------------
 DO $$
@@ -1146,7 +1188,8 @@ DECLARE
         'processos_cobranca', 'termos_fiscalizacao', 'protocolos_processos',
         'formularios_dinamicos', 'respostas_formularios', 'historico_vinculos_profissionais',
         'historico_auditoria', 'funcionarios', 'perfis_permissoes_usuario',
-        'website_config', 'website_noticias', 'website_banners', 'transparencia_documentos'
+        'website_config', 'website_noticias', 'website_banners', 'transparencia_documentos',
+        'perfis_assistencia_farmaceutica'
     ];
 BEGIN
     FOREACH tbl IN ARRAY tables

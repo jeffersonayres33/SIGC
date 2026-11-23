@@ -7,7 +7,7 @@ import { EmpresasView } from './components/cadastros/EmpresasView';
 import { CadastrosBasicosView } from './components/cadastros/CadastrosBasicosView';
 import { FinanceiroView } from './components/financeiro/FinanceiroView';
 import { JuridicoView } from './components/juridico/JuridicoView';
-import { FiscalizacaoView } from './components/fiscalizacao/FiscalizacaoView';
+import { FiscalizacaoView, FiscalizacaoSubTab } from './components/fiscalizacao/FiscalizacaoView';
 import { RelatoriosView } from './components/relatorios/RelatoriosView';
 import { FormulariosView } from './components/formularios/FormulariosView';
 import { ProtocolosView } from './components/protocolos/ProtocolosView';
@@ -44,7 +44,7 @@ export default function App() {
   const [activeSection, setActiveSection] = useState<MainSection>(() => getDefaultAllowedSection(storageService.getCurrentAuthUser(), storageService.getCurrentAuthUser()?.role));
   const [configTab, setConfigTab] = useState<ConfigTab>('geral');
   const [cadastrosBasicosGroup, setCadastrosBasicosGroup] = useState<'PROFISSIONAIS' | 'EMPRESAS' | 'PROTOCOLOS' | 'FUNCIONARIOS' | 'ADMIN'>('PROFISSIONAIS');
-  const [fiscalizacaoSubTab, setFiscalizacaoSubTab] = useState<'eletronica' | 'termo_inspecao'>('eletronica');
+  const [fiscalizacaoSubTab, setFiscalizacaoSubTab] = useState<FiscalizacaoSubTab>('eletronica');
   const [websiteSubTab, setWebsiteSubTab] = useState<WebsiteSubTab>('noticias');
   const [currentUserRole, setCurrentUserRole] = useState<UserRole>(() => {
     const saved = storageService.getCurrentAuthUser();
@@ -246,7 +246,7 @@ export default function App() {
               setCadastrosBasicosGroup(subTab as any);
             }
             if (section === 'fiscalizacao' && subTab) {
-              setFiscalizacaoSubTab(subTab as 'eletronica' | 'termo_inspecao');
+              setFiscalizacaoSubTab(subTab as FiscalizacaoSubTab);
             }
             if (section === 'website') {
               setWebsiteSubTab((subTab as WebsiteSubTab) || 'noticias');

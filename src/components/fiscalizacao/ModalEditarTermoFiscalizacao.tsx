@@ -12,6 +12,7 @@ import {
 import { TermoFiscalizacao } from '../../types';
 import { storageService } from '../../services/storageService';
 import { toastService } from '../../services/toastService';
+import { calcularPerfilAssistencia, getPerfilStyleMeta } from '../../utils/perfilAssistencia';
 
 interface ModalEditarTermoFiscalizacaoProps {
   termo: TermoFiscalizacao | null;
@@ -66,6 +67,8 @@ export const ModalEditarTermoFiscalizacao: React.FC<ModalEditarTermoFiscalizacao
   const [atendenteNome, setAtendenteNome] = useState('');
   const [atendenteCargo, setAtendenteCargo] = useState('');
   const [observacao, setObservacao] = useState('');
+  const [incluirPerfilNoTermo, setIncluirPerfilNoTermo] = useState(false);
+  const [perfilAssistenciaResumo, setPerfilAssistenciaResumo] = useState('');
 
   // Notificação
   const [notificacaoAtiva, setNotificacaoAtiva] = useState(false);
@@ -123,6 +126,8 @@ export const ModalEditarTermoFiscalizacao: React.FC<ModalEditarTermoFiscalizacao
     setAtendenteNome(termo.atendenteNome || termo.nomeSignatarioNotificado || '');
     setAtendenteCargo(termo.atendenteCargo || termo.cargoSignatarioNotificado || '');
     setObservacao(termo.observacao || termo.outrasObservacoesGerais || '');
+    setIncluirPerfilNoTermo(Boolean(termo.incluirPerfilNoTermo));
+    setPerfilAssistenciaResumo(termo.perfilAssistenciaResumo || '');
 
     setNotificacaoAtiva(Boolean(termo.notificacaoAtiva));
     setNumeroNotificacao(termo.numeroNotificacao || '');
@@ -296,6 +301,8 @@ export const ModalEditarTermoFiscalizacao: React.FC<ModalEditarTermoFiscalizacao
       atendenteCargo: atendenteCargo.trim() || termo.atendenteCargo,
       observacao: observacao.trim() || undefined,
       outrasObservacoesGerais: observacao.trim() || undefined,
+      incluirPerfilNoTermo,
+      perfilAssistenciaResumo: incluirPerfilNoTermo ? (perfilAssistenciaResumo.trim() || undefined) : undefined,
       notificacaoAtiva,
       numeroNotificacao: finalNumNotif,
       notificacaoTexto: finalTextoNotif,
@@ -539,6 +546,35 @@ export const ModalEditarTermoFiscalizacao: React.FC<ModalEditarTermoFiscalizacao
                   onChange={(e) => setAtendenteCargo(e.target.value)}
                   className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-slate-800"
                 />
+              </div>
+              <div className="sm:col-span-2 pt-1">
+                <label className="flex items-start space-x-2.5 p-3 rounded-lg border border-slate-200 bg-white cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={incluirPerfilNoTermo}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setIncluirPerfilNoTermo(checked);
+                      if (checked && !perfilAssistenciaResumo.trim()) {
+                        const emp = storageService.getEmpresas().find(em => em.id === termo.empresaId);
+                        if (emp) {
+                          const res = calcularPerfilAssistencia(emp, storageService.getTermosFiscalizacao(), { meses: 24 });
+                          const meta = getPerfilStyleMeta(res.perfil);
+                          setPerfilAssistenciaResumo(`${meta.label}, ${res.percentualPresenca}% de presença nos últimos 24 meses`);
+                        }
+                      }
+                    }}
+                    className="mt-0.5 rounded border-slate-300 text-emerald-600"
+                  />
+                  <div>
+                    <span className="font-bold text-slate-800 block">Incluir perfil no termo de inspeção</span>
+                    {incluirPerfilNoTermo && perfilAssistenciaResumo && (
+                      <span className="text-[11px] text-emerald-700 font-semibold block mt-0.5">
+                        {perfilAssistenciaResumo}
+                      </span>
+                    )}
+                  </div>
+                </label>
               </div>
             </div>
           </div>

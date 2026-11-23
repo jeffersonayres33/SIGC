@@ -155,6 +155,9 @@ export const printTermoFiscalizacao = (termo: TermoFiscalizacao, council: Counci
           ? 'Fechado sem atendimento'
           : `${termo.atendenteNome || termo.nomeSignatarioNotificado || 'Farmacêutico RT'} (${termo.atendenteCargo || termo.cargoSignatarioNotificado || 'Farmacêutico'})`
       }</p>
+      ${termo.incluirPerfilNoTermo && termo.perfilAssistenciaResumo ? `
+        <p style="margin: 5px 0 3px;"><strong>Perfil de Assistência:</strong> ${termo.perfilAssistenciaResumo}</p>
+      ` : ''}
       ${termo.observacao ? `
         <div style="margin-top: 10px; border-top: 1px dashed #cbd5e1; padding-top: 8px;">
           <strong style="color: #0f172a; display: block; margin-bottom: 4px; font-size: 9.5pt;">Relato e Constatações da Fiscalização:</strong>
@@ -474,9 +477,10 @@ export function generateTermoPdfBlob(termo: TermoFiscalizacao, council: CouncilC
   const presencaStr = isFechada ? 'Fechado (Sem Atendimento)' : (termo.presencaRT || termo.rtSituacao === 'Presente' ? 'SIM (Presente)' : 'NÃO (Ausente)');
   const atendenteStr = isFechada ? 'Fechado sem atendimento' : `${termo.atendenteNome || 'Farmacêutico RT'} (${termo.atendenteCargo || 'Farmacêutico'})`;
 
-  checkPageBreak(30);
+  checkPageBreak(34);
   doc.setFillColor(255, 255, 255);
-  doc.roundedRect(margin, y, contentWidth, 26, 2, 2, 'FD');
+  const sec2Height = termo.incluirPerfilNoTermo && termo.perfilAssistenciaResumo ? 31 : 26;
+  doc.roundedRect(margin, y, contentWidth, sec2Height, 2, 2, 'FD');
   doc.setFillColor(241, 245, 249);
   doc.rect(margin, y, contentWidth, 6, 'F');
   doc.setFont('helvetica', 'bold');
@@ -510,7 +514,15 @@ export function generateTermoPdfBlob(termo: TermoFiscalizacao, council: CouncilC
   doc.setFont('helvetica', 'normal');
   doc.text(atendenteStr, margin + 44, sec2Y);
 
-  y += 30;
+  if (termo.incluirPerfilNoTermo && termo.perfilAssistenciaResumo) {
+    sec2Y += 5;
+    doc.setFont('helvetica', 'bold');
+    doc.text('Perfil de Assistência: ', margin + 3, sec2Y);
+    doc.setFont('helvetica', 'normal');
+    doc.text(String(termo.perfilAssistenciaResumo), margin + 36, sec2Y);
+  }
+
+  y += sec2Height + 4;
 
   // Relato / Observações
   if (termo.observacao) {

@@ -32,7 +32,8 @@ import {
   SiteConfig,
   TransparenciaDocumento,
   TransparenciaMenuItem,
-  ProtocoloCorRegra
+  ProtocoloCorRegra,
+  PerfilAssistenciaSnapshot
 } from '../types';
 import { 
   INITIAL_PROFISSIONAIS, 
@@ -72,7 +73,8 @@ const STORAGE_KEYS = {
   WEBSITE_CONFIG: 'siscon_website_config_v1',
   WEBSITE_NOTICIAS: 'siscon_website_noticias_v1',
   WEBSITE_BANNERS: 'siscon_website_banners_v1',
-  TRANSPARENCIA_DOCS: 'siscon_transparencia_docs_v1'
+  TRANSPARENCIA_DOCS: 'siscon_transparencia_docs_v1',
+  PERFIS_ASSISTENCIA: 'siscon_perfis_assistencia_v1'
 };
 
 function runBackgroundSupabase(queryPromise: any, contextLabel?: string) {
@@ -1217,6 +1219,7 @@ class StorageService {
   private siteNoticias: SiteNoticia[] = INITIAL_SITE_NOTICIAS;
   private siteBanners: SiteBanner[] = INITIAL_SITE_BANNERS;
   private transparenciaDocs: TransparenciaDocumento[] = INITIAL_TRANSPARENCIA_DOCS;
+  private perfisAssistencia: PerfilAssistenciaSnapshot[] = [];
   private isOnline: boolean = typeof navigator !== 'undefined' ? navigator.onLine : true;
   private isSupabaseConnected: boolean = false;
   private isSupabaseSyncing: boolean = false;
@@ -1728,6 +1731,18 @@ class StorageService {
         safeSetLocalStorage(STORAGE_KEYS.TRANSPARENCIA_DOCS, this.transparenciaDocs);
       }
 
+      const savedPerfisAssistencia = localStorage.getItem(STORAGE_KEYS.PERFIS_ASSISTENCIA);
+      if (savedPerfisAssistencia) {
+        try {
+          const parsed = JSON.parse(savedPerfisAssistencia);
+          this.perfisAssistencia = Array.isArray(parsed) ? parsed : [];
+        } catch {
+          this.perfisAssistencia = [];
+        }
+      } else {
+        this.perfisAssistencia = [];
+      }
+
       // Migração automática dos dados atuais de empresas (Situação do Vínculo e Natureza de Atividade)
       this.migrateEmpresaDataToCadastrosBasicos();
     } catch (e) {
@@ -2235,7 +2250,9 @@ class StorageService {
             hashValidacaoDigital: t.hash_validacao_digital || undefined,
             fotosComprovantes: t.fotos_comprovantes || [],
             fotoEvidencias: t.foto_evidencias || [],
-            sincronizado: Boolean(t.sincronizado)
+            sincronizado: Boolean(t.sincronizado),
+            incluirPerfilNoTermo: Boolean(t.incluir_perfil_no_termo),
+            perfilAssistenciaResumo: t.perfil_assistencia_resumo || undefined
           }));
 
           // MERGE CRÍTICO: Não descartar termos criados localmente que ainda não estão no Supabase
@@ -2619,6 +2636,42 @@ class StorageService {
         }
       } catch (e) {
         console.warn('Erro ao carregar transparencia_documentos:', e);
+      }
+
+      try {
+        const { data: perfisData, error: perfisErr } = await supabase
+          .from('perfis_assistencia_farmaceutica')
+          .select('*')
+          .order('calculado_em', { ascending: false });
+        if (!perfisErr && Array.isArray(perfisData)) {
+          const remotePerfis: PerfilAssistenciaSnapshot[] = perfisData.map((p: any) => ({
+            id: p.id,
+            empresaId: p.empresa_id,
+            empresaInscricao: p.empresa_inscricao || undefined,
+            empresaNome: p.empresa_nome || '',
+            cnpj: p.cnpj || '',
+            periodoLabel: p.periodo_label || 'Últimos 24 meses',
+            periodoMeses: p.periodo_meses !== null && p.periodo_meses !== undefined ? Number(p.periodo_meses) : null,
+            dataInicio: p.data_inicio || undefined,
+            dataFim: p.data_fim || undefined,
+            totalInspecoes: Number(p.total_inspecoes) || 0,
+            qtdPresente: Number(p.qtd_presente) || 0,
+            qtdAusente: Number(p.qtd_ausente) || 0,
+            qtdOutros: Number(p.qtd_outros) || 0,
+            percentualPresenca: Number(p.percentual_presenca) || 0,
+            perfilNumero: (Number(p.perfil_numero) || 4) as 1 | 2 | 3 | 4 | 5,
+            perfilTitulo: p.perfil_titulo || '',
+            condicaoEmpresa: p.condicao_empresa || 'Regular',
+            calculadoPor: p.calculado_por || 'SISTEMA',
+            calculadoEm: p.calculado_em || new Date().toISOString()
+          }));
+          const remoteIds = new Set(remotePerfis.map(r => r.id));
+          const localOnly = this.perfisAssistencia.filter(l => !remoteIds.has(l.id));
+          this.perfisAssistencia = [...localOnly, ...remotePerfis];
+          safeSetLocalStorage(STORAGE_KEYS.PERFIS_ASSISTENCIA, this.perfisAssistencia);
+        }
+      } catch (e) {
+        console.warn('Erro ao carregar perfis_assistencia_farmaceutica:', e);
       }
     } catch (err) {
       console.warn('Supabase fetch failed, continuing with local dataset', err);
@@ -3099,7 +3152,9 @@ class StorageService {
         hash_validacao_digital: t.hashValidacaoDigital || null,
         fotos_comprovantes: t.fotosComprovantes || [],
         foto_evidencias: t.fotoEvidencias || [],
-        sincronizado: true
+        sincronizado: true,
+        incluir_perfil_no_termo: Boolean(t.incluirPerfilNoTermo),
+        perfil_assistencia_resumo: t.perfilAssistenciaResumo || null
       }));
 
       if (termoRows.length > 0) {
@@ -3252,6 +3307,33 @@ class StorageService {
               arquivo_url: d.arquivoUrl || null,
               storage_path: d.storagePath || null,
               publicado: d.publicado !== false
+            })),
+            { onConflict: 'id' }
+          );
+        }
+
+        if (this.perfisAssistencia.length > 0) {
+          await supabase.from('perfis_assistencia_farmaceutica').upsert(
+            this.perfisAssistencia.map(p => ({
+              id: p.id,
+              empresa_id: p.empresaId,
+              empresa_inscricao: p.empresaInscricao || null,
+              empresa_nome: p.empresaNome,
+              cnpj: p.cnpj,
+              periodo_label: p.periodoLabel,
+              periodo_meses: p.periodoMeses ?? null,
+              data_inicio: p.dataInicio || null,
+              data_fim: p.dataFim || null,
+              total_inspecoes: p.totalInspecoes,
+              qtd_presente: p.qtdPresente,
+              qtd_ausente: p.qtdAusente,
+              qtd_outros: p.qtdOutros,
+              percentual_presenca: p.percentualPresenca,
+              perfil_numero: p.perfilNumero,
+              perfil_titulo: p.perfilTitulo,
+              condicao_empresa: p.condicaoEmpresa,
+              calculado_por: p.calculadoPor,
+              calculado_em: p.calculadoEm
             })),
             { onConflict: 'id' }
           );
@@ -6119,7 +6201,9 @@ class StorageService {
           hash_validacao_digital: termo.hashValidacaoDigital || null,
           fotos_comprovantes: termo.fotosComprovantes || [],
           foto_evidencias: termo.fotoEvidencias || [],
-          sincronizado: true
+          sincronizado: true,
+          incluir_perfil_no_termo: Boolean(termo.incluirPerfilNoTermo),
+          perfil_assistencia_resumo: termo.perfilAssistenciaResumo || null
         };
 
         const { error } = await supabase.from('termos_fiscalizacao').upsert(payload, { onConflict: 'id' });
@@ -7164,7 +7248,8 @@ class StorageService {
       formularios_dinamicos: this.formularios.length,
       respostas_formularios: this.respostasForms.length,
       council_config: 1,
-      historico_auditoria: this.historicoAuditoria.length
+      historico_auditoria: this.historicoAuditoria.length,
+      perfis_assistencia_farmaceutica: this.perfisAssistencia.length
     };
   }
 
@@ -7224,6 +7309,10 @@ class StorageService {
     if (tablesToExport.includes('historico_auditoria')) {
       tablesData.historico_auditoria = this.historicoAuditoria;
       totalRecords += tablesData.historico_auditoria.length;
+    }
+    if (tablesToExport.includes('perfis_assistencia_farmaceutica')) {
+      tablesData.perfis_assistencia_farmaceutica = this.perfisAssistencia;
+      totalRecords += tablesData.perfis_assistencia_farmaceutica.length;
     }
 
     return {
@@ -7546,6 +7635,21 @@ class StorageService {
         }
         localStorage.setItem(STORAGE_KEYS.HISTORICO_AUDITORIA, JSON.stringify(this.historicoAuditoria));
         details['historico_auditoria'] = sourceData.historico_auditoria.length;
+      }
+
+      // 13. Perfis de Assistência Farmacêutica
+      if (Array.isArray(sourceData.perfis_assistencia_farmaceutica)) {
+        if (options.mode === 'replace') {
+          this.perfisAssistencia = [...sourceData.perfis_assistencia_farmaceutica];
+        } else {
+          for (const item of sourceData.perfis_assistencia_farmaceutica) {
+            const idx = this.perfisAssistencia.findIndex(p => p.id === item.id);
+            if (idx >= 0) this.perfisAssistencia[idx] = { ...this.perfisAssistencia[idx], ...item };
+            else this.perfisAssistencia.push(item);
+          }
+        }
+        safeSetLocalStorage(STORAGE_KEYS.PERFIS_ASSISTENCIA, this.perfisAssistencia);
+        details['perfis_assistencia_farmaceutica'] = sourceData.perfis_assistencia_farmaceutica.length;
       }
 
       // Sincronização opcional com Supabase
@@ -9004,6 +9108,120 @@ class StorageService {
     safeSetLocalStorage(STORAGE_KEYS.TRANSPARENCIA_DOCS, this.transparenciaDocs);
     if (this.isOnline) {
       runBackgroundSupabase(supabase.from('transparencia_documentos').delete().eq('id', id), 'deleteTransparenciaDocumento');
+    }
+    this.notify();
+  }
+
+  // =========================================================================
+  // PERFIL DE ASSISTÊNCIA FARMACÊUTICA (HISTÓRICO DE AVALIAÇÕES)
+  // =========================================================================
+  public getPerfisAssistencia(): PerfilAssistenciaSnapshot[] {
+    return [...this.perfisAssistencia].sort((a, b) =>
+      String(b.calculadoEm || '').localeCompare(String(a.calculadoEm || ''))
+    );
+  }
+
+  public savePerfilAssistenciaSnapshot(snapshot: PerfilAssistenciaSnapshot): PerfilAssistenciaSnapshot {
+    const normalized: PerfilAssistenciaSnapshot = {
+      ...snapshot,
+      id: snapshot.id || `paf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      calculadoEm: snapshot.calculadoEm || new Date().toISOString()
+    };
+    const idx = this.perfisAssistencia.findIndex(p => p.id === normalized.id);
+    if (idx >= 0) {
+      this.perfisAssistencia[idx] = normalized;
+    } else {
+      this.perfisAssistencia.unshift(normalized);
+    }
+    safeSetLocalStorage(STORAGE_KEYS.PERFIS_ASSISTENCIA, this.perfisAssistencia);
+
+    if (this.isOnline) {
+      runBackgroundSupabase(
+        supabase.from('perfis_assistencia_farmaceutica').upsert({
+          id: normalized.id,
+          empresa_id: normalized.empresaId,
+          empresa_inscricao: normalized.empresaInscricao || null,
+          empresa_nome: normalized.empresaNome,
+          cnpj: normalized.cnpj,
+          periodo_label: normalized.periodoLabel,
+          periodo_meses: normalized.periodoMeses ?? null,
+          data_inicio: normalized.dataInicio || null,
+          data_fim: normalized.dataFim || null,
+          total_inspecoes: normalized.totalInspecoes,
+          qtd_presente: normalized.qtdPresente,
+          qtd_ausente: normalized.qtdAusente,
+          qtd_outros: normalized.qtdOutros,
+          percentual_presenca: normalized.percentualPresenca,
+          perfil_numero: normalized.perfilNumero,
+          perfil_titulo: normalized.perfilTitulo,
+          condicao_empresa: normalized.condicaoEmpresa,
+          calculado_por: normalized.calculadoPor,
+          calculado_em: normalized.calculadoEm
+        }, { onConflict: 'id' }),
+        'savePerfilAssistenciaSnapshot'
+      );
+    }
+
+    this.notify();
+    return normalized;
+  }
+
+  public savePerfilAssistenciaBatch(snapshots: PerfilAssistenciaSnapshot[]): PerfilAssistenciaSnapshot[] {
+    const savedList = snapshots.map(s => ({
+      ...s,
+      id: s.id || `paf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      calculadoEm: s.calculadoEm || new Date().toISOString()
+    }));
+
+    savedList.forEach(item => {
+      const idx = this.perfisAssistencia.findIndex(p => p.id === item.id);
+      if (idx >= 0) this.perfisAssistencia[idx] = item;
+      else this.perfisAssistencia.unshift(item);
+    });
+    safeSetLocalStorage(STORAGE_KEYS.PERFIS_ASSISTENCIA, this.perfisAssistencia);
+
+    if (this.isOnline && savedList.length > 0) {
+      runBackgroundSupabase(
+        supabase.from('perfis_assistencia_farmaceutica').upsert(
+          savedList.map(normalized => ({
+            id: normalized.id,
+            empresa_id: normalized.empresaId,
+            empresa_inscricao: normalized.empresaInscricao || null,
+            empresa_nome: normalized.empresaNome,
+            cnpj: normalized.cnpj,
+            periodo_label: normalized.periodoLabel,
+            periodo_meses: normalized.periodoMeses ?? null,
+            data_inicio: normalized.dataInicio || null,
+            data_fim: normalized.dataFim || null,
+            total_inspecoes: normalized.totalInspecoes,
+            qtd_presente: normalized.qtdPresente,
+            qtd_ausente: normalized.qtdAusente,
+            qtd_outros: normalized.qtdOutros,
+            percentual_presenca: normalized.percentualPresenca,
+            perfil_numero: normalized.perfilNumero,
+            perfil_titulo: normalized.perfilTitulo,
+            condicao_empresa: normalized.condicaoEmpresa,
+            calculado_por: normalized.calculadoPor,
+            calculado_em: normalized.calculadoEm
+          })),
+          { onConflict: 'id' }
+        ),
+        'savePerfilAssistenciaBatch'
+      );
+    }
+
+    this.notify();
+    return savedList;
+  }
+
+  public deletePerfilAssistenciaSnapshot(id: string): void {
+    this.perfisAssistencia = this.perfisAssistencia.filter(p => p.id !== id);
+    safeSetLocalStorage(STORAGE_KEYS.PERFIS_ASSISTENCIA, this.perfisAssistencia);
+    if (this.isOnline) {
+      runBackgroundSupabase(
+        supabase.from('perfis_assistencia_farmaceutica').delete().eq('id', id),
+        'deletePerfilAssistenciaSnapshot'
+      );
     }
     this.notify();
   }
