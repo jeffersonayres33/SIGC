@@ -173,6 +173,8 @@ DROP TRIGGER IF EXISTS trg_update_processos_administrativos_fiscais ON public.pr
 CREATE TRIGGER trg_update_processos_administrativos_fiscais
     BEFORE UPDATE ON public.processos_administrativos_fiscais
     FOR EACH ROW EXECUTE FUNCTION public.handle_updated_at();
+
+NOTIFY pgrst, 'reload schema';
 `;
 
 export const ModalSqlDatabasePaf: React.FC<ModalSqlDatabasePafProps> = ({ isOpen, onClose }) => {

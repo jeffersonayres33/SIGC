@@ -64,6 +64,7 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
   const [showSqlModal, setShowSqlModal] = useState(false);
   const [showConfigModal, setShowConfigModal] = useState(false);
   const [configModalTab, setConfigModalTab] = useState<'parametros' | 'motor_regras'>('parametros');
+  const [savingConfig, setSavingConfig] = useState(false);
   const [showFiltrosAvancados, setShowFiltrosAvancados] = useState(false);
 
   // Filters
@@ -322,26 +323,55 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
     }
   };
 
-  const handleSaveConfig = () => {
-    storageService.updateCouncilConfig({
-      pafProximoNumeroFisc: Number(cfgState.pafProximoNumeroFisc) || 1,
-      pafProximoNumeroAutoMulta: Number(cfgState.pafProximoNumeroAutoMulta) || 1,
-      pafProximoNumeroVoto: Number(cfgState.pafProximoNumeroVoto) || 1,
-      pafPrazoDefesaDias: Number(cfgState.pafPrazoDefesaDias) || 5,
-      pafPrazoInstrucaoCapitalDias: Number(cfgState.pafPrazoInstrucaoCapitalDias) || 15,
-      pafPrazoInstrucaoInteriorDias: Number(cfgState.pafPrazoInstrucaoInteriorDias) || 30,
-      pafPrazoNotificacaoMultaDias: Number(cfgState.pafPrazoNotificacaoMultaDias) || 15,
-      pafPrazoRecursoCffDias: Number(cfgState.pafPrazoRecursoCffDias) || 15,
-      pafPrazoRemessaCffDias: Number(cfgState.pafPrazoRemessaCffDias) || 30,
-      pafPrazoDividaAtivaDias: Number(cfgState.pafPrazoDividaAtivaDias) || 120,
-      pafValorMulta1: Number(cfgState.pafValorMulta1) || 880,
-      pafValorMulta2: Number(cfgState.pafValorMulta2) || 1760,
-      pafValorMulta3: Number(cfgState.pafValorMulta3) || 2640,
-      pafValorPorteRemessaCff: Number(cfgState.pafValorPorteRemessaCff) || 93.80,
-      pafRegrasVisuais: cfgState.pafRegrasVisuais
-    });
-    setShowConfigModal(false);
-    toastService.success('Parâmetros Atualizados!', 'Prazos, multas e Motor de Regras Visual do PAF salvos.');
+  const handleChangePafRegras = async (nextRegras: PafRegraVisual[]) => {
+    setCfgState(s => ({ ...s, pafRegrasVisuais: nextRegras }));
+    const res = await storageService.updateCouncilConfig({ pafRegrasVisuais: nextRegras });
+    if (res.ok) {
+      toastService.success('Motor de Regras Atualizado!', 'Regra salva no banco de dados com sucesso.');
+    } else {
+      toastService.error(
+        'Erro ao Salvar Regra no Supabase',
+        res.missingPafRegrasColumn
+          ? "A coluna paf_regras_visuais não está no cache do Supabase. Execute: NOTIFY pgrst, 'reload schema';"
+          : res.error || 'Não foi possível gravar as regras no Supabase.'
+      );
+    }
+  };
+
+  const handleSaveConfig = async () => {
+    setSavingConfig(true);
+    try {
+      const res = await storageService.updateCouncilConfig({
+        pafProximoNumeroFisc: Number(cfgState.pafProximoNumeroFisc) || 1,
+        pafProximoNumeroAutoMulta: Number(cfgState.pafProximoNumeroAutoMulta) || 1,
+        pafProximoNumeroVoto: Number(cfgState.pafProximoNumeroVoto) || 1,
+        pafPrazoDefesaDias: Number(cfgState.pafPrazoDefesaDias) || 5,
+        pafPrazoInstrucaoCapitalDias: Number(cfgState.pafPrazoInstrucaoCapitalDias) || 15,
+        pafPrazoInstrucaoInteriorDias: Number(cfgState.pafPrazoInstrucaoInteriorDias) || 30,
+        pafPrazoNotificacaoMultaDias: Number(cfgState.pafPrazoNotificacaoMultaDias) || 15,
+        pafPrazoRecursoCffDias: Number(cfgState.pafPrazoRecursoCffDias) || 15,
+        pafPrazoRemessaCffDias: Number(cfgState.pafPrazoRemessaCffDias) || 30,
+        pafPrazoDividaAtivaDias: Number(cfgState.pafPrazoDividaAtivaDias) || 120,
+        pafValorMulta1: Number(cfgState.pafValorMulta1) || 880,
+        pafValorMulta2: Number(cfgState.pafValorMulta2) || 1760,
+        pafValorMulta3: Number(cfgState.pafValorMulta3) || 2640,
+        pafValorPorteRemessaCff: Number(cfgState.pafValorPorteRemessaCff) || 93.80,
+        pafRegrasVisuais: cfgState.pafRegrasVisuais
+      });
+      if (!res.ok) {
+        toastService.error(
+          'Erro ao Salvar no Supabase',
+          res.missingPafRegrasColumn
+            ? "A coluna paf_regras_visuais não foi encontrada no cache do Supabase. Execute: NOTIFY pgrst, 'reload schema';"
+            : res.error || 'Falha ao persistir configurações no Supabase.'
+        );
+        return;
+      }
+      setShowConfigModal(false);
+      toastService.success('Parâmetros Atualizados!', 'Prazos, multas e Motor de Regras Visual do PAF salvos no banco.');
+    } finally {
+      setSavingConfig(false);
+    }
   };
 
   const handleExportCsv = () => {
@@ -1111,7 +1141,7 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
               ) : (
                 <PafMotorRegrasVisual
                   regras={cfgState.pafRegrasVisuais}
-                  onChange={nextRegras => setCfgState(s => ({ ...s, pafRegrasVisuais: nextRegras }))}
+                  onChange={handleChangePafRegras}
                   allPafs={allPafs}
                 />
               )}
@@ -1122,14 +1152,15 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
                 onClick={() => setShowConfigModal(false)}
                 className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-lg text-xs font-bold cursor-pointer"
               >
-                Cancelar
+                Fechar
               </button>
               <button
                 onClick={handleSaveConfig}
-                className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold cursor-pointer"
+                disabled={savingConfig}
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white rounded-lg text-xs font-bold cursor-pointer"
               >
                 <Save className="w-3.5 h-3.5" />
-                Salvar Parâmetros
+                {savingConfig ? 'Salvando...' : 'Salvar Parâmetros'}
               </button>
             </div>
           </div>

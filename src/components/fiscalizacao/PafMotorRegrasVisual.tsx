@@ -486,9 +486,10 @@ export const PafMotorRegrasVisual: React.FC<PafMotorRegrasVisualProps> = ({
         ))}
       </div>
 
-      {/* Visual Editor Panel (when creating or editing) */}
+      {/* Visual Editor Panel (focused sub-modal when creating or editing) */}
       {editingRule && (
-        <div className="bg-white border-2 border-indigo-400 rounded-xl p-4 shadow-md space-y-4">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs">
+          <div className="bg-white border-2 border-indigo-400 rounded-2xl p-4 sm:p-5 shadow-2xl max-w-3xl w-full max-h-[88vh] overflow-y-auto space-y-4">
           <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
             <div className="flex items-center gap-2">
               <Zap className="w-4 h-4 text-indigo-600" />
@@ -713,8 +714,9 @@ export const PafMotorRegrasVisual: React.FC<PafMotorRegrasVisualProps> = ({
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
             >
               <Check className="w-3.5 h-3.5" />
-              Confirmar Regra
+              Salvar Regra
             </button>
+          </div>
           </div>
         </div>
       )}
@@ -889,7 +891,7 @@ export const PafMotorRegrasVisual: React.FC<PafMotorRegrasVisualProps> = ({
       <div className="flex items-center gap-2 text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
         <span>
-          As regras configuradas aqui são salvas ao clicar em <strong>Salvar Parâmetros</strong> e aplicadas automaticamente em tempo real na tabela e no menu lateral do PAF.
+          Todas as regras adicionadas, editadas, ativadas ou reordenadas aqui são <strong>salvas automaticamente</strong> no banco de dados e aplicadas em tempo real na tabela e no menu lateral do PAF.
         </span>
       </div>
     </div>

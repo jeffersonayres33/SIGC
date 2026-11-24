@@ -1267,6 +1267,8 @@ class StorageService {
   private currentAuthUser: AuthUser | null = null;
   private regrasAssistencia: RegraAssistenciaFarmaceutica[] = INITIAL_REGRAS_ASSISTENCIA;
   private councilConfig: CouncilConfig = DEFAULT_COUNCIL_CONFIG;
+  private councilConfigRowId: string = 'default';
+  private pafRegrasExplicitaLocalmente: boolean = false;
   private siteConfig: SiteConfig = INITIAL_SITE_CONFIG;
   private siteNoticias: SiteNoticia[] = INITIAL_SITE_NOTICIAS;
   private siteBanners: SiteBanner[] = INITIAL_SITE_BANNERS;
@@ -1579,6 +1581,9 @@ class StorageService {
           pafValorPorteRemessaCff: parsed.pafValorPorteRemessaCff ?? DEFAULT_COUNCIL_CONFIG.pafValorPorteRemessaCff,
           pafRegrasVisuais: Array.isArray(parsed.pafRegrasVisuais) ? parsed.pafRegrasVisuais : DEFAULT_PAF_REGRAS_VISUAIS
         };
+        if (Array.isArray(parsed.pafRegrasVisuais)) {
+          this.pafRegrasExplicitaLocalmente = true;
+        }
       }
 
       const savedRegras = localStorage.getItem(STORAGE_KEYS.REGRAS_ASSISTENCIA);
@@ -2683,10 +2688,44 @@ class StorageService {
 
       // 12. Fetch Council Config
       try {
-        const { data: cfgData, error: cfgErr } = await supabase.from('council_config').select('*').limit(1).maybeSingle();
+        let { data: cfgData, error: cfgErr } = await supabase
+          .from('council_config')
+          .select('*')
+          .eq('id', 'default')
+          .maybeSingle();
+
+        if (!cfgErr && !cfgData) {
+          const fallbackCfgRes = await supabase.from('council_config').select('*').limit(1).maybeSingle();
+          cfgData = fallbackCfgRes.data;
+          cfgErr = fallbackCfgRes.error;
+        }
+
         if (cfgErr) {
           console.warn('Erro ao carregar council_config:', cfgErr.message);
         } else if (cfgData) {
+          if (cfgData.id) {
+            this.councilConfigRowId = String(cfgData.id);
+          }
+          const remotePafRegras = this.parseJsonArrayField<PafRegraVisual>(cfgData.paf_regras_visuais);
+          const remoteProtocoloCores = this.parseJsonArrayField<ProtocoloCorRegra>(cfgData.protocolo_regras_cores);
+          const localPafRegras = this.councilConfig.pafRegrasVisuais;
+          let resolvedPafRegras: PafRegraVisual[] =
+            localPafRegras !== undefined ? localPafRegras : DEFAULT_PAF_REGRAS_VISUAIS;
+
+          if (remotePafRegras && remotePafRegras.length > 0) {
+            resolvedPafRegras = remotePafRegras;
+          } else if (remotePafRegras && remotePafRegras.length === 0) {
+            // Se no banco estiver vazio [] (padrão da coluna recém-criada), preserva regras salvas localmente ou padrão
+            if (this.pafRegrasExplicitaLocalmente && Array.isArray(localPafRegras) && localPafRegras.length === 0) {
+              resolvedPafRegras = [];
+            } else {
+              resolvedPafRegras =
+                Array.isArray(localPafRegras) && localPafRegras.length > 0
+                  ? localPafRegras
+                  : DEFAULT_PAF_REGRAS_VISUAIS;
+            }
+          }
+
           this.councilConfig = {
             ...this.councilConfig,
             sigla: cfgData.sigla || this.councilConfig.sigla,
@@ -2757,8 +2796,8 @@ class StorageService {
             geolocalizacaoAtiva: cfgData.geolocalizacao_ativa ?? this.councilConfig.geolocalizacaoAtiva,
             acessosInscritoPF: cfgData.acessos_inscrito_pf ? { ...DEFAULT_ACESSOS_INSCRITO_PF, ...cfgData.acessos_inscrito_pf } : this.councilConfig.acessosInscritoPF,
             acessosInscritoPJ: cfgData.acessos_inscrito_pj ? { ...DEFAULT_ACESSOS_INSCRITO_PJ, ...cfgData.acessos_inscrito_pj } : this.councilConfig.acessosInscritoPJ,
-            protocoloRegrasCores: Array.isArray(cfgData.protocolo_regras_cores) && cfgData.protocolo_regras_cores.length > 0
-              ? cfgData.protocolo_regras_cores
+            protocoloRegrasCores: remoteProtocoloCores && remoteProtocoloCores.length > 0
+              ? remoteProtocoloCores
               : (this.councilConfig.protocoloRegrasCores || DEFAULT_PROTOCOLO_COR_REGRAS),
             protocoloMostrarLegendaDias: cfgData.protocolo_mostrar_legenda_dias ?? this.councilConfig.protocoloMostrarLegendaDias ?? true,
             pafProximoNumeroFisc: cfgData.paf_proximo_numero_fisc ?? this.councilConfig.pafProximoNumeroFisc ?? 1,
@@ -2776,9 +2815,7 @@ class StorageService {
             pafValorMulta2: cfgData.paf_valor_multa_2 !== null && cfgData.paf_valor_multa_2 !== undefined ? Number(cfgData.paf_valor_multa_2) : (this.councilConfig.pafValorMulta2 ?? 1760.00),
             pafValorMulta3: cfgData.paf_valor_multa_3 !== null && cfgData.paf_valor_multa_3 !== undefined ? Number(cfgData.paf_valor_multa_3) : (this.councilConfig.pafValorMulta3 ?? 2640.00),
             pafValorPorteRemessaCff: cfgData.paf_valor_porte_remessa_cff !== null && cfgData.paf_valor_porte_remessa_cff !== undefined ? Number(cfgData.paf_valor_porte_remessa_cff) : (this.councilConfig.pafValorPorteRemessaCff ?? 93.80),
-            pafRegrasVisuais: Array.isArray(cfgData.paf_regras_visuais)
-              ? cfgData.paf_regras_visuais
-              : (this.councilConfig.pafRegrasVisuais ?? DEFAULT_PAF_REGRAS_VISUAIS)
+            pafRegrasVisuais: resolvedPafRegras
           };
           safeSetLocalStorage(STORAGE_KEYS.COUNCIL_CONFIG, this.councilConfig);
         }
@@ -2981,48 +3018,13 @@ class StorageService {
         paf_regras_visuais: cfg.pafRegrasVisuais ?? DEFAULT_PAF_REGRAS_VISUAIS
       };
 
-      let { error: cfgErr } = await supabase.from('council_config').upsert(fullCfgPayload);
-      if (cfgErr && (cfgErr.code === '42703' || cfgErr.message.includes('column') || cfgErr.message.includes('schema cache'))) {
-        const baseCfgRes = await supabase.from('council_config').upsert({
-          id: 'default',
-          sigla: cfg.sigla,
-          nome_completo: cfg.nomeCompleto,
-          jurisdicao: cfg.jurisdicao,
-          cidade_sede: cfg.cidadeSede,
-          uf: cfg.uf,
-          cnpj: cfg.cnpj,
-          endereco: cfg.endereco,
-          bairro: cfg.bairro,
-          cep: cfg.cep,
-          telefone: cfg.telefone,
-          email: cfg.email,
-          site: cfg.site,
-          presidente: cfg.presidente,
-          tesoureiro: cfg.tesoureiro,
-          secretario_geral: cfg.secretarioGeral,
-          resolucao_anuidade: cfg.resolucaoAnuidade,
-          valor_anuidade_pf: cfg.valorAnuidadePF,
-          valor_anuidade_pj: cfg.valorAnuidadePJ,
-          chave_pix: cfg.chavePix,
-          total_profissionais_registrados: cfg.totalProfissionaisRegistrados,
-          total_empresas_registradas: cfg.totalEmpresasRegistradas,
-          proximo_numero_inscricao_profissional: cfg.proximoNumeroInscricaoProfissional,
-          prefixo_inscricao_profissional: cfg.prefixoInscricaoProfissional,
-          sufixo_inscricao_profissional: cfg.sufixoInscricaoProfissional,
-          digitos_minimos_inscricao_profissional: cfg.digitosMinimosInscricaoProfissional,
-          proximo_numero_inscricao_empresa: cfg.proximoNumeroInscricaoEmpresa,
-          prefixo_inscricao_empresa: cfg.prefixoInscricaoEmpresa,
-          sufixo_inscricao_empresa: cfg.sufixoInscricaoEmpresa,
-          digitos_minimos_inscricao_empresa: cfg.digitosMinimosInscricaoEmpresa,
-          validar_cpf: cfg.validarCPF,
-          validar_cnpj: cfg.validarCNPJ,
-          validar_cep: cfg.validarCEP,
-          auto_preencher_endereco_cep: cfg.autoPreencherEnderecoCEP
-        });
-        cfgErr = baseCfgRes.error;
+      const migrateCfgRes = await this.upsertCouncilConfigResilient({
+        ...fullCfgPayload,
+        id: this.councilConfigRowId || 'default'
+      });
+      if (!migrateCfgRes.ok) {
+        throw new Error(`Falha ao migrar Council Config: ${migrateCfgRes.errorMessage || 'erro desconhecido'}`);
       }
-
-      if (cfgErr) throw new Error(`Falha ao migrar Council Config: ${cfgErr.message}`);
 
       // 2. Cadastros Basicos
       const cbRows = this.cadastrosBasicos.map(c => ({
@@ -3708,146 +3710,247 @@ class StorageService {
     return formatted;
   }
 
-  public updateCouncilConfig(cfg: Partial<CouncilConfig>) {
-    this.councilConfig = { ...this.councilConfig, ...cfg };
-    safeSetLocalStorage(STORAGE_KEYS.COUNCIL_CONFIG, this.councilConfig);
-
-    if (this.isOnline) {
-      runBackgroundSupabase((async () => {
-        const fullPayload: Record<string, any> = {
-          id: 'default',
-          sigla: this.councilConfig.sigla,
-          nome_completo: this.councilConfig.nomeCompleto,
-          jurisdicao: this.councilConfig.jurisdicao,
-          cidade_sede: this.councilConfig.cidadeSede,
-          uf: this.councilConfig.uf,
-          cnpj: this.councilConfig.cnpj,
-          endereco: this.councilConfig.endereco,
-          bairro: this.councilConfig.bairro,
-          cep: this.councilConfig.cep,
-          telefone: this.councilConfig.telefone,
-          email: this.councilConfig.email,
-          site: this.councilConfig.site,
-          presidente: this.councilConfig.presidente,
-          vice_presidente: this.councilConfig.vicePresidente,
-          tesoureiro: this.councilConfig.tesoureiro,
-          secretario_geral: this.councilConfig.secretarioGeral,
-          assinatura_presidente_url: this.councilConfig.assinaturaPresidenteUrl,
-          assinatura_vice_presidente_url: this.councilConfig.assinaturaVicePresidenteUrl,
-          assinatura_tesoureiro_url: this.councilConfig.assinaturaTesoureiroUrl,
-          assinatura_secretario_geral_url: this.councilConfig.assinaturaSecretarioGeralUrl,
-          assinatura_certidao_papel: this.councilConfig.assinaturaCertidaoPapel,
-          protocolo_proximo_numero: this.councilConfig.protocoloProximoNumero,
-          protocolo_ultimo_ano: this.councilConfig.protocoloUltimoAno,
-          protocolo_reinicia_ano: this.councilConfig.protocoloReiniciaAno,
-          protocolo_prefixo_interno: this.councilConfig.protocoloPrefixoInterno,
-          protocolo_sufixo_interno: this.councilConfig.protocoloSufixoInterno,
-          protocolo_prefixo_inscrito: this.councilConfig.protocoloPrefixoInscrito,
-          protocolo_sufixo_inscrito: this.councilConfig.protocoloSufixoInscrito,
-          protocolo_prefixo_site: this.councilConfig.protocoloPrefixoSite,
-          protocolo_sufixo_site: this.councilConfig.protocoloSufixoSite,
-          resolucao_anuidade: this.councilConfig.resolucaoAnuidade,
-          valor_anuidade_pf: this.councilConfig.valorAnuidadePF,
-          valor_anuidade_pj: this.councilConfig.valorAnuidadePJ,
-          chave_pix: this.councilConfig.chavePix,
-          total_profissionais_registrados: this.councilConfig.totalProfissionaisRegistrados,
-          total_empresas_registradas: this.councilConfig.totalEmpresasRegistradas,
-          proximo_numero_inscricao_profissional: this.councilConfig.proximoNumeroInscricaoProfissional,
-          prefixo_inscricao_profissional: this.councilConfig.prefixoInscricaoProfissional,
-          sufixo_inscricao_profissional: this.councilConfig.sufixoInscricaoProfissional,
-          digitos_minimos_inscricao_profissional: this.councilConfig.digitosMinimosInscricaoProfissional,
-          proximo_numero_inscricao_empresa: this.councilConfig.proximoNumeroInscricaoEmpresa,
-          prefixo_inscricao_empresa: this.councilConfig.prefixoInscricaoEmpresa,
-          sufixo_inscricao_empresa: this.councilConfig.sufixoInscricaoEmpresa,
-          digitos_minimos_inscricao_empresa: this.councilConfig.digitosMinimosInscricaoEmpresa,
-          proximo_numero_inscricao_provisoria_profissional: this.councilConfig.proximoNumeroInscricaoProvisoriaProfissional,
-          prefixo_inscricao_provisoria_profissional: this.councilConfig.prefixoInscricaoProvisoriaProfissional,
-          sufixo_inscricao_provisoria_profissional: this.councilConfig.sufixoInscricaoProvisoriaProfissional,
-          digitos_minimos_inscricao_provisoria_profissional: this.councilConfig.digitosMinimosInscricaoProvisoriaProfissional,
-          proximo_numero_inscricao_provisoria_empresa: this.councilConfig.proximoNumeroInscricaoProvisoriaEmpresa,
-          prefixo_inscricao_provisoria_empresa: this.councilConfig.prefixoInscricaoProvisoriaEmpresa,
-          sufixo_inscricao_provisoria_empresa: this.councilConfig.sufixoInscricaoProvisoriaEmpresa,
-          digitos_minimos_inscricao_provisoria_empresa: this.councilConfig.digitosMinimosInscricaoProvisoriaEmpresa,
-          validade_provisoria_meses_profissional: this.councilConfig.validadeProvisoriaMesesProfissional ?? 12,
-          validade_provisoria_meses_empresa: this.councilConfig.validadeProvisoriaMesesEmpresa ?? 12,
-          validar_cpf: this.councilConfig.validarCPF,
-          validar_cnpj: this.councilConfig.validarCNPJ,
-          validar_cep: this.councilConfig.validarCEP,
-          auto_preencher_endereco_cep: this.councilConfig.autoPreencherEnderecoCEP,
-          tamanho_maximo_anexo_mb: this.councilConfig.tamanhoMaximoAnexoMb ?? 10,
-          situacoes_impedidas_rt: this.councilConfig.situacoesImpedidasRT || [],
-          texto_padrao_notificacao: this.councilConfig.textoPadraoNotificacao || '',
-          proximo_numero_notificacao: this.councilConfig.proximoNumeroNotificacao ?? 1,
-          proximo_numero_intimacao: this.councilConfig.proximoNumeroIntimacao ?? 1,
-          proximo_numero_termo: this.councilConfig.proximoNumeroTermo ?? 1,
-          proximo_numero_autuacao: this.councilConfig.proximoNumeroAutuacao ?? 1,
-          geolocalizacao_ativa: this.councilConfig.geolocalizacaoAtiva ?? true,
-          acessos_inscrito_pf: this.councilConfig.acessosInscritoPF || DEFAULT_ACESSOS_INSCRITO_PF,
-          acessos_inscrito_pj: this.councilConfig.acessosInscritoPJ || DEFAULT_ACESSOS_INSCRITO_PJ,
-          protocolo_regras_cores: this.councilConfig.protocoloRegrasCores || DEFAULT_PROTOCOLO_COR_REGRAS,
-          protocolo_mostrar_legenda_dias: this.councilConfig.protocoloMostrarLegendaDias ?? true,
-          paf_proximo_numero_fisc: this.councilConfig.pafProximoNumeroFisc ?? 1,
-          paf_ultimo_ano: this.councilConfig.pafUltimoAno ?? new Date().getFullYear(),
-          paf_proximo_numero_auto_multa: this.councilConfig.pafProximoNumeroAutoMulta ?? 1,
-          paf_proximo_numero_voto: this.councilConfig.pafProximoNumeroVoto ?? 1,
-          paf_prazo_defesa_dias: this.councilConfig.pafPrazoDefesaDias ?? 5,
-          paf_prazo_instrucao_capital_dias: this.councilConfig.pafPrazoInstrucaoCapitalDias ?? 15,
-          paf_prazo_instrucao_interior_dias: this.councilConfig.pafPrazoInstrucaoInteriorDias ?? 30,
-          paf_prazo_notificacao_multa_dias: this.councilConfig.pafPrazoNotificacaoMultaDias ?? 15,
-          paf_prazo_recurso_cff_dias: this.councilConfig.pafPrazoRecursoCffDias ?? 15,
-          paf_prazo_remessa_cff_dias: this.councilConfig.pafPrazoRemessaCffDias ?? 30,
-          paf_prazo_divida_ativa_dias: this.councilConfig.pafPrazoDividaAtivaDias ?? 120,
-          paf_valor_multa_1: this.councilConfig.pafValorMulta1 ?? 880.00,
-          paf_valor_multa_2: this.councilConfig.pafValorMulta2 ?? 1760.00,
-          paf_valor_multa_3: this.councilConfig.pafValorMulta3 ?? 2640.00,
-          paf_valor_porte_remessa_cff: this.councilConfig.pafValorPorteRemessaCff ?? 93.80,
-          paf_regras_visuais: this.councilConfig.pafRegrasVisuais ?? DEFAULT_PAF_REGRAS_VISUAIS
-        };
-
-        const { error } = await supabase.from('council_config').upsert(fullPayload);
-        if (error && (error.code === '42703' || error.message.includes('column') || error.message.includes('schema cache'))) {
-          await supabase.from('council_config').upsert({
-            id: 'default',
-            sigla: this.councilConfig.sigla,
-            nome_completo: this.councilConfig.nomeCompleto,
-            jurisdicao: this.councilConfig.jurisdicao,
-            cidade_sede: this.councilConfig.cidadeSede,
-            uf: this.councilConfig.uf,
-            cnpj: this.councilConfig.cnpj,
-            endereco: this.councilConfig.endereco,
-            bairro: this.councilConfig.bairro,
-            cep: this.councilConfig.cep,
-            telefone: this.councilConfig.telefone,
-            email: this.councilConfig.email,
-            site: this.councilConfig.site,
-            presidente: this.councilConfig.presidente,
-            tesoureiro: this.councilConfig.tesoureiro,
-            secretario_geral: this.councilConfig.secretarioGeral,
-            resolucao_anuidade: this.councilConfig.resolucaoAnuidade,
-            valor_anuidade_pf: this.councilConfig.valorAnuidadePF,
-            valor_anuidade_pj: this.councilConfig.valorAnuidadePJ,
-            chave_pix: this.councilConfig.chavePix,
-            total_profissionais_registrados: this.councilConfig.totalProfissionaisRegistrados,
-            total_empresas_registradas: this.councilConfig.totalEmpresasRegistradas,
-            proximo_numero_inscricao_profissional: this.councilConfig.proximoNumeroInscricaoProfissional,
-            prefixo_inscricao_profissional: this.councilConfig.prefixoInscricaoProfissional,
-            sufixo_inscricao_profissional: this.councilConfig.sufixoInscricaoProfissional,
-            digitos_minimos_inscricao_profissional: this.councilConfig.digitosMinimosInscricaoProfissional,
-            proximo_numero_inscricao_empresa: this.councilConfig.proximoNumeroInscricaoEmpresa,
-            prefixo_inscricao_empresa: this.councilConfig.prefixoInscricaoEmpresa,
-            sufixo_inscricao_empresa: this.councilConfig.sufixoInscricaoEmpresa,
-            digitos_minimos_inscricao_empresa: this.councilConfig.digitosMinimosInscricaoEmpresa,
-            validar_cpf: this.councilConfig.validarCPF,
-            validar_cnpj: this.councilConfig.validarCNPJ,
-            validar_cep: this.councilConfig.validarCEP,
-            auto_preencher_endereco_cep: this.councilConfig.autoPreencherEnderecoCEP
-          });
-        } else if (error) {
-          console.warn('Erro ao salvar council_config:', error.message);
-        }
-      })(), 'updateCouncilConfig');
+  private parseJsonArrayField<T>(raw: any): T[] | null {
+    if (Array.isArray(raw)) return raw;
+    if (typeof raw === 'string' && raw.trim().startsWith('[')) {
+      try {
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : null;
+      } catch {
+        return null;
+      }
     }
+    return null;
+  }
+
+  private async upsertCouncilConfigResilient(
+    fullPayload: Record<string, any>
+  ): Promise<{ ok: boolean; missingColumns: string[]; errorMessage?: string }> {
+    const payload: Record<string, any> = { ...fullPayload };
+    const missingColumns: string[] = [];
+
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const { error } = await supabase.from('council_config').upsert(payload);
+      if (!error) {
+        return { ok: true, missingColumns };
+      }
+
+      const msg = String(error.message || '');
+      const isColError =
+        error.code === '42703' ||
+        error.code === 'PGRST204' ||
+        msg.includes('column') ||
+        msg.includes('schema cache') ||
+        msg.includes('does not exist');
+
+      if (!isColError) {
+        return { ok: false, missingColumns, errorMessage: msg };
+      }
+
+      const colMatch =
+        msg.match(/Could not find the '([^']+)' column/i) ||
+        msg.match(/column\s+"([^"]+)"\s+of\s+relation/i) ||
+        msg.match(/column\s+'([^']+)'/i);
+      const colName = colMatch?.[1];
+
+      if (colName && colName !== 'id' && Object.prototype.hasOwnProperty.call(payload, colName)) {
+        missingColumns.push(colName);
+        delete payload[colName];
+        continue;
+      }
+
+      // Fallback mínimo somente se não foi possível identificar uma coluna específica
+      const baseRes = await supabase.from('council_config').upsert({
+        id: payload.id || 'default',
+        sigla: payload.sigla,
+        nome_completo: payload.nome_completo,
+        jurisdicao: payload.jurisdicao,
+        cidade_sede: payload.cidade_sede,
+        uf: payload.uf,
+        cnpj: payload.cnpj,
+        endereco: payload.endereco,
+        bairro: payload.bairro,
+        cep: payload.cep,
+        telefone: payload.telefone,
+        email: payload.email,
+        site: payload.site,
+        presidente: payload.presidente,
+        tesoureiro: payload.tesoureiro,
+        secretario_geral: payload.secretario_geral,
+        resolucao_anuidade: payload.resolucao_anuidade,
+        valor_anuidade_pf: payload.valor_anuidade_pf,
+        valor_anuidade_pj: payload.valor_anuidade_pj,
+        chave_pix: payload.chave_pix,
+        total_profissionais_registrados: payload.total_profissionais_registrados,
+        total_empresas_registradas: payload.total_empresas_registradas,
+        proximo_numero_inscricao_profissional: payload.proximo_numero_inscricao_profissional,
+        prefixo_inscricao_profissional: payload.prefixo_inscricao_profissional,
+        sufixo_inscricao_profissional: payload.sufixo_inscricao_profissional,
+        digitos_minimos_inscricao_profissional: payload.digitos_minimos_inscricao_profissional,
+        proximo_numero_inscricao_empresa: payload.proximo_numero_inscricao_empresa,
+        prefixo_inscricao_empresa: payload.prefixo_inscricao_empresa,
+        sufixo_inscricao_empresa: payload.sufixo_inscricao_empresa,
+        digitos_minimos_inscricao_empresa: payload.digitos_minimos_inscricao_empresa,
+        validar_cpf: payload.validar_cpf,
+        validar_cnpj: payload.validar_cnpj,
+        validar_cep: payload.validar_cep,
+        auto_preencher_endereco_cep: payload.auto_preencher_endereco_cep
+      });
+
+      return {
+        ok: !baseRes.error,
+        missingColumns: [...missingColumns, 'fallback_base'],
+        errorMessage: baseRes.error?.message || msg
+      };
+    }
+
+    return { ok: false, missingColumns, errorMessage: 'Excesso de tentativas ao salvar council_config' };
+  }
+
+  public async updateCouncilConfig(
+    cfg: Partial<CouncilConfig>
+  ): Promise<{ ok: boolean; missingPafRegrasColumn?: boolean; error?: string }> {
+    this.councilConfig = { ...this.councilConfig, ...cfg };
+    if (cfg.pafRegrasVisuais !== undefined) {
+      this.pafRegrasExplicitaLocalmente = true;
+    }
+    safeSetLocalStorage(STORAGE_KEYS.COUNCIL_CONFIG, this.councilConfig);
     this.notify();
+
+    if (!this.isOnline) {
+      return { ok: true };
+    }
+
+    try {
+      const targetRowId = this.councilConfigRowId || 'default';
+      const fullPayload: Record<string, any> = {
+        id: targetRowId,
+        sigla: this.councilConfig.sigla,
+        nome_completo: this.councilConfig.nomeCompleto,
+        jurisdicao: this.councilConfig.jurisdicao,
+        cidade_sede: this.councilConfig.cidadeSede,
+        uf: this.councilConfig.uf,
+        cnpj: this.councilConfig.cnpj,
+        endereco: this.councilConfig.endereco,
+        bairro: this.councilConfig.bairro,
+        cep: this.councilConfig.cep,
+        telefone: this.councilConfig.telefone,
+        email: this.councilConfig.email,
+        site: this.councilConfig.site,
+        presidente: this.councilConfig.presidente,
+        vice_presidente: this.councilConfig.vicePresidente,
+        tesoureiro: this.councilConfig.tesoureiro,
+        secretario_geral: this.councilConfig.secretarioGeral,
+        assinatura_presidente_url: this.councilConfig.assinaturaPresidenteUrl,
+        assinatura_vice_presidente_url: this.councilConfig.assinaturaVicePresidenteUrl,
+        assinatura_tesoureiro_url: this.councilConfig.assinaturaTesoureiroUrl,
+        assinatura_secretario_geral_url: this.councilConfig.assinaturaSecretarioGeralUrl,
+        assinatura_certidao_papel: this.councilConfig.assinaturaCertidaoPapel,
+        protocolo_proximo_numero: this.councilConfig.protocoloProximoNumero,
+        protocolo_ultimo_ano: this.councilConfig.protocoloUltimoAno,
+        protocolo_reinicia_ano: this.councilConfig.protocoloReiniciaAno,
+        protocolo_prefixo_interno: this.councilConfig.protocoloPrefixoInterno,
+        protocolo_sufixo_interno: this.councilConfig.protocoloSufixoInterno,
+        protocolo_prefixo_inscrito: this.councilConfig.protocoloPrefixoInscrito,
+        protocolo_sufixo_inscrito: this.councilConfig.protocoloSufixoInscrito,
+        protocolo_prefixo_site: this.councilConfig.protocoloPrefixoSite,
+        protocolo_sufixo_site: this.councilConfig.protocoloSufixoSite,
+        resolucao_anuidade: this.councilConfig.resolucaoAnuidade,
+        valor_anuidade_pf: this.councilConfig.valorAnuidadePF,
+        valor_anuidade_pj: this.councilConfig.valorAnuidadePJ,
+        chave_pix: this.councilConfig.chavePix,
+        total_profissionais_registrados: this.councilConfig.totalProfissionaisRegistrados,
+        total_empresas_registradas: this.councilConfig.totalEmpresasRegistradas,
+        proximo_numero_inscricao_profissional: this.councilConfig.proximoNumeroInscricaoProfissional,
+        prefixo_inscricao_profissional: this.councilConfig.prefixoInscricaoProfissional,
+        sufixo_inscricao_profissional: this.councilConfig.sufixoInscricaoProfissional,
+        digitos_minimos_inscricao_profissional: this.councilConfig.digitosMinimosInscricaoProfissional,
+        proximo_numero_inscricao_empresa: this.councilConfig.proximoNumeroInscricaoEmpresa,
+        prefixo_inscricao_empresa: this.councilConfig.prefixoInscricaoEmpresa,
+        sufixo_inscricao_empresa: this.councilConfig.sufixoInscricaoEmpresa,
+        digitos_minimos_inscricao_empresa: this.councilConfig.digitosMinimosInscricaoEmpresa,
+        proximo_numero_inscricao_provisoria_profissional: this.councilConfig.proximoNumeroInscricaoProvisoriaProfissional,
+        prefixo_inscricao_provisoria_profissional: this.councilConfig.prefixoInscricaoProvisoriaProfissional,
+        sufixo_inscricao_provisoria_profissional: this.councilConfig.sufixoInscricaoProvisoriaProfissional,
+        digitos_minimos_inscricao_provisoria_profissional: this.councilConfig.digitosMinimosInscricaoProvisoriaProfissional,
+        proximo_numero_inscricao_provisoria_empresa: this.councilConfig.proximoNumeroInscricaoProvisoriaEmpresa,
+        prefixo_inscricao_provisoria_empresa: this.councilConfig.prefixoInscricaoProvisoriaEmpresa,
+        sufixo_inscricao_provisoria_empresa: this.councilConfig.sufixoInscricaoProvisoriaEmpresa,
+        digitos_minimos_inscricao_provisoria_empresa: this.councilConfig.digitosMinimosInscricaoProvisoriaEmpresa,
+        validade_provisoria_meses_profissional: this.councilConfig.validadeProvisoriaMesesProfissional ?? 12,
+        validade_provisoria_meses_empresa: this.councilConfig.validadeProvisoriaMesesEmpresa ?? 12,
+        validar_cpf: this.councilConfig.validarCPF,
+        validar_cnpj: this.councilConfig.validarCNPJ,
+        validar_cep: this.councilConfig.validarCEP,
+        auto_preencher_endereco_cep: this.councilConfig.autoPreencherEnderecoCEP,
+        tamanho_maximo_anexo_mb: this.councilConfig.tamanhoMaximoAnexoMb ?? 10,
+        situacoes_impedidas_rt: this.councilConfig.situacoesImpedidasRT || [],
+        texto_padrao_notificacao: this.councilConfig.textoPadraoNotificacao || '',
+        proximo_numero_notificacao: this.councilConfig.proximoNumeroNotificacao ?? 1,
+        proximo_numero_intimacao: this.councilConfig.proximoNumeroIntimacao ?? 1,
+        proximo_numero_termo: this.councilConfig.proximoNumeroTermo ?? 1,
+        proximo_numero_autuacao: this.councilConfig.proximoNumeroAutuacao ?? 1,
+        geolocalizacao_ativa: this.councilConfig.geolocalizacaoAtiva ?? true,
+        acessos_inscrito_pf: this.councilConfig.acessosInscritoPF || DEFAULT_ACESSOS_INSCRITO_PF,
+        acessos_inscrito_pj: this.councilConfig.acessosInscritoPJ || DEFAULT_ACESSOS_INSCRITO_PJ,
+        protocolo_regras_cores: this.councilConfig.protocoloRegrasCores || DEFAULT_PROTOCOLO_COR_REGRAS,
+        protocolo_mostrar_legenda_dias: this.councilConfig.protocoloMostrarLegendaDias ?? true,
+        paf_proximo_numero_fisc: this.councilConfig.pafProximoNumeroFisc ?? 1,
+        paf_ultimo_ano: this.councilConfig.pafUltimoAno ?? new Date().getFullYear(),
+        paf_proximo_numero_auto_multa: this.councilConfig.pafProximoNumeroAutoMulta ?? 1,
+        paf_proximo_numero_voto: this.councilConfig.pafProximoNumeroVoto ?? 1,
+        paf_prazo_defesa_dias: this.councilConfig.pafPrazoDefesaDias ?? 5,
+        paf_prazo_instrucao_capital_dias: this.councilConfig.pafPrazoInstrucaoCapitalDias ?? 15,
+        paf_prazo_instrucao_interior_dias: this.councilConfig.pafPrazoInstrucaoInteriorDias ?? 30,
+        paf_prazo_notificacao_multa_dias: this.councilConfig.pafPrazoNotificacaoMultaDias ?? 15,
+        paf_prazo_recurso_cff_dias: this.councilConfig.pafPrazoRecursoCffDias ?? 15,
+        paf_prazo_remessa_cff_dias: this.councilConfig.pafPrazoRemessaCffDias ?? 30,
+        paf_prazo_divida_ativa_dias: this.councilConfig.pafPrazoDividaAtivaDias ?? 120,
+        paf_valor_multa_1: this.councilConfig.pafValorMulta1 ?? 880.00,
+        paf_valor_multa_2: this.councilConfig.pafValorMulta2 ?? 1760.00,
+        paf_valor_multa_3: this.councilConfig.pafValorMulta3 ?? 2640.00,
+        paf_valor_porte_remessa_cff: this.councilConfig.pafValorPorteRemessaCff ?? 93.80,
+        paf_regras_visuais: this.councilConfig.pafRegrasVisuais ?? DEFAULT_PAF_REGRAS_VISUAIS
+      };
+
+      const res = await this.upsertCouncilConfigResilient(fullPayload);
+      let missingPafRegras = res.missingColumns.includes('paf_regras_visuais');
+
+      // Se caiu no fallback mínimo ou se pafRegrasVisuais foi alterado, garante update direto da coluna paf_regras_visuais
+      if (
+        cfg.pafRegrasVisuais !== undefined &&
+        (!res.ok || res.missingColumns.includes('fallback_base')) &&
+        !missingPafRegras
+      ) {
+        const directRes = await supabase
+          .from('council_config')
+          .update({ paf_regras_visuais: this.councilConfig.pafRegrasVisuais ?? [] })
+          .eq('id', targetRowId);
+        if (directRes.error) {
+          const dMsg = String(directRes.error.message || '');
+          if (dMsg.includes('paf_regras_visuais')) {
+            missingPafRegras = true;
+          }
+          return { ok: false, missingPafRegrasColumn: missingPafRegras, error: dMsg };
+        }
+        return { ok: true };
+      }
+
+      if (!res.ok || missingPafRegras) {
+        console.warn('Erro ao salvar council_config:', res.errorMessage || res.missingColumns.join(', '));
+        return {
+          ok: false,
+          missingPafRegrasColumn: missingPafRegras,
+          error: res.errorMessage
+        };
+      }
+
+      return { ok: true };
+    } catch (err: any) {
+      const msg = err?.message || String(err);
+      console.warn('Erro inesperado ao salvar council_config:', msg);
+      return { ok: false, error: msg };
+    }
   }
 
   // REGRAS DE IMPEDIMENTO DE RESPONSABILIDADE TÉCNICA (ART / RT)
