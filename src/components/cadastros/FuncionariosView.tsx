@@ -51,6 +51,8 @@ const MODULOS_DISPONIVEIS: { id: string; nome: string; descricao: string }[] = [
   { id: 'financeiro', nome: 'Financeiro & Anuidades', descricao: 'Boletos bancários, Pix e liquidação' },
   { id: 'cobranca_juridico', nome: 'Jurídico & Dívida Ativa', descricao: 'CDA, execuções e protestos' },
   { id: 'fiscalizacao', nome: 'Fiscalização de Campo', descricao: 'Autos de fiscalização, GPS e offline' },
+  { id: 'paf', nome: 'PAF — Processo Administrativo Fiscal', descricao: 'Acesso à seção PAF (100% Digital), consulta e tramitação de processos fiscais' },
+  { id: 'paf_parametros', nome: 'PAF — Parâmetros, Multas & Motor de Regras', descricao: 'Acesso ao botão Parâmetros & Multas e configuração do Motor de Regras Visual do PAF' },
   { id: 'protocolos', nome: 'Protocolos & Requerimentos', descricao: 'Processos e despachos administrativos' },
   { id: 'relatorios', nome: 'Relatórios & BI Diretoria', descricao: 'Exportações e inteligência de dados' },
   { id: 'formularios', nome: 'Formulários Dinâmicos', descricao: 'Criação e estatísticas de formulários' },

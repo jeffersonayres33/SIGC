@@ -8,15 +8,11 @@ import {
   Eye,
   FileSpreadsheet,
   Filter,
-  History,
   Info,
   Percent,
   Printer,
   RotateCcw,
-  Save,
   Search,
-  ShieldAlert,
-  Trash2,
   UserCheck,
   UserX,
   X,
@@ -28,8 +24,7 @@ import {
   Empresa,
   TermoFiscalizacao,
   PerfilAssistenciaNumero,
-  PerfilAssistenciaResultado,
-  PerfilAssistenciaSnapshot
+  PerfilAssistenciaResultado
 } from '../../types';
 import { storageService } from '../../services/storageService';
 import { toastService } from '../../services/toastService';
@@ -68,9 +63,6 @@ export const PerfilAssistenciaView: React.FC = () => {
   const [empresas, setEmpresas] = useState<Empresa[]>(() => storageService.getEmpresas());
   const [termos, setTermos] = useState<TermoFiscalizacao[]>(() => storageService.getTermosFiscalizacao());
   const [cadastrosBasicos, setCadastrosBasicos] = useState(() => storageService.getCadastrosBasicos());
-  const [snapshotsSalvos, setSnapshotsSalvos] = useState<PerfilAssistenciaSnapshot[]>(() =>
-    storageService.getPerfisAssistencia()
-  );
 
   // Período de apuração
   const [periodoPreset, setPeriodoPreset] = useState<PeriodoPreset>('24m');
@@ -91,22 +83,19 @@ export const PerfilAssistenciaView: React.FC = () => {
   const [sortCol, setSortCol] = useState<SortColumn>('perfil');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
-  // Modais
+  // Modal de Consulta Individual
   const [detalheItem, setDetalheItem] = useState<EmpresaPerfilItem | null>(null);
-  const [isHistoricoModalOpen, setIsHistoricoModalOpen] = useState<boolean>(false);
 
   useEffect(() => {
     const unsubscribe = storageService.subscribe(() => {
       setEmpresas(storageService.getEmpresas());
       setTermos(storageService.getTermosFiscalizacao());
       setCadastrosBasicos(storageService.getCadastrosBasicos());
-      setSnapshotsSalvos(storageService.getPerfisAssistencia());
     });
     return () => unsubscribe();
   }, []);
 
   const council = storageService.getCouncilConfig();
-  const authUser = storageService.getCurrentAuthUser();
 
   const calculoOptions = useMemo(() => {
     if (periodoPreset === 'all') {
@@ -599,52 +588,6 @@ export const PerfilAssistenciaView: React.FC = () => {
     });
   };
 
-  const handleSalvarAvaliacaoNoBanco = () => {
-    if (perfisFiltrados.length === 0) {
-      toastService.warning('Nenhum registro', 'Não há estabelecimentos listados para gravar avaliação.');
-      return;
-    }
-
-    const nowIso = new Date().toISOString();
-    const calculadoPor = authUser?.nome || 'SISTEMA';
-    const snapshots: PerfilAssistenciaSnapshot[] = perfisFiltrados.map(({ empresa, resultado }) => ({
-      id: `paf-${empresa.id}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-      empresaId: empresa.id,
-      empresaInscricao: empresa.inscricao,
-      empresaNome: empresa.nomeFantasia || empresa.razaoSocial,
-      cnpj: empresa.cnpj,
-      periodoLabel: resultado.periodoLabel,
-      periodoMeses:
-        periodoPreset === '24m'
-          ? 24
-          : periodoPreset === '12m'
-          ? 12
-          : periodoPreset === '6m'
-          ? 6
-          : periodoPreset === '36m'
-          ? 36
-          : null,
-      dataInicio: resultado.dataInicioIso || undefined,
-      dataFim: resultado.dataFimIso || undefined,
-      totalInspecoes: resultado.totalInspecoes,
-      qtdPresente: resultado.presentes,
-      qtdAusente: resultado.ausentes,
-      qtdOutros: resultado.outros,
-      percentualPresenca: resultado.percentualPresenca,
-      perfilNumero: resultado.perfil,
-      perfilTitulo: resultado.perfilTitulo,
-      condicaoEmpresa: empresa.condicao || 'Regular',
-      calculadoPor,
-      calculadoEm: nowIso
-    }));
-
-    storageService.savePerfilAssistenciaBatch(snapshots);
-    toastService.success(
-      'Avaliação Salva!',
-      `${snapshots.length} registro(s) de Perfil de Assistência gravados no banco de dados.`
-    );
-  };
-
   const hasActiveFilter =
     searchEmpresa.trim() !== '' ||
     selectedEmpresaIdFilter !== 'todos' ||
@@ -678,22 +621,6 @@ export const PerfilAssistenciaView: React.FC = () => {
 
         {/* Ações e Relatórios */}
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => setIsHistoricoModalOpen(true)}
-            className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold flex items-center space-x-1.5 transition-colors cursor-pointer"
-          >
-            <History className="w-3.5 h-3.5 text-slate-600" />
-            <span>Histórico Salvo ({snapshotsSalvos.length})</span>
-          </button>
-
-          <button
-            onClick={handleSalvarAvaliacaoNoBanco}
-            className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-2xs transition-colors cursor-pointer"
-          >
-            <Save className="w-3.5 h-3.5" />
-            <span>Salvar Avaliação</span>
-          </button>
-
           <button
             onClick={handleExportCSV}
             className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-2xs transition-colors cursor-pointer"
@@ -1284,109 +1211,6 @@ export const PerfilAssistenciaView: React.FC = () => {
               </button>
               <button
                 onClick={() => setDetalheItem(null)}
-                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold cursor-pointer"
-              >
-                Fechar
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Histórico de Avaliações Salvas no Banco */}
-      {isHistoricoModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl w-full max-w-4xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh]">
-            <div className="p-4 sm:p-5 bg-slate-900 text-white flex items-center justify-between shrink-0">
-              <div className="flex items-center space-x-2.5">
-                <History className="w-5 h-5 text-emerald-400" />
-                <div>
-                  <h2 className="text-sm sm:text-base font-black uppercase">
-                    Histórico de Avaliações Gravadas ({snapshotsSalvos.length})
-                  </h2>
-                  <p className="text-[11px] text-slate-300">
-                    Registros salvos na tabela perfis_assistencia_farmaceutica
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => setIsHistoricoModalOpen(false)}
-                className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-5">
-              {snapshotsSalvos.length === 0 ? (
-                <div className="p-10 text-center bg-slate-50 border border-dashed border-slate-200 rounded-2xl text-slate-500 text-xs">
-                  <ShieldAlert className="w-8 h-8 mx-auto mb-2 text-slate-400" />
-                  Nenhuma avaliação foi salva ainda. Utilize o botão <strong>"Salvar Avaliação"</strong> para gravar um retrato do período atual.
-                </div>
-              ) : (
-                <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold uppercase text-slate-600">
-                        <th className="px-3 py-2.5">Empresa</th>
-                        <th className="px-3 py-2.5">Período</th>
-                        <th className="px-3 py-2.5 text-center">Pres. / Aus.</th>
-                        <th className="px-3 py-2.5 text-center">%</th>
-                        <th className="px-3 py-2.5">Perfil</th>
-                        <th className="px-3 py-2.5">Salvo por / Data</th>
-                        <th className="px-3 py-2.5 text-right">Excluir</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {snapshotsSalvos.map(s => {
-                        const meta = getPerfilStyleMeta(s.perfilNumero);
-                        return (
-                          <tr key={s.id} className="hover:bg-slate-50">
-                            <td className="px-3 py-2.5">
-                              <div className="font-bold text-slate-900">{s.empresaNome}</div>
-                              <div className="text-[10px] font-mono text-slate-500">
-                                {s.empresaInscricao ? `Inscr. ${s.empresaInscricao} • ` : ''}
-                                {s.cnpj}
-                              </div>
-                            </td>
-                            <td className="px-3 py-2.5 text-[11px] text-slate-700">{s.periodoLabel}</td>
-                            <td className="px-3 py-2.5 text-center font-mono">
-                              {s.qtdPresente} / {s.qtdAusente} ({s.totalInspecoes})
-                            </td>
-                            <td className="px-3 py-2.5 text-center font-black">{s.percentualPresenca}%</td>
-                            <td className="px-3 py-2.5">
-                              <span className={`px-2 py-0.5 rounded text-[10px] font-black border ${meta.badgeClass}`}>
-                                {meta.label}
-                              </span>
-                            </td>
-                            <td className="px-3 py-2.5 text-[10px] text-slate-500">
-                              <div className="font-bold text-slate-700">{s.calculadoPor}</div>
-                              <div>{new Date(s.calculadoEm).toLocaleString('pt-BR')}</div>
-                            </td>
-                            <td className="px-3 py-2.5 text-right">
-                              <button
-                                onClick={() => {
-                                  storageService.deletePerfilAssistenciaSnapshot(s.id);
-                                  toastService.success('Removido', 'Registro excluído do histórico.');
-                                }}
-                                className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
-                                title="Excluir registro"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-
-            <div className="p-4 bg-slate-50 border-t border-slate-200 flex justify-end shrink-0">
-              <button
-                onClick={() => setIsHistoricoModalOpen(false)}
                 className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold cursor-pointer"
               >
                 Fechar

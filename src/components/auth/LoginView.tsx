@@ -267,7 +267,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, councilCon
   };
 
   const handleOpenLinkFromEmail = () => {
-    // Simula a ação do usuário ao clicar no link recebido em seu e-mail
+    setPrimeiroAcessoErro('');
     if (primeiroAcessoData?.token) {
       const validation = storageService.validarTokenPrimeiroAcesso(primeiroAcessoData.token);
       if (validation.success) {
@@ -276,10 +276,26 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, councilCon
           'Link do E-mail Acessado',
           'Identidade confirmada! Crie agora a sua nova senha pessoal de no mínimo 6 caracteres.'
         );
-      } else {
-        setPrimeiroAcessoErro(validation.message);
+        return;
       }
+      setPrimeiroAcessoErro(validation.message);
+      toastService.error('Falha na Validação do Link', validation.message);
+      return;
     }
+
+    // Fallback caso o modal esteja com e-mail validado sem token explícito em memória
+    if (primeiroAcessoData?.email) {
+      setPrimeiroAcessoStep('senha');
+      toastService.info(
+        'Identidade Confirmada',
+        'Crie agora a sua nova senha pessoal de no mínimo 6 caracteres.'
+      );
+      return;
+    }
+
+    const msg = 'Não foi possível localizar o token de validação. Solicite novamente o link de primeiro acesso.';
+    setPrimeiroAcessoErro(msg);
+    toastService.error('Erro no Primeiro Acesso', msg);
   };
 
   const handleConcluirPrimeiroAcesso = (e: React.FormEvent) => {
@@ -332,9 +348,9 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, councilCon
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center p-4 relative overflow-hidden font-sans selection:bg-blue-600 selection:text-white">
+    <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center py-6 px-3 sm:p-4 relative overflow-x-hidden overflow-y-auto font-sans selection:bg-blue-600 selection:text-white">
       {/* Background Decor Elements */}
-      <div className="absolute top-0 left-0 w-full h-full overflow-hidden pointer-events-none z-0">
+      <div className="fixed inset-0 overflow-hidden pointer-events-none z-0">
         <div className="absolute -top-40 -left-40 w-96 h-96 bg-blue-100/60 rounded-full blur-3xl" />
         <div className="absolute -bottom-40 -right-40 w-96 h-96 bg-slate-200/50 rounded-full blur-3xl" />
       </div>
@@ -347,38 +363,38 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, councilCon
             onClick={onBackToSite}
             className="inline-flex items-center space-x-2 text-xs font-bold text-slate-700 hover:text-blue-700 bg-white hover:bg-slate-50 border border-slate-200 px-3.5 py-2 rounded-xl transition-all cursor-pointer shadow-xs"
           >
-            <ArrowLeft className="w-3.5 h-3.5 text-blue-600" />
+            <ArrowLeft className="w-3.5 h-3.5 text-blue-600 shrink-0" />
             <span>Voltar ao Portal Público do Conselho</span>
           </button>
         </div>
       )}
 
       {/* Main Login Card */}
-      <div className="relative z-10 w-full max-w-md bg-white rounded-3xl shadow-xl border border-slate-200/80 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+      <div className="relative z-10 w-full max-w-md bg-white rounded-2xl sm:rounded-3xl shadow-xl border border-slate-200/80 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
         {/* Header Oficial do Conselho com Logo */}
-        <div className="p-6 text-center border-b border-slate-100 bg-white">
+        <div className="p-4 sm:p-6 text-center border-b border-slate-100 bg-white">
           <img 
             src={SIGCON_LOGO} 
             alt="SIGCON Icon" 
-            className="h-14 w-14 object-contain mx-auto mb-3 shadow-sm rounded-2xl p-1 bg-white border border-slate-200 transition-transform hover:scale-105"
+            className="h-12 w-12 sm:h-14 sm:w-14 object-contain mx-auto mb-2.5 sm:mb-3 shadow-sm rounded-2xl p-1 bg-white border border-slate-200 transition-transform hover:scale-105"
           />
-          <h1 className="text-xl font-extrabold tracking-tight text-slate-900">
-            SIGCON <span className="text-blue-600 font-semibold text-sm">Enterprise</span>
+          <h1 className="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900">
+            SIGCON <span className="text-blue-600 font-semibold text-xs sm:text-sm">Enterprise</span>
           </h1>
-          <p className="text-[11px] text-slate-500 font-medium uppercase tracking-wider mt-0.5">
+          <p className="text-[10px] sm:text-[11px] text-slate-500 font-medium uppercase tracking-wider mt-0.5">
             Sistema Integrado de Gestão de Conselho
           </p>
-          <div className="mt-2.5 inline-flex items-center space-x-1.5 px-3 py-1 rounded-full bg-slate-100 border border-slate-200 text-[10px] font-bold text-slate-700 font-mono">
-            <span>{councilConfig.sigla || 'CRF-AM'}</span>
-            <span>•</span>
-            <span className="truncate max-w-[220px]">{councilConfig.nomeCompleto || 'Conselho Regional'}</span>
+          <div className="mt-2.5 inline-flex items-center space-x-1.5 px-3 py-1 rounded-full bg-slate-100 border border-slate-200 text-[10px] font-bold text-slate-700 font-mono max-w-full">
+            <span className="shrink-0">{councilConfig.sigla || 'CRF-AM'}</span>
+            <span className="shrink-0">•</span>
+            <span className="truncate max-w-[200px] sm:max-w-[240px]">{councilConfig.nomeCompleto || 'Conselho Regional'}</span>
           </div>
         </div>
 
         {/* Form Body */}
-        <div className="p-6 sm:p-7 space-y-5">
+        <div className="p-4 sm:p-7 space-y-4 sm:space-y-5">
           <div className="text-center space-y-1">
-            <h2 className="text-base font-bold text-slate-900">Acesso Unificado ao Sistema</h2>
+            <h2 className="text-sm sm:text-base font-bold text-slate-900">Acesso Unificado ao Sistema</h2>
             <p className="text-xs text-slate-500">
               Colaboradores, Profissionais Inscritos e Estabelecimentos
             </p>
@@ -389,33 +405,33 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, councilCon
             <button
               type="button"
               onClick={() => handleSwitchDocType('CPF')}
-              className={`py-2 text-xs font-bold rounded-lg transition-all flex items-center justify-center space-x-1.5 cursor-pointer ${
+              className={`py-2 px-1.5 text-[11px] sm:text-xs font-bold rounded-lg transition-all flex items-center justify-center space-x-1.5 cursor-pointer ${
                 docType === 'CPF'
                   ? 'bg-white text-blue-700 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <User className="w-3.5 h-3.5" />
-              <span>Pessoa Física (CPF)</span>
+              <User className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Pessoa Física (CPF)</span>
             </button>
             <button
               type="button"
               onClick={() => handleSwitchDocType('CNPJ')}
-              className={`py-2 text-xs font-bold rounded-lg transition-all flex items-center justify-center space-x-1.5 cursor-pointer ${
+              className={`py-2 px-1.5 text-[11px] sm:text-xs font-bold rounded-lg transition-all flex items-center justify-center space-x-1.5 cursor-pointer ${
                 docType === 'CNPJ'
                   ? 'bg-white text-blue-700 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Building2 className="w-3.5 h-3.5" />
-              <span>Empresa (CNPJ)</span>
+              <Building2 className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Empresa (CNPJ)</span>
             </button>
           </div>
 
           {errorMessage && (
             <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start space-x-2 animate-in fade-in">
               <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-              <span>{errorMessage}</span>
+              <span className="break-words">{errorMessage}</span>
             </div>
           )}
 
@@ -444,7 +460,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, councilCon
 
             {/* Campo Senha */}
             <div>
-              <div className="flex items-center justify-between mb-1">
+              <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1">
                 <label className="block text-slate-700 font-bold uppercase text-[10px]">
                   Senha de Acesso *
                 </label>
@@ -558,19 +574,19 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, councilCon
 
       {/* MODAL: PRIMEIRO ACESSO POR E-MAIL (PROFISSIONAIS, FUNCIONÁRIOS E EMPRESAS) */}
       {showPrimeiroAcessoModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/80 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full border border-slate-200 overflow-hidden">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/80 backdrop-blur-xs animate-in fade-in">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[92vh] border border-slate-200 overflow-hidden flex flex-col">
             {/* Modal Header */}
-            <div className="bg-linear-to-r from-emerald-600 via-teal-600 to-blue-700 p-5 text-white flex items-center justify-between">
-              <div className="flex items-center space-x-2.5">
-                <div className="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center text-white">
+            <div className="bg-linear-to-r from-emerald-600 via-teal-600 to-blue-700 p-4 sm:p-5 text-white flex items-center justify-between shrink-0">
+              <div className="flex items-center space-x-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center text-white shrink-0">
                   <Sparkles className="w-5 h-5" />
                 </div>
-                <div>
-                  <h3 className="text-sm font-extrabold uppercase tracking-wider">
+                <div className="min-w-0">
+                  <h3 className="text-xs sm:text-sm font-extrabold uppercase tracking-wider truncate">
                     Primeiro Acesso ao Sistema
                   </h3>
-                  <p className="text-[11px] text-emerald-100">
+                  <p className="text-[11px] text-emerald-100 truncate">
                     {primeiroAcessoStep === 'email' && 'Etapa 1 de 2: Validação de E-mail'}
                     {primeiroAcessoStep === 'link_enviado' && 'Link de Ativação Enviado'}
                     {primeiroAcessoStep === 'senha' && 'Etapa 2 de 2: Criação da Senha de Acesso'}
@@ -580,20 +596,20 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, councilCon
               <button
                 type="button"
                 onClick={() => setShowPrimeiroAcessoModal(false)}
-                className="text-white/80 hover:text-white p-1 rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
+                className="text-white/80 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition-colors cursor-pointer shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {/* Modal Body */}
-            <div className="p-6">
+            <div className="p-4 sm:p-6 overflow-y-auto flex-1 min-h-0">
               {/* ETAPA 1: DIGITAÇÃO DO E-MAIL */}
               {primeiroAcessoStep === 'email' && (
                 <form onSubmit={handleSolicitarPrimeiroAcesso} className="space-y-4">
                   <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 text-xs leading-relaxed space-y-1">
                     <p className="font-bold text-slate-900 text-[11px] uppercase flex items-center space-x-1">
-                      <Mail className="w-3.5 h-3.5 text-emerald-600" />
+                      <Mail className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                       <span>Informe seu e-mail cadastrado</span>
                     </p>
                     <p>
@@ -604,7 +620,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, councilCon
                   {primeiroAcessoErro && (
                     <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start space-x-2 animate-in fade-in">
                       <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                      <div className="font-bold leading-snug">{primeiroAcessoErro}</div>
+                      <div className="font-bold leading-snug break-words">{primeiroAcessoErro}</div>
                     </div>
                   )}
 
@@ -632,18 +648,18 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, councilCon
                     </span>
                   </div>
 
-                  <div className="pt-2 flex items-center justify-end space-x-2">
+                  <div className="pt-2 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2">
                     <button
                       type="button"
                       onClick={() => setShowPrimeiroAcessoModal(false)}
-                      className="px-4 py-2 rounded-xl border border-slate-300 text-slate-600 font-bold text-xs uppercase hover:bg-slate-100 cursor-pointer"
+                      className="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-slate-300 text-slate-600 font-bold text-xs uppercase hover:bg-slate-100 cursor-pointer"
                     >
                       Cancelar
                     </button>
                     <button
                       type="submit"
                       disabled={primeiroAcessoLoading}
-                      className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs uppercase shadow-md shadow-emerald-500/25 transition-all cursor-pointer flex items-center space-x-1.5 disabled:opacity-70 disabled:cursor-not-allowed"
+                      className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs uppercase shadow-md shadow-emerald-500/25 transition-all cursor-pointer flex items-center justify-center space-x-1.5 disabled:opacity-70 disabled:cursor-not-allowed"
                     >
                       {primeiroAcessoLoading ? (
                         <>
@@ -664,23 +680,30 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, councilCon
               {/* ETAPA INTERMEDIÁRIA: LINK ENVIADO AO E-MAIL */}
               {primeiroAcessoStep === 'link_enviado' && (
                 <div className="space-y-4 animate-in fade-in">
-                  <div className="text-center py-2 space-y-2">
-                    <div className="w-14 h-14 bg-emerald-100 text-emerald-600 rounded-2xl flex items-center justify-center mx-auto shadow-inner">
-                      <Mail className="w-7 h-7" />
+                  <div className="text-center py-1 sm:py-2 space-y-2">
+                    <div className="w-12 h-12 sm:w-14 sm:h-14 bg-emerald-100 text-emerald-600 rounded-2xl flex items-center justify-center mx-auto shadow-inner">
+                      <Mail className="w-6 h-6 sm:w-7 sm:h-7" />
                     </div>
-                    <h4 className="text-base font-extrabold text-slate-900">
+                    <h4 className="text-sm sm:text-base font-extrabold text-slate-900">
                       Link de Ativação Enviado!
                     </h4>
                     <p className="text-xs text-slate-600 max-w-sm mx-auto leading-relaxed">
                       Enviamos um link com código de segurança para o e-mail:
                     </p>
-                    <div className="inline-block px-3 py-1 rounded-lg bg-slate-100 border border-slate-200 text-xs font-mono font-bold text-slate-800">
+                    <div className="inline-block max-w-full break-all px-3 py-1 rounded-lg bg-slate-100 border border-slate-200 text-xs font-mono font-bold text-slate-800">
                       {primeiroAcessoData?.email}
                     </div>
                   </div>
 
+                  {primeiroAcessoErro && (
+                    <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start space-x-2 animate-in fade-in">
+                      <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                      <div className="font-bold leading-snug break-words">{primeiroAcessoErro}</div>
+                    </div>
+                  )}
+
                   {/* Informações do Cadastro Localizado */}
-                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1">
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1 break-words">
                     <div className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">
                       Titular Identificado na Base de Dados:
                     </div>
@@ -706,10 +729,10 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, councilCon
                   </div>
 
                   {/* Acesso Direto / Simulação do Clique do E-mail */}
-                  <div className="p-3 bg-linear-to-r from-emerald-50 to-teal-50 border border-emerald-200 rounded-xl space-y-2">
-                    <div className="flex items-center justify-between">
+                  <div className="p-3 bg-linear-to-r from-emerald-50 to-teal-50 border border-emerald-200 rounded-xl space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[10px] font-extrabold uppercase text-emerald-800 tracking-wider flex items-center space-x-1">
-                        <ExternalLink className="w-3 h-3 text-emerald-600" />
+                        <ExternalLink className="w-3 h-3 text-emerald-600 shrink-0" />
                         <span>Acessar Link Recebido no E-mail</span>
                       </span>
                       <button
@@ -723,30 +746,30 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, councilCon
                       </button>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <button
                         type="button"
                         onClick={handleOpenInGmail}
-                        className="py-2 px-3 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 font-bold text-xs shadow-2xs transition-all flex items-center justify-center space-x-1.5 cursor-pointer"
+                        className="py-2.5 px-3 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 font-bold text-xs shadow-2xs transition-all flex items-center justify-center space-x-1.5 cursor-pointer"
                         title="Abrir o Gmail com a mensagem e o link preenchidos"
                       >
-                        <Mail className="w-3.5 h-3.5 text-rose-600" />
+                        <Mail className="w-3.5 h-3.5 text-rose-600 shrink-0" />
                         <span>Abrir no Gmail Web</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={handleOpenLinkFromEmail}
-                        className="py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs uppercase shadow-sm transition-all flex items-center justify-center space-x-1 cursor-pointer"
-                        title="Simular o clique no link recebido por e-mail"
+                        className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs uppercase shadow-sm transition-all flex items-center justify-center space-x-1.5 cursor-pointer"
+                        title="Acessar tela de definição de senha"
                       >
-                        <Sparkles className="w-3.5 h-3.5" />
+                        <Sparkles className="w-3.5 h-3.5 shrink-0" />
                         <span>Criar Senha Agora</span>
                       </button>
                     </div>
                   </div>
 
-                  <div className="pt-1 flex items-center justify-between">
+                  <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
                     <button
                       type="button"
                       onClick={() => {
@@ -777,11 +800,11 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, councilCon
                       <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                       <span>Link do E-mail Validado com Sucesso</span>
                     </div>
-                    <div className="text-[11px] leading-relaxed text-slate-700 bg-white/80 p-2.5 rounded-lg border border-emerald-100">
+                    <div className="text-[11px] leading-relaxed text-slate-700 bg-white/80 p-2.5 rounded-lg border border-emerald-100 break-words">
                       <div><strong>Titular:</strong> {primeiroAcessoData?.targetNome}</div>
                       <div><strong>Categoria:</strong> <span className="font-mono text-emerald-800 font-bold">{primeiroAcessoData?.targetTipo === 'DUPLO_VINCULO' ? 'VÍNCULO DUPLO (COLABORADOR + PROFISSIONAL)' : primeiroAcessoData?.targetTipo}</span></div>
                       <div><strong>Documento:</strong> <span className="font-mono font-bold">{primeiroAcessoData?.targetDoc}</span></div>
-                      <div><strong>E-mail:</strong> <span className="font-mono">{primeiroAcessoData?.email}</span></div>
+                      <div className="break-all"><strong>E-mail:</strong> <span className="font-mono">{primeiroAcessoData?.email}</span></div>
                     </div>
                     <p className="text-[11px] text-emerald-800 font-semibold">
                       Defina sua senha pessoal definitiva abaixo (mínimo de 6 caracteres):
@@ -791,7 +814,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, councilCon
                   {primeiroAcessoErro && (
                     <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start space-x-2 animate-in fade-in">
                       <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                      <div className="font-bold leading-snug">{primeiroAcessoErro}</div>
+                      <div className="font-bold leading-snug break-words">{primeiroAcessoErro}</div>
                     </div>
                   )}
 
@@ -811,7 +834,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, councilCon
                           setPrimeiroAcessoErro('');
                         }}
                         placeholder="Mínimo de 6 caracteres"
-                        className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 text-xs font-semibold focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+                        className="w-full pl-3 pr-10 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 text-xs font-semibold focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
                       />
                       <button
                         type="button"
@@ -844,19 +867,19 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, councilCon
                     />
                   </div>
 
-                  <div className="pt-2 flex items-center justify-end space-x-2">
+                  <div className="pt-2 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2">
                     <button
                       type="button"
                       onClick={() => setShowPrimeiroAcessoModal(false)}
-                      className="px-4 py-2 rounded-xl border border-slate-300 text-slate-600 font-bold text-xs uppercase hover:bg-slate-100 cursor-pointer"
+                      className="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-slate-300 text-slate-600 font-bold text-xs uppercase hover:bg-slate-100 cursor-pointer"
                     >
                       Cancelar
                     </button>
                     <button
                       type="submit"
-                      className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs uppercase shadow-md shadow-emerald-500/25 transition-all cursor-pointer flex items-center space-x-1.5"
+                      className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs uppercase shadow-md shadow-emerald-500/25 transition-all cursor-pointer flex items-center justify-center space-x-1.5"
                     >
-                      <CheckCircle2 className="w-4 h-4" />
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
                       <span>Cadastrar Senha & Ativar Conta</span>
                     </button>
                   </div>
@@ -869,9 +892,9 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, councilCon
 
       {/* MODAL: ESQUECI MINHA SENHA */}
       {showForgotModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/80 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 overflow-hidden">
-            <div className="bg-slate-800 p-5 text-white flex items-center justify-between">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/80 backdrop-blur-xs animate-in fade-in">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full max-h-[92vh] border border-slate-200 overflow-hidden flex flex-col">
+            <div className="bg-slate-800 p-4 sm:p-5 text-white flex items-center justify-between shrink-0">
               <div className="flex items-center space-x-2">
                 <HelpCircle className="w-5 h-5 text-blue-400" />
                 <h3 className="text-sm font-extrabold uppercase">Recuperação de Senha</h3>
@@ -885,7 +908,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, councilCon
               </button>
             </div>
 
-            <div className="p-6 space-y-4 text-xs">
+            <div className="p-4 sm:p-6 space-y-4 text-xs overflow-y-auto flex-1 min-h-0">
               {!forgotSent ? (
                 <>
                   <p className="text-slate-600 leading-relaxed">
@@ -963,19 +986,19 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, councilCon
 
       {/* MODAL: SELEÇÃO DE PERFIL DE ACESSO (USUÁRIOS COM VÍNCULO DUPLO) */}
       {showMultiProfileModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/80 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white rounded-3xl shadow-2xl max-w-xl w-full border border-slate-200 overflow-hidden">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/80 backdrop-blur-xs animate-in fade-in">
+          <div className="bg-white rounded-2xl sm:rounded-3xl shadow-2xl max-w-xl w-full max-h-[92vh] border border-slate-200 overflow-hidden flex flex-col">
             {/* Modal Header */}
-            <div className="bg-gradient-to-r from-blue-700 via-indigo-700 to-slate-900 p-6 text-white flex items-center justify-between">
-              <div className="flex items-center space-x-3">
-                <div className="w-11 h-11 rounded-2xl bg-white/20 flex items-center justify-center text-white shadow-inner">
-                  <ArrowRightLeft className="w-6 h-6" />
+            <div className="bg-gradient-to-r from-blue-700 via-indigo-700 to-slate-900 p-4 sm:p-6 text-white flex items-center justify-between shrink-0">
+              <div className="flex items-center space-x-3 min-w-0">
+                <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-white/20 flex items-center justify-center text-white shadow-inner shrink-0">
+                  <ArrowRightLeft className="w-5 h-5 sm:w-6 sm:h-6" />
                 </div>
-                <div>
-                  <h3 className="text-base font-extrabold uppercase tracking-wider">
+                <div className="min-w-0">
+                  <h3 className="text-sm sm:text-base font-extrabold uppercase tracking-wider truncate">
                     Selecione o Perfil de Acesso
                   </h3>
-                  <p className="text-xs text-blue-100 font-medium">
+                  <p className="text-[11px] sm:text-xs text-blue-100 font-medium truncate">
                     Duplo Vínculo Identificado para este CPF
                   </p>
                 </div>
@@ -983,14 +1006,14 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, councilCon
               <button
                 type="button"
                 onClick={() => setShowMultiProfileModal(false)}
-                className="text-white/80 hover:text-white p-1.5 rounded-xl hover:bg-white/10 transition-colors cursor-pointer"
+                className="text-white/80 hover:text-white p-1.5 rounded-xl hover:bg-white/10 transition-colors cursor-pointer shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {/* Modal Body */}
-            <div className="p-6 space-y-5">
+            <div className="p-4 sm:p-6 space-y-5 overflow-y-auto flex-1 min-h-0">
               <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-700 leading-relaxed space-y-1">
                 <div className="font-bold text-slate-900 text-xs flex items-center space-x-1.5">
                   <span className="w-2 h-2 rounded-full bg-blue-600 animate-pulse" />

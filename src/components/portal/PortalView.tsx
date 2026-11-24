@@ -38,7 +38,7 @@ import { LancamentoFinanceiro, Empresa, Profissional, HistoricoVinculoProfission
 import { toastService } from '../../services/toastService';
 import { maskCEP, fetchAddressByCEP, maskPhone } from '../../utils/documentUtils';
 import { isRecursoPFLiberado, isRecursoPJLiberado } from '../../utils/permissionUtils';
-import { DynamicFieldRenderer } from '../formularios/DynamicFieldRenderer';
+import { FormRenderer } from '../formularios/FormRenderer';
 import { uploadOriginalFile, formatAttachmentSize, StoredAttachment } from '../../services/fileStorageService';
 
 interface PortalViewProps {
@@ -84,7 +84,13 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
 
   // Enterprise state
   const allEmpresas = storageService.getEmpresas();
-  const empresaLogada = allEmpresas[0];
+  const empresaLogada =
+    allEmpresas.find(
+      (e) =>
+        (authUser?.tipo === 'EMPRESA' || authUser?.role === 'PORTAL_EMPRESA') &&
+        (e.id === authUser?.id ||
+          (authUser?.documentoLimpo && (e.cnpj || '').replace(/\D/g, '') === authUser.documentoLimpo))
+    ) || allEmpresas[0];
 
   // Petition subjects from Cadastros Básicos
   const assuntosPF = storageService.getCadastrosBasicos('ASSUNTO_REQUERIMENTO_PF').filter(i => i.ativo);
@@ -1268,9 +1274,9 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
 
       {/* Modal para Preenchimento de Formulário Dinâmico */}
       {formDinamicoAtivo && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white border border-slate-200 rounded-2xl max-w-2xl w-full p-6 space-y-5 shadow-2xl my-8">
-            <div className="flex items-start justify-between border-b border-slate-100 pb-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-2xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl my-auto">
+            <div className="shrink-0 flex items-start justify-between border-b border-slate-100 p-5 sm:p-6 pb-4">
               <div>
                 <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-cyan-100 text-cyan-800">
                   {formDinamicoAtivo.categoria || 'Formulário Oficial'}
@@ -1287,64 +1293,7 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
               </button>
             </div>
 
-            <form 
-              onSubmit={async (e) => {
-                e.preventDefault();
-                if (!formDinamicoAtivo || isSubmittingForm) return;
-
-                for (const campo of formDinamicoAtivo.campos || []) {
-                  const v = respostasForm[campo.id];
-                  if (campo.obrigatorio && (v === undefined || v === null || v === '' || v === false)) {
-                    toastService.warning('Campo Obrigatório', `Por favor preencha o campo: "${campo.label}"`);
-                    return;
-                  }
-                }
-
-                const isPF = viewMode.includes('PF');
-                const autorNome = isAnonimoSubmit ? 'Anônimo / Manifestante' : (isPF ? profData.nome : empresaLogada?.razaoSocial || 'Inscrito');
-                const autorDoc = isAnonimoSubmit ? 'ANÔNIMO' : (isPF ? profData.cpf : empresaLogada?.cnpj || '000.000.000-00');
-
-                setIsSubmittingForm(true);
-                try {
-                  const novaResp: RespostaFormulario = {
-                    id: `resp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                    formularioId: formDinamicoAtivo.id,
-                    formularioTitulo: formDinamicoAtivo.titulo,
-                    autorNome,
-                    autorDocumento: String(autorDoc).slice(0, 100),
-                    autorEmail: isAnonimoSubmit ? undefined : (isPF ? profData.emailPessoal : empresaLogada?.email),
-                    autorTelefone: isAnonimoSubmit ? undefined : (isPF ? profData.celular : empresaLogada?.telefone),
-                    canalOrigem: isPF ? 'PROFISSIONAL' : 'EMPRESA',
-                    protocoloGerado: '',
-                    vinculoId: isAnonimoSubmit ? undefined : (isPF ? profData?.id : empresaLogada?.id),
-                    vinculoInscricao: isAnonimoSubmit ? undefined : (isPF ? profData?.inscricao : empresaLogada?.inscricao),
-                    dataEnvio: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-                    respostas: respostasForm,
-                    dadosCampos: respostasForm,
-                    anexos: anexosForm,
-                    status: formDinamicoAtivo.statusProtocoloInicial || 'Em Análise'
-                  };
-
-                  const result = await storageService.submitFormResponseAsync(novaResp);
-
-                  if (result.synced) {
-                    toastService.success(
-                      'Formulário Protocolado',
-                      `Suas respostas foram salvas e sincronizadas com sucesso. Protocolo gerado: ${result.protocolo}.`
-                    );
-                  } else {
-                    toastService.warning(
-                      'Protocolo Registrado Localmente',
-                      `Protocolo ${result.protocolo} criado, mas houve falha ao sincronizar na nuvem (${result.error || 'verifique a conexão'}).`
-                    );
-                  }
-                  setFormDinamicoAtivo(null);
-                } finally {
-                  setIsSubmittingForm(false);
-                }
-              }}
-              className="space-y-4 text-xs"
-            >
+            <div className="flex-1 min-h-0 overflow-y-auto p-5 sm:p-6 space-y-4 text-xs">
               {/* Opção de Envio Anônimo se permitido */}
               {formDinamicoAtivo.permiteAnonimo && (
                 <div className="p-3 bg-purple-50 border border-purple-200 rounded-xl flex items-center justify-between">
@@ -1361,107 +1310,133 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
                 </div>
               )}
 
-              {/* Renderização dinâmica dos campos */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 max-h-[60vh] overflow-y-auto pr-2">
-                {formDinamicoAtivo.campos?.map((campo) => (
-                  <div
-                    key={campo.id}
-                    className={
-                      campo.tipo === 'textarea' || campo.tipo === 'endereco_cep' || campo.tipo === 'empresa_vinculada' || campo.tipo === 'profissional_vinculado' || campo.larguraCol === '12' || campo.larguraCol === 12
-                        ? 'sm:col-span-2'
-                        : 'sm:col-span-1'
-                    }
-                  >
-                    <DynamicFieldRenderer
-                      campo={campo}
-                      value={respostasForm[campo.id]}
-                      onChange={(val) => setRespostasForm(prev => ({ ...prev, [campo.id]: val }))}
-                    />
+              {/* Anexos Gerais de Arquivos se o formulário permitir */}
+              {formDinamicoAtivo.permiteAnexos && (
+                <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-800 flex items-center space-x-1.5">
+                      <Paperclip className="w-4 h-4 text-cyan-600" />
+                      <span>Anexo Geral de Documentos ({formDinamicoAtivo.tiposAnexosPermitidos?.join(', ') || 'PDF, DOCX, JPG, PNG'})</span>
+                    </span>
+                    <span className="text-[10px] text-slate-500">Máx: {formDinamicoAtivo.tamanhoMaximoMb || 10} MB</span>
                   </div>
-                ))}
 
-                {/* Anexos de Arquivos se o formulário permitir */}
-                {formDinamicoAtivo.permiteAnexos && (
-                  <div className="sm:col-span-2 p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-slate-800 flex items-center space-x-1.5">
-                        <Paperclip className="w-4 h-4 text-cyan-600" />
-                        <span>Anexo de Documentos ({formDinamicoAtivo.tiposAnexosPermitidos?.join(', ') || 'PDF, DOCX, JPG, PNG'})</span>
-                      </span>
-                      <span className="text-[10px] text-slate-500">Máx: {formDinamicoAtivo.tamanhoMaximoMb || 10} MB</span>
+                  <input
+                    type="file"
+                    multiple
+                    accept={formDinamicoAtivo.tiposAnexosPermitidos?.join(',') || '.pdf,.docx,.jpg,.png'}
+                    onChange={async (e) => {
+                      const files = e.target.files;
+                      if (!files || files.length === 0) return;
+                      const limiteMB = formDinamicoAtivo.tamanhoMaximoMb || 10;
+                      const fileList = Array.from(files);
+                      e.target.value = '';
+
+                      let added = 0;
+                      for (const file of fileList) {
+                        const sizeMb = file.size / (1024 * 1024);
+                        if (sizeMb > limiteMB) {
+                          toastService.warning('Arquivo Excede o Limite', `"${file.name}" (${sizeMb.toFixed(2)} MB) excede ${limiteMB} MB.`);
+                          continue;
+                        }
+                        try {
+                          const stored = await uploadOriginalFile(file, 'portal');
+                          setAnexosForm(prev => [...prev, stored]);
+                          added++;
+                        } catch {
+                          toastService.error('Erro no Anexo', `Não foi possível ler o arquivo "${file.name}".`);
+                        }
+                      }
+                      if (added > 0) {
+                        toastService.info('Anexo Adicionado', `${added} arquivo(s) original(is) carregado(s) sem alterações.`);
+                      }
+                    }}
+                    className="w-full text-xs text-slate-600 cursor-pointer"
+                  />
+
+                  {anexosForm.length > 0 && (
+                    <div className="space-y-1 pt-1">
+                      {anexosForm.map((anx, idx) => (
+                        <div key={idx} className="flex items-center justify-between p-2 bg-white rounded-lg border border-slate-200 text-xs">
+                          <span className="truncate max-w-xs text-slate-800 font-medium">{anx.nome} ({formatAttachmentSize(anx)})</span>
+                          <button
+                            type="button"
+                            onClick={() => setAnexosForm(prev => prev.filter((_, i) => i !== idx))}
+                            className="text-rose-600 hover:text-rose-800 font-bold px-1 cursor-pointer"
+                          >
+                            Remover
+                          </button>
+                        </div>
+                      ))}
                     </div>
+                  )}
+                </div>
+              )}
 
-                    <input
-                      type="file"
-                      multiple
-                      accept={formDinamicoAtivo.tiposAnexosPermitidos?.join(',') || '.pdf,.docx,.jpg,.png'}
-                      onChange={async (e) => {
-                        const files = e.target.files;
-                        if (!files || files.length === 0) return;
-                        const limiteMB = formDinamicoAtivo.tamanhoMaximoMb || 10;
-                        const fileList = Array.from(files);
-                        e.target.value = '';
+              <FormRenderer
+                formulario={formDinamicoAtivo}
+                values={respostasForm}
+                onChange={setRespostasForm}
+                simulationMode="REAL"
+                isSubmitting={isSubmittingForm}
+                submitLabel="Enviar & Gerar Protocolo"
+                onSubmit={async ({ values, resolvedSector, attachmentsFromBlocks }) => {
+                  if (!formDinamicoAtivo || isSubmittingForm) return;
+                  const isPF = viewMode.includes('PF');
+                  const autorNome = isAnonimoSubmit ? 'Anônimo / Manifestante' : (isPF ? profData.nome : empresaLogada?.razaoSocial || 'Inscrito');
+                  const autorDoc = isAnonimoSubmit ? 'ANÔNIMO' : (isPF ? profData.cpf : empresaLogada?.cnpj || '000.000.000-00');
 
-                        let added = 0;
-                        for (const file of fileList) {
-                          const sizeMb = file.size / (1024 * 1024);
-                          if (sizeMb > limiteMB) {
-                            toastService.warning('Arquivo Excede o Limite', `"${file.name}" (${sizeMb.toFixed(2)} MB) excede ${limiteMB} MB.`);
-                            continue;
-                          }
-                          try {
-                            const stored = await uploadOriginalFile(file, 'portal');
-                            setAnexosForm(prev => [...prev, stored]);
-                            added++;
-                          } catch {
-                            toastService.error('Erro no Anexo', `Não foi possível ler o arquivo "${file.name}".`);
-                          }
-                        }
-                        if (added > 0) {
-                          toastService.info('Anexo Adicionado', `${added} arquivo(s) original(is) carregado(s) sem alterações.`);
-                        }
-                      }}
-                      className="w-full text-xs text-slate-600 cursor-pointer"
-                    />
+                  setIsSubmittingForm(true);
+                  try {
+                    const novaResp: RespostaFormulario = {
+                      id: `resp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                      formularioId: formDinamicoAtivo.id,
+                      formularioTitulo: formDinamicoAtivo.titulo,
+                      autorNome,
+                      autorDocumento: String(autorDoc).slice(0, 100),
+                      autorEmail: isAnonimoSubmit ? undefined : (isPF ? profData.emailPessoal : empresaLogada?.email),
+                      autorTelefone: isAnonimoSubmit ? undefined : (isPF ? profData.celular : empresaLogada?.telefone),
+                      canalOrigem: isPF ? 'PROFISSIONAL' : 'EMPRESA',
+                      protocoloGerado: '',
+                      setorDestinoResolvido: resolvedSector,
+                      vinculoId: isAnonimoSubmit ? undefined : (isPF ? profData?.id : empresaLogada?.id),
+                      vinculoInscricao: isAnonimoSubmit ? undefined : (isPF ? profData?.inscricao : empresaLogada?.inscricao),
+                      dataEnvio: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
+                      respostas: values,
+                      dadosCampos: values,
+                      anexos: [...anexosForm, ...attachmentsFromBlocks],
+                      status: formDinamicoAtivo.statusProtocoloInicial || 'Em Análise'
+                    };
 
-                    {anexosForm.length > 0 && (
-                      <div className="space-y-1 pt-1">
-                        {anexosForm.map((anx, idx) => (
-                          <div key={idx} className="flex items-center justify-between p-2 bg-white rounded-lg border border-slate-200 text-xs">
-                            <span className="truncate max-w-xs text-slate-800 font-medium">{anx.nome} ({formatAttachmentSize(anx)})</span>
-                            <button
-                              type="button"
-                              onClick={() => setAnexosForm(prev => prev.filter((_, i) => i !== idx))}
-                              className="text-rose-600 hover:text-rose-800 font-bold px-1 cursor-pointer"
-                            >
-                              Remover
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
+                    const result = await storageService.submitFormResponseAsync(novaResp);
 
-              <div className="flex items-center justify-end space-x-3 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setFormDinamicoAtivo(null)}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmittingForm}
-                  className="px-5 py-2 bg-cyan-600 hover:bg-cyan-700 disabled:bg-slate-300 text-white font-bold rounded-xl text-xs shadow-md cursor-pointer flex items-center space-x-1.5"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  <span>{isSubmittingForm ? 'Enviando...' : 'Enviar & Gerar Protocolo'}</span>
-                </button>
-              </div>
-            </form>
+                    if (result.synced) {
+                      if (result.pafVinculado) {
+                        toastService.success(
+                          'Defesa Protocolada e Vinculada ao PAF!',
+                          `Protocolo ${result.protocolo} juntado automaticamente ao PAF nº ${result.pafVinculado.numeroProcessoFisc} (AI: ${result.pafVinculado.numeroAutoInfracao}) — ${result.pafVinculado.classificacaoDefesa}.`
+                        );
+                      } else {
+                        toastService.success(
+                          'Formulário Protocolado',
+                          `Protocolo gerado: ${result.protocolo} (Setor: ${resolvedSector}).`
+                        );
+                      }
+                    } else {
+                      toastService.warning(
+                        'Protocolo Registrado Localmente',
+                        result.pafVinculado
+                          ? `Protocolo ${result.protocolo} vinculado localmente ao PAF nº ${result.pafVinculado.numeroProcessoFisc}, mas houve falha ao sincronizar na nuvem (${result.error || 'verifique a conexão'}).`
+                          : `Protocolo ${result.protocolo} criado, mas houve falha ao sincronizar na nuvem (${result.error || 'verifique a conexão'}).`
+                      );
+                    }
+                    setFormDinamicoAtivo(null);
+                  } finally {
+                    setIsSubmittingForm(false);
+                  }
+                }}
+              />
+            </div>
           </div>
         </div>
       )}

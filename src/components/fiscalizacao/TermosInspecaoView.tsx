@@ -19,7 +19,8 @@ import {
   ChevronRight,
   ArrowUpDown,
   ArrowUp,
-  ArrowDown
+  ArrowDown,
+  Scale
 } from 'lucide-react';
 import { TermoFiscalizacao, Empresa } from '../../types';
 import { storageService } from '../../services/storageService';
@@ -85,7 +86,11 @@ const getOcorrenciaLabel = (t: TermoFiscalizacao): string => {
   return 'Regular';
 };
 
-export const TermosInspecaoView: React.FC = () => {
+interface TermosInspecaoViewProps {
+  onOpenPaf?: (pafId: string) => void;
+}
+
+export const TermosInspecaoView: React.FC<TermosInspecaoViewProps> = ({ onOpenPaf }) => {
   const [storageTick, setStorageTick] = useState(0);
 
   useEffect(() => {
@@ -98,6 +103,13 @@ export const TermosInspecaoView: React.FC = () => {
   const allTermos = useMemo(() => storageService.getTermosFiscalizacao(), [storageTick]);
   const allEmpresas = useMemo(() => storageService.getEmpresas(), [storageTick]);
   const cadastrosBasicos = useMemo(() => storageService.getCadastrosBasicos(), [storageTick]);
+  const pafByTermoId = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof storageService.getPafs>[number]>();
+    storageService.getPafs().forEach((p) => {
+      if (p.termoId) map.set(p.termoId, p);
+    });
+    return map;
+  }, [storageTick]);
 
   // Collapsible filter panel state (hidden by default, matching Fiscalização Eletrônica)
   const [showFiltrosInline, setShowFiltrosInline] = useState(false);
@@ -956,9 +968,26 @@ export const TermosInspecaoView: React.FC = () => {
                       <td className="py-3.5 px-4">
                         <div className="flex flex-wrap items-center gap-1.5">
                           {termo.autoInfracaoGerado ? (
-                            <span className="px-2 py-0.5 rounded text-[10px] font-extrabold bg-rose-100 text-rose-800 border border-rose-200">
-                              Auto: {termo.numeroAutoInfracao}
-                            </span>
+                            <>
+                              <span className="px-2 py-0.5 rounded text-[10px] font-extrabold bg-rose-100 text-rose-800 border border-rose-200">
+                                Auto: {termo.numeroAutoInfracao}
+                              </span>
+                              {(() => {
+                                const pafVinc = pafByTermoId.get(termo.id);
+                                if (!pafVinc) return null;
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenPaf?.(pafVinc.id)}
+                                    title="Abrir Processo Administrativo Fiscal (PAF) vinculado"
+                                    className="px-2 py-0.5 rounded text-[10px] font-extrabold bg-indigo-100 text-indigo-800 border border-indigo-200 hover:bg-indigo-200 transition-colors inline-flex items-center space-x-1 cursor-pointer"
+                                  >
+                                    <Scale className="w-2.5 h-2.5" />
+                                    <span>PAF {pafVinc.numeroProcessoFisc}</span>
+                                  </button>
+                                );
+                              })()}
+                            </>
                           ) : null}
 
                           {termo.notificacaoAtiva ? (
@@ -1189,9 +1218,28 @@ export const TermosInspecaoView: React.FC = () => {
               {/* Auto de Infração */}
               {selectedTermoForDetails.autoInfracaoGerado && (
                 <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl text-rose-900">
-                  <div className="font-bold text-xs uppercase flex items-center space-x-1.5">
-                    <AlertOctagon className="w-4 h-4 text-rose-600" />
-                    <span>Auto de Infração nº {selectedTermoForDetails.numeroAutoInfracao}</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-bold text-xs uppercase flex items-center space-x-1.5">
+                      <AlertOctagon className="w-4 h-4 text-rose-600" />
+                      <span>Auto de Infração nº {selectedTermoForDetails.numeroAutoInfracao}</span>
+                    </div>
+                    {(() => {
+                      const pafVinc = pafByTermoId.get(selectedTermoForDetails.id);
+                      if (!pafVinc) return null;
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedTermoForDetails(null);
+                            onOpenPaf?.(pafVinc.id);
+                          }}
+                          className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold inline-flex items-center space-x-1 cursor-pointer"
+                        >
+                          <Scale className="w-3 h-3" />
+                          <span>PAF {pafVinc.numeroProcessoFisc}</span>
+                        </button>
+                      );
+                    })()}
                   </div>
                   <p className="mt-1 text-xs font-semibold">Infrações lavradas pelo fiscal:</p>
                   <ul className="mt-1 list-disc list-inside space-y-0.5">

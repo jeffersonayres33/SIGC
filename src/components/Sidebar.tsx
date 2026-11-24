@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   Users, 
   Building2, 
@@ -36,6 +36,7 @@ import { UserRole, AuthUser } from '../types';
 import { CouncilConfig, storageService } from '../services/storageService';
 import { toastService } from '../services/toastService';
 import { hasModulePermission, isMasterDeveloper } from '../utils/permissionUtils';
+import { evaluatePafVisualRules } from '../utils/pafRuleEngine';
 import { SIGCON_LOGO } from '../constants/assets';
 
 export type MainSection = 
@@ -143,7 +144,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
     onClose();
   };
 
+  const [, setStorageTick] = useState(0);
+  useEffect(() => storageService.subscribe(() => setStorageTick(t => t + 1)), []);
+
   const supabaseInfo = storageService.getSupabaseStatus();
+  const pafsAll = isInternalAdmin ? storageService.getPafs() : [];
+  const pafsDefesaPendenteCount = pafsAll.filter(p => Boolean(p.defesaPendenteAcao)).length;
+  const pafsNovoAutoCount = pafsAll.filter(
+    p => evaluatePafVisualRules(p, councilConfig.pafRegrasVisuais).notifyBlueMenu
+  ).length;
 
   return (
     <>
@@ -402,6 +411,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <div className="flex items-center space-x-2">
                   <Scale className="w-3.5 h-3.5 text-purple-600" />
                   <span>Jurídico & Dívida Ativa</span>
+                  {!openGroups.juridico && checkPerm('paf') && pafsNovoAutoCount > 0 && (
+                    <span
+                      className="w-2.5 h-2.5 rounded-full bg-blue-600 border border-blue-800 shadow-2xs shrink-0"
+                      title={`${pafsNovoAutoCount} novo(s) PAF(s) gerado(s) pela Fiscalização Eletrônica`}
+                    />
+                  )}
+                  {!openGroups.juridico && checkPerm('paf') && pafsDefesaPendenteCount > 0 && (
+                    <span
+                      className="w-2.5 h-2.5 rounded-full bg-amber-400 border border-amber-600 shadow-2xs shrink-0"
+                      title={`${pafsDefesaPendenteCount} defesa(s) administrativa(s) aguardando ação no PAF`}
+                    />
+                  )}
                 </div>
                 {openGroups.juridico ? <ChevronDown className="w-3.5 h-3.5 text-slate-400" /> : <ChevronRight className="w-3.5 h-3.5 text-slate-400" />}
               </button>
@@ -419,13 +440,57 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <Gavel className="w-3.5 h-3.5 text-purple-600" />
                     <span>CDA, Execução & Protestos</span>
                   </button>
+                  {checkPerm('paf') && (
+                    <button
+                      onClick={() => handleSelect('fiscalizacao', 'paf')}
+                      className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                        activeSection === 'fiscalizacao' && activeSubTab === 'paf'
+                          ? 'bg-indigo-50 text-indigo-800 font-bold border-l-2 border-indigo-500'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      }`}
+                    >
+                      <span className="flex items-center space-x-2 min-w-0">
+                        <Scale className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                        {pafsNovoAutoCount > 0 && (
+                          <span
+                            className="w-2.5 h-2.5 rounded-full bg-blue-600 border border-blue-800 animate-pulse shadow-2xs shrink-0"
+                            title={`${pafsNovoAutoCount} novo(s) PAF(s) gerado(s) por Auto de Infração da Fiscalização`}
+                          />
+                        )}
+                        <span className="truncate">PAF – Proc. Admin. Fiscal</span>
+                      </span>
+                      {(pafsNovoAutoCount > 0 || pafsDefesaPendenteCount > 0) && (
+                        <span className="ml-1.5 inline-flex items-center gap-1 shrink-0">
+                          {pafsNovoAutoCount > 0 && (
+                            <span
+                              className="text-[10px] font-extrabold text-blue-800 bg-blue-100 px-1 rounded tabular-nums"
+                              title={`${pafsNovoAutoCount} novo(s) auto(s)`}
+                            >
+                              {pafsNovoAutoCount}
+                            </span>
+                          )}
+                          {pafsDefesaPendenteCount > 0 && (
+                            <span
+                              className="inline-flex items-center gap-0.5"
+                              title={`${pafsDefesaPendenteCount} nova(s) defesa(s) aguardando ação`}
+                            >
+                              <span className="w-2 h-2 rounded-full bg-amber-400 border border-amber-600 animate-pulse" />
+                              <span className="text-[10px] font-extrabold text-amber-800 bg-amber-100 px-1 rounded tabular-nums">
+                                {pafsDefesaPendenteCount}
+                              </span>
+                            </span>
+                          )}
+                        </span>
+                      )}
+                    </button>
+                  )}
                 </div>
               )}
             </div>
           )}
 
           {/* Fiscalização */}
-          {checkPerm( 'fiscalizacao') && (
+          {(checkPerm('fiscalizacao') || checkPerm('paf')) && (
             <div>
               <button
                 onClick={() => toggleGroup('fiscalizacao')}
@@ -434,47 +499,108 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <div className="flex items-center space-x-2">
                   <Compass className="w-3.5 h-3.5 text-emerald-600" />
                   <span>Fiscalização</span>
+                  {!openGroups.fiscalizacao && checkPerm('paf') && pafsNovoAutoCount > 0 && (
+                    <span
+                      className="w-2.5 h-2.5 rounded-full bg-blue-600 border border-blue-800 shadow-2xs shrink-0"
+                      title={`${pafsNovoAutoCount} novo(s) PAF(s) gerado(s) pela Fiscalização Eletrônica`}
+                    />
+                  )}
+                  {!openGroups.fiscalizacao && checkPerm('paf') && pafsDefesaPendenteCount > 0 && (
+                    <span
+                      className="w-2.5 h-2.5 rounded-full bg-amber-400 border border-amber-600 shadow-2xs shrink-0"
+                      title={`${pafsDefesaPendenteCount} defesa(s) administrativa(s) aguardando ação no PAF`}
+                    />
+                  )}
                 </div>
                 {openGroups.fiscalizacao ? <ChevronDown className="w-3.5 h-3.5 text-slate-400" /> : <ChevronRight className="w-3.5 h-3.5 text-slate-400" />}
               </button>
 
               {openGroups.fiscalizacao && (
                 <div className="ml-3 pl-2.5 border-l-2 border-slate-100 space-y-1 mt-1">
-                  <button
-                    onClick={() => handleSelect('fiscalizacao', 'eletronica')}
-                    className={`w-full flex items-center space-x-2 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                      activeSection === 'fiscalizacao' && (activeSubTab === 'eletronica' || !activeSubTab)
-                        ? 'bg-emerald-50 text-emerald-800 font-bold border-l-2 border-emerald-500'
-                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                    }`}
-                  >
-                    <Tablet className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>Fiscalização Eletrônica</span>
-                  </button>
+                  {checkPerm('fiscalizacao') && (
+                    <>
+                      <button
+                        onClick={() => handleSelect('fiscalizacao', 'eletronica')}
+                        className={`w-full flex items-center space-x-2 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                          activeSection === 'fiscalizacao' && (activeSubTab === 'eletronica' || !activeSubTab)
+                            ? 'bg-emerald-50 text-emerald-800 font-bold border-l-2 border-emerald-500'
+                            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                        }`}
+                      >
+                        <Tablet className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Fiscalização Eletrônica</span>
+                      </button>
 
-                  <button
-                    onClick={() => handleSelect('fiscalizacao', 'termo_inspecao')}
-                    className={`w-full flex items-center space-x-2 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                      activeSection === 'fiscalizacao' && activeSubTab === 'termo_inspecao'
-                        ? 'bg-emerald-50 text-emerald-800 font-bold border-l-2 border-emerald-500'
-                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                    }`}
-                  >
-                    <FileText className="w-3.5 h-3.5 text-blue-600" />
-                    <span>Termos de Inspeção/ Visita</span>
-                  </button>
+                      <button
+                        onClick={() => handleSelect('fiscalizacao', 'termo_inspecao')}
+                        className={`w-full flex items-center space-x-2 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                          activeSection === 'fiscalizacao' && activeSubTab === 'termo_inspecao'
+                            ? 'bg-emerald-50 text-emerald-800 font-bold border-l-2 border-emerald-500'
+                            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                        }`}
+                      >
+                        <FileText className="w-3.5 h-3.5 text-blue-600" />
+                        <span>Termos de Inspeção/ Visita</span>
+                      </button>
 
-                  <button
-                    onClick={() => handleSelect('fiscalizacao', 'perfil_assistencia')}
-                    className={`w-full flex items-center space-x-2 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                      activeSection === 'fiscalizacao' && activeSubTab === 'perfil_assistencia'
-                        ? 'bg-emerald-50 text-emerald-800 font-bold border-l-2 border-emerald-500'
-                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                    }`}
-                  >
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>Perfil de Assistência</span>
-                  </button>
+                      <button
+                        onClick={() => handleSelect('fiscalizacao', 'perfil_assistencia')}
+                        className={`w-full flex items-center space-x-2 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                          activeSection === 'fiscalizacao' && activeSubTab === 'perfil_assistencia'
+                            ? 'bg-emerald-50 text-emerald-800 font-bold border-l-2 border-emerald-500'
+                            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                        }`}
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Perfil de Assistência</span>
+                      </button>
+                    </>
+                  )}
+
+                  {checkPerm('paf') && (
+                    <button
+                      onClick={() => handleSelect('fiscalizacao', 'paf')}
+                      className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                        activeSection === 'fiscalizacao' && activeSubTab === 'paf'
+                          ? 'bg-indigo-50 text-indigo-800 font-bold border-l-2 border-indigo-500'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      }`}
+                    >
+                      <span className="flex items-center space-x-2 min-w-0">
+                        <Scale className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                        {pafsNovoAutoCount > 0 && (
+                          <span
+                            className="w-2.5 h-2.5 rounded-full bg-blue-600 border border-blue-800 animate-pulse shadow-2xs shrink-0"
+                            title={`${pafsNovoAutoCount} novo(s) PAF(s) gerado(s) por Auto de Infração da Fiscalização`}
+                          />
+                        )}
+                        <span className="truncate">PAF – Processo Admin. Fiscal</span>
+                      </span>
+                      {(pafsNovoAutoCount > 0 || pafsDefesaPendenteCount > 0) && (
+                        <span className="ml-1.5 inline-flex items-center gap-1 shrink-0">
+                          {pafsNovoAutoCount > 0 && (
+                            <span
+                              className="text-[10px] font-extrabold text-blue-800 bg-blue-100 px-1 rounded tabular-nums"
+                              title={`${pafsNovoAutoCount} novo(s) auto(s)`}
+                            >
+                              {pafsNovoAutoCount}
+                            </span>
+                          )}
+                          {pafsDefesaPendenteCount > 0 && (
+                            <span
+                              className="inline-flex items-center gap-0.5"
+                              title={`${pafsDefesaPendenteCount} nova(s) defesa(s) aguardando ação`}
+                            >
+                              <span className="w-2 h-2 rounded-full bg-amber-400 border border-amber-600 animate-pulse" />
+                              <span className="text-[10px] font-extrabold text-amber-800 bg-amber-100 px-1 rounded tabular-nums">
+                                {pafsDefesaPendenteCount}
+                              </span>
+                            </span>
+                          )}
+                        </span>
+                      )}
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -943,6 +1069,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             >
                               <FileText className="w-3 h-3 text-rose-500" />
                               <span>Protocolo</span>
+                            </button>
+
+                            {/* Submenu 4: PAF (Permissões de Acesso & Parâmetros) */}
+                            <button
+                              type="button"
+                              onClick={() => handleSelect('configuracoes', 'paf_permissoes')}
+                              className={`w-full flex items-center space-x-2 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                                activeSection === 'configuracoes' && activeSubTab === 'paf_permissoes'
+                                  ? 'bg-blue-600 text-white font-bold shadow-xs'
+                                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                              }`}
+                            >
+                              <Scale className="w-3 h-3 text-indigo-500" />
+                              <span>PAF (Permissões)</span>
                             </button>
 
                             {/* Submenu 3: Inscrito (com subdivisões Pessoa Física e Pessoa Jurídica) */}

@@ -19,6 +19,8 @@ export const MODULOS_SISTEMA: ModuloInfo[] = [
   { id: 'financeiro', nome: '5. Financeiro & Arrecadação', descricao: 'Boletos bancários, Pix, anuidades e conciliação' },
   { id: 'cobranca_juridico', nome: '6. Jurídico & Dívida Ativa', descricao: 'CDA, execuções judiciais e protestos' },
   { id: 'fiscalizacao', nome: '7. Fiscalização em Campo', descricao: 'Autos de infração/notificação, GPS e offline' },
+  { id: 'paf', nome: '7.1. PAF — Processo Administrativo Fiscal', descricao: 'Acesso à seção PAF (100% Digital), consulta e tramitação de processos fiscais' },
+  { id: 'paf_parametros', nome: '7.2. PAF — Parâmetros, Multas & Motor de Regras', descricao: 'Acesso ao botão Parâmetros & Multas e configuração do Motor de Regras Visual do PAF' },
   { id: 'relatorios', nome: '8. Relatórios & BI Diretoria', descricao: 'Relatórios gerenciais e inteligência de dados' },
   { id: 'formularios', nome: '9. Formulários Dinâmicos', descricao: 'Formulários dinâmicos de requerimentos' },
   { id: 'website', nome: '10. WebSITE (Portal Institucional)', descricao: 'Gestão de notícias, banners, logo e menus do site público' },
@@ -160,16 +162,16 @@ export function hasModulePermission(
       return true;
     }
     if (activeRole === 'FISCAL') {
-      return ['dashboard', 'fiscalizacao', 'empresas', 'profissionais', 'formularios'].includes(targetModule);
+      return ['dashboard', 'fiscalizacao', 'paf', 'empresas', 'profissionais', 'formularios'].includes(targetModule);
     }
     if (activeRole === 'FINANCEIRO') {
       return ['dashboard', 'financeiro', 'profissionais', 'empresas', 'protocolos', 'relatorios'].includes(targetModule);
     }
     if (activeRole === 'JURIDICO') {
-      return ['dashboard', 'cobranca_juridico', 'protocolos', 'profissionais', 'empresas', 'relatorios'].includes(targetModule);
+      return ['dashboard', 'cobranca_juridico', 'fiscalizacao', 'paf', 'protocolos', 'profissionais', 'empresas', 'relatorios'].includes(targetModule);
     }
     if (activeRole === 'DIRETORIA') {
-      return ['dashboard', 'relatorios', 'protocolos', 'profissionais', 'empresas', 'financeiro', 'fiscalizacao', 'cobranca_juridico', 'website', 'transparencia'].includes(targetModule);
+      return ['dashboard', 'relatorios', 'protocolos', 'profissionais', 'empresas', 'financeiro', 'fiscalizacao', 'paf', 'cobranca_juridico', 'website', 'transparencia'].includes(targetModule);
     }
   }
 
@@ -415,6 +417,8 @@ export function getModuleName(sectionOrModule: string): string {
     case 'portal_transparencia': return 'Portal da Transparência';
     case 'backup_restore': return 'Backup & Restauração de Dados';
     case 'admin': return 'Parâmetros Administrativos';
+    case 'paf': return 'PAF — Processo Administrativo Fiscal';
+    case 'paf_parametros': return 'PAF — Parâmetros, Multas & Motor de Regras';
     default: return sectionOrModule.replace(/_/g, ' ').toUpperCase();
   }
 }

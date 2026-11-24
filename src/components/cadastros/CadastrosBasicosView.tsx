@@ -46,6 +46,8 @@ const LISTA_MODULOS_SISTEMA: { id: string; nome: string }[] = [
   { id: 'financeiro', nome: 'Financeiro & Anuidades' },
   { id: 'cobranca_juridico', nome: 'Jurídico & Dívida Ativa' },
   { id: 'fiscalizacao', nome: 'Fiscalização de Campo' },
+  { id: 'paf', nome: 'PAF — Processo Administrativo Fiscal' },
+  { id: 'paf_parametros', nome: 'PAF — Parâmetros, Multas & Motor de Regras' },
   { id: 'protocolos', nome: 'Protocolos & Requerimentos' },
   { id: 'relatorios', nome: 'Relatórios & BI Diretoria' },
   { id: 'formularios', nome: 'Formulários Dinâmicos' },

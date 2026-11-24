@@ -44,6 +44,7 @@ import { BackupRestoreConfig } from './BackupRestoreConfig';
 import { FiscalizacaoEletronicaConfig } from './FiscalizacaoEletronicaConfig';
 import { InscritosConfig } from './InscritosConfig';
 import { ProtocoloCoresConfig } from './ProtocoloCoresConfig';
+import { PafPermissoesAdminConfig } from './PafPermissoesAdminConfig';
 import { CapturaAssinaturaModal } from './CapturaAssinaturaModal';
 import { 
   maskCNPJ, 
@@ -55,7 +56,7 @@ import {
   formatInscricaoCompleta 
 } from '../../utils/documentUtils';
 
-export type ConfigTab = 'geral' | 'fiscalizacao' | 'protocolo' | 'assistencia' | 'impedimentos_art' | 'backup_restore' | 'inscrito' | 'inscrito_pf' | 'inscrito_pj';
+export type ConfigTab = 'geral' | 'fiscalizacao' | 'protocolo' | 'paf_permissoes' | 'assistencia' | 'impedimentos_art' | 'backup_restore' | 'inscrito' | 'inscrito_pf' | 'inscrito_pj';
 
 interface ConfiguracoesViewProps {
   initialTab?: ConfigTab;
@@ -299,6 +300,7 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ initialTab
             {activeTab === 'geral' && 'Configuração > Geral (Dados do Conselho, Numeração & Validações)'}
             {activeTab === 'fiscalizacao' && 'Configuração > Fiscalização Eletrônica (Módulo Tablet & Campo)'}
             {activeTab === 'protocolo' && 'Configuração > Protocolo (Cores Dinâmicas de Vencimento, Prazos & Status)'}
+            {activeTab === 'paf_permissoes' && 'Configuração > PAF (Permissões de Acesso & Parâmetros)'}
             {(activeTab === 'inscrito' || activeTab === 'inscrito_pf' || activeTab === 'inscrito_pj') && 'Configuração > Inscrito (Acessos e Permissões PF / PJ)'}
             {activeTab === 'assistencia' && 'Assistência Farmacêutica por Município'}
             {activeTab === 'impedimentos_art' && 'Impedimentos de ART / RT'}
@@ -316,6 +318,8 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ initialTab
         <FiscalizacaoEletronicaConfig />
       ) : activeTab === 'protocolo' ? (
         <ProtocoloCoresConfig />
+      ) : activeTab === 'paf_permissoes' ? (
+        <PafPermissoesAdminConfig />
       ) : activeTab === 'assistencia' ? (
         <AssistenciaFarmaceuticaConfig />
       ) : activeTab === 'impedimentos_art' ? (

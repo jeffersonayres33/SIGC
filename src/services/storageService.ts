@@ -33,7 +33,8 @@ import {
   TransparenciaDocumento,
   TransparenciaMenuItem,
   ProtocoloCorRegra,
-  PerfilAssistenciaSnapshot
+  ProcessoAdministrativoFiscal,
+  PafRegraVisual
 } from '../types';
 import { 
   INITIAL_PROFISSIONAIS, 
@@ -48,6 +49,21 @@ import {
 } from './mockDataGenerator';
 import { sanitizeToUpper, formatInscricaoCompleta, dateToInput, inputToDate, maskCPF, maskCNPJ } from '../utils/documentUtils';
 import { DEFAULT_PROTOCOLO_COR_REGRAS } from '../utils/protocoloColorUtils';
+import {
+  analisarReincidencia5Anos,
+  adicionarPecaPaginada,
+  addDaysYmd,
+  calcularPrazoDefesaPOP,
+  calcularPrazoInstrucaoPOP,
+  classificarDefesaPorData,
+  extrairNaturezaEMotivosTermo,
+  isEmpresaInterior,
+  parseAnyDateToYmd,
+  registrarMovimentacaoPAF,
+  ymdToBr
+} from '../utils/pafUtils';
+import { DEFAULT_PAF_REGRAS_VISUAIS, applyCreationRulesToPaf } from '../utils/pafRuleEngine';
+import { buildCabecalhoConselho, buildHtmlCapaPAF, escapeHtml } from '../utils/printPafDocumento';
 import { supabase, checkSupabaseConnection, SupabaseHealthCheck } from './supabaseClient';
 
 const STORAGE_KEYS = {
@@ -56,6 +72,7 @@ const STORAGE_KEYS = {
   LANCAMENTOS: 'siscon_lancamentos_v1',
   COBRANCAS: 'siscon_cobrancas_v1',
   TERMOS_FISCALIZACAO: 'siscon_termos_fisc_v1',
+  PAFS: 'siscon_pafs_v1',
   PROTOCOLOS: 'siscon_protocolos_v1',
   FORMULARIOS: 'siscon_forms_v1',
   RESPOSTAS_FORMS: 'siscon_respostas_forms_v1',
@@ -73,8 +90,7 @@ const STORAGE_KEYS = {
   WEBSITE_CONFIG: 'siscon_website_config_v1',
   WEBSITE_NOTICIAS: 'siscon_website_noticias_v1',
   WEBSITE_BANNERS: 'siscon_website_banners_v1',
-  TRANSPARENCIA_DOCS: 'siscon_transparencia_docs_v1',
-  PERFIS_ASSISTENCIA: 'siscon_perfis_assistencia_v1'
+  TRANSPARENCIA_DOCS: 'siscon_transparencia_docs_v1'
 };
 
 function runBackgroundSupabase(queryPromise: any, contextLabel?: string) {
@@ -354,6 +370,24 @@ export interface CouncilConfig {
   // Regras dinâmicas de cores dos protocolos (Vencido, Prazo próximo, Concluído, etc.)
   protocoloRegrasCores?: ProtocoloCorRegra[];
   protocoloMostrarLegendaDias?: boolean;
+
+  // Parâmetros do PAF – Processo Administrativo Fiscal (POP 002)
+  pafProximoNumeroFisc?: number;
+  pafUltimoAno?: number;
+  pafProximoNumeroAutoMulta?: number;
+  pafProximoNumeroVoto?: number;
+  pafPrazoDefesaDias?: number;
+  pafPrazoInstrucaoCapitalDias?: number;
+  pafPrazoInstrucaoInteriorDias?: number;
+  pafPrazoNotificacaoMultaDias?: number;
+  pafPrazoRecursoCffDias?: number;
+  pafPrazoRemessaCffDias?: number;
+  pafPrazoDividaAtivaDias?: number;
+  pafValorMulta1?: number;
+  pafValorMulta2?: number;
+  pafValorMulta3?: number;
+  pafValorPorteRemessaCff?: number;
+  pafRegrasVisuais?: PafRegraVisual[];
 }
 
 export const DEFAULT_ACESSOS_INSCRITO_PF: RegraAcessoInscrito = {
@@ -512,7 +546,24 @@ export const DEFAULT_COUNCIL_CONFIG: CouncilConfig = {
 
   acessosInscritoPF: DEFAULT_ACESSOS_INSCRITO_PF,
   acessosInscritoPJ: DEFAULT_ACESSOS_INSCRITO_PJ,
-  protocoloRegrasCores: DEFAULT_PROTOCOLO_COR_REGRAS
+  protocoloRegrasCores: DEFAULT_PROTOCOLO_COR_REGRAS,
+
+  pafProximoNumeroFisc: 1,
+  pafUltimoAno: new Date().getFullYear(),
+  pafProximoNumeroAutoMulta: 1,
+  pafProximoNumeroVoto: 1,
+  pafPrazoDefesaDias: 5,
+  pafPrazoInstrucaoCapitalDias: 15,
+  pafPrazoInstrucaoInteriorDias: 30,
+  pafPrazoNotificacaoMultaDias: 15,
+  pafPrazoRecursoCffDias: 15,
+  pafPrazoRemessaCffDias: 30,
+  pafPrazoDividaAtivaDias: 120,
+  pafValorMulta1: 880.00,
+  pafValorMulta2: 1760.00,
+  pafValorMulta3: 2640.00,
+  pafValorPorteRemessaCff: 93.80,
+  pafRegrasVisuais: DEFAULT_PAF_REGRAS_VISUAIS
 };
 
 
@@ -808,7 +859,7 @@ export const INITIAL_CADASTROS_BASICOS: ItemCadastroBasico[] = [
     cargoNome: 'Desenvolvedor Master / Arquiteto de Software',
     setorId: 'setlot-7',
     setorNome: 'Tecnologia da Informação e Suporte (TI)',
-    modulosPermitidos: ['dashboard', 'profissionais', 'empresas', 'cadastros_basicos', 'funcionarios', 'financeiro', 'cobranca_juridico', 'fiscalizacao', 'protocolos', 'relatorios', 'formularios', 'portal_inscrito', 'configuracoes', 'microsservicos', 'backup_restore', 'admin']
+    modulosPermitidos: ['dashboard', 'profissionais', 'empresas', 'cadastros_basicos', 'funcionarios', 'financeiro', 'cobranca_juridico', 'fiscalizacao', 'paf', 'paf_parametros', 'protocolos', 'relatorios', 'formularios', 'portal_inscrito', 'configuracoes', 'microsservicos', 'backup_restore', 'admin']
   },
   { 
     id: 'grp-1', 
@@ -822,7 +873,7 @@ export const INITIAL_CADASTROS_BASICOS: ItemCadastroBasico[] = [
     cargoNome: 'Analista de Tecnologia da Informação',
     setorId: 'setlot-7',
     setorNome: 'Tecnologia da Informação e Suporte (TI)',
-    modulosPermitidos: ['dashboard', 'profissionais', 'empresas', 'cadastros_basicos', 'funcionarios', 'financeiro', 'cobranca_juridico', 'fiscalizacao', 'protocolos', 'relatorios', 'formularios', 'portal_inscrito', 'configuracoes', 'microsservicos']
+    modulosPermitidos: ['dashboard', 'profissionais', 'empresas', 'cadastros_basicos', 'funcionarios', 'financeiro', 'cobranca_juridico', 'fiscalizacao', 'paf', 'paf_parametros', 'protocolos', 'relatorios', 'formularios', 'portal_inscrito', 'configuracoes', 'microsservicos']
   },
   { 
     id: 'grp-2', 
@@ -836,7 +887,7 @@ export const INITIAL_CADASTROS_BASICOS: ItemCadastroBasico[] = [
     cargoNome: 'Fiscal de Farmácia',
     setorId: 'setlot-1',
     setorNome: 'Departamento de Fiscalização (DEFIS)',
-    modulosPermitidos: ['dashboard', 'fiscalizacao', 'empresas', 'profissionais', 'formularios']
+    modulosPermitidos: ['dashboard', 'fiscalizacao', 'paf', 'empresas', 'profissionais', 'formularios']
   },
   { 
     id: 'grp-2-adm', 
@@ -850,7 +901,7 @@ export const INITIAL_CADASTROS_BASICOS: ItemCadastroBasico[] = [
     cargoNome: 'Assistente Administrativo / Protocolo',
     setorId: 'setlot-1',
     setorNome: 'Departamento de Fiscalização (DEFIS)',
-    modulosPermitidos: ['dashboard', 'fiscalizacao', 'protocolos', 'empresas', 'formularios']
+    modulosPermitidos: ['dashboard', 'fiscalizacao', 'paf', 'protocolos', 'empresas', 'formularios']
   },
   { 
     id: 'grp-3', 
@@ -864,7 +915,7 @@ export const INITIAL_CADASTROS_BASICOS: ItemCadastroBasico[] = [
     cargoNome: 'Procurador Jurídico / Advogado',
     setorId: 'setlot-2',
     setorNome: 'Assessoria Jurídica e Dívida Ativa',
-    modulosPermitidos: ['dashboard', 'cobranca_juridico', 'protocolos', 'profissionais', 'empresas', 'relatorios']
+    modulosPermitidos: ['dashboard', 'cobranca_juridico', 'paf', 'protocolos', 'profissionais', 'empresas', 'relatorios']
   },
   { 
     id: 'grp-4', 
@@ -892,7 +943,7 @@ export const INITIAL_CADASTROS_BASICOS: ItemCadastroBasico[] = [
     cargoNome: 'Farmacêutico Assessor Técnico',
     setorId: 'setlot-6',
     setorNome: 'Diretoria Executiva e Plenário',
-    modulosPermitidos: ['dashboard', 'relatorios', 'protocolos', 'profissionais', 'empresas', 'financeiro', 'fiscalizacao', 'cobranca_juridico']
+    modulosPermitidos: ['dashboard', 'relatorios', 'protocolos', 'profissionais', 'empresas', 'financeiro', 'fiscalizacao', 'paf', 'cobranca_juridico']
   },
   { 
     id: 'grp-6', 
@@ -939,7 +990,7 @@ export const INITIAL_FUNCIONARIOS: Funcionario[] = [
     cargoNome: 'Desenvolvedor Master / Arquiteto de Software',
     setorId: 'setlot-7',
     setorNome: 'Tecnologia da Informação e Engenharia de Software',
-    permissoesModulos: ['dashboard', 'profissionais', 'empresas', 'cadastros_basicos', 'funcionarios', 'financeiro', 'cobranca_juridico', 'fiscalizacao', 'protocolos', 'relatorios', 'formularios', 'website', 'transparencia', 'portal_inscrito', 'configuracoes', 'microsservicos', 'backup_restore', 'admin'],
+    permissoesModulos: ['dashboard', 'profissionais', 'empresas', 'cadastros_basicos', 'funcionarios', 'financeiro', 'cobranca_juridico', 'fiscalizacao', 'paf', 'paf_parametros', 'protocolos', 'relatorios', 'formularios', 'website', 'transparencia', 'portal_inscrito', 'configuracoes', 'microsservicos', 'backup_restore', 'admin'],
     ativo: true,
     dataAdmissao: '2020-01-01',
     senhaHash: '',
@@ -962,7 +1013,7 @@ export const INITIAL_FUNCIONARIOS: Funcionario[] = [
     cargoNome: 'Analista de Tecnologia da Informação',
     setorId: 'setlot-7',
     setorNome: 'Tecnologia da Informação e Suporte (TI)',
-    permissoesModulos: ['dashboard', 'profissionais', 'empresas', 'cadastros_basicos', 'funcionarios', 'financeiro', 'cobranca_juridico', 'fiscalizacao', 'protocolos', 'relatorios', 'formularios', 'website', 'transparencia', 'portal_inscrito', 'configuracoes', 'microsservicos'],
+    permissoesModulos: ['dashboard', 'profissionais', 'empresas', 'cadastros_basicos', 'funcionarios', 'financeiro', 'cobranca_juridico', 'fiscalizacao', 'paf', 'paf_parametros', 'protocolos', 'relatorios', 'formularios', 'website', 'transparencia', 'portal_inscrito', 'configuracoes', 'microsservicos'],
     ativo: true,
     dataAdmissao: '2020-03-01',
     senhaHash: 'admin',
@@ -986,7 +1037,7 @@ export const INITIAL_FUNCIONARIOS: Funcionario[] = [
     numeroInscricao: 'CRF-AM 4150',
     setorId: 'setlot-1',
     setorNome: 'Departamento de Fiscalização (DEFIS)',
-    permissoesModulos: ['dashboard', 'fiscalizacao', 'empresas', 'profissionais', 'formularios'],
+    permissoesModulos: ['dashboard', 'fiscalizacao', 'paf', 'empresas', 'profissionais', 'formularios'],
     ativo: true,
     dataAdmissao: '2021-06-15',
     senhaHash: '123456',
@@ -1009,7 +1060,7 @@ export const INITIAL_FUNCIONARIOS: Funcionario[] = [
     cargoNome: 'Procurador Jurídico / Advogado',
     setorId: 'setlot-2',
     setorNome: 'Assessoria Jurídica e Dívida Ativa',
-    permissoesModulos: ['dashboard', 'cobranca_juridico', 'protocolos', 'profissionais', 'empresas', 'relatorios'],
+    permissoesModulos: ['dashboard', 'cobranca_juridico', 'paf', 'protocolos', 'profissionais', 'empresas', 'relatorios'],
     ativo: true,
     dataAdmissao: '2019-02-10',
     senhaHash: '123456',
@@ -1055,7 +1106,7 @@ export const INITIAL_FUNCIONARIOS: Funcionario[] = [
     cargoNome: 'Diretor / Secretário Geral',
     setorId: 'setlot-6',
     setorNome: 'Diretoria Executiva e Plenário',
-    permissoesModulos: ['dashboard', 'relatorios', 'protocolos', 'profissionais', 'empresas', 'financeiro', 'fiscalizacao', 'cobranca_juridico'],
+    permissoesModulos: ['dashboard', 'relatorios', 'protocolos', 'profissionais', 'empresas', 'financeiro', 'fiscalizacao', 'paf', 'cobranca_juridico'],
     ativo: true,
     dataAdmissao: '2018-01-01',
     senhaHash: '123456',
@@ -1204,6 +1255,7 @@ class StorageService {
   private lancamentos: LancamentoFinanceiro[] = [];
   private cobrancas: ProcessoCobranca[] = [];
   private termosFiscalizacao: TermoFiscalizacao[] = [];
+  private pafs: ProcessoAdministrativoFiscal[] = [];
   private protocolos: ProtocoloProcesso[] = INITIAL_PROTOCOLOS;
   private formularios: FormularioDinamico[] = INITIAL_DYNAMIC_FORMS;
   private respostasForms: RespostaFormulario[] = [];
@@ -1219,7 +1271,6 @@ class StorageService {
   private siteNoticias: SiteNoticia[] = INITIAL_SITE_NOTICIAS;
   private siteBanners: SiteBanner[] = INITIAL_SITE_BANNERS;
   private transparenciaDocs: TransparenciaDocumento[] = INITIAL_TRANSPARENCIA_DOCS;
-  private perfisAssistencia: PerfilAssistenciaSnapshot[] = [];
   private isOnline: boolean = typeof navigator !== 'undefined' ? navigator.onLine : true;
   private isSupabaseConnected: boolean = false;
   private isSupabaseSyncing: boolean = false;
@@ -1412,6 +1463,19 @@ class StorageService {
 
       this.termosFiscalizacao = loadedTermos;
 
+      // Carregamento persistente dos Processos Administrativos Fiscais (PAF)
+      const savedPafs = localStorage.getItem(STORAGE_KEYS.PAFS);
+      if (savedPafs) {
+        try {
+          const parsedPafs = JSON.parse(savedPafs);
+          this.pafs = Array.isArray(parsedPafs) ? parsedPafs : [];
+        } catch {
+          this.pafs = [];
+        }
+      } else {
+        this.pafs = [];
+      }
+
       // Carregamento persistente de Protocolos e Processos Administrativos
       const savedProtocolos = localStorage.getItem(STORAGE_KEYS.PROTOCOLOS);
       if (savedProtocolos) {
@@ -1497,7 +1561,23 @@ class StorageService {
           protocoloRegrasCores: Array.isArray(parsed.protocoloRegrasCores) && parsed.protocoloRegrasCores.length > 0
             ? parsed.protocoloRegrasCores
             : DEFAULT_PROTOCOLO_COR_REGRAS,
-          protocoloMostrarLegendaDias: parsed.protocoloMostrarLegendaDias ?? true
+          protocoloMostrarLegendaDias: parsed.protocoloMostrarLegendaDias ?? true,
+          pafProximoNumeroFisc: parsed.pafProximoNumeroFisc ?? DEFAULT_COUNCIL_CONFIG.pafProximoNumeroFisc,
+          pafUltimoAno: parsed.pafUltimoAno ?? DEFAULT_COUNCIL_CONFIG.pafUltimoAno,
+          pafProximoNumeroAutoMulta: parsed.pafProximoNumeroAutoMulta ?? DEFAULT_COUNCIL_CONFIG.pafProximoNumeroAutoMulta,
+          pafProximoNumeroVoto: parsed.pafProximoNumeroVoto ?? DEFAULT_COUNCIL_CONFIG.pafProximoNumeroVoto,
+          pafPrazoDefesaDias: parsed.pafPrazoDefesaDias ?? DEFAULT_COUNCIL_CONFIG.pafPrazoDefesaDias,
+          pafPrazoInstrucaoCapitalDias: parsed.pafPrazoInstrucaoCapitalDias ?? DEFAULT_COUNCIL_CONFIG.pafPrazoInstrucaoCapitalDias,
+          pafPrazoInstrucaoInteriorDias: parsed.pafPrazoInstrucaoInteriorDias ?? DEFAULT_COUNCIL_CONFIG.pafPrazoInstrucaoInteriorDias,
+          pafPrazoNotificacaoMultaDias: parsed.pafPrazoNotificacaoMultaDias ?? DEFAULT_COUNCIL_CONFIG.pafPrazoNotificacaoMultaDias,
+          pafPrazoRecursoCffDias: parsed.pafPrazoRecursoCffDias ?? DEFAULT_COUNCIL_CONFIG.pafPrazoRecursoCffDias,
+          pafPrazoRemessaCffDias: parsed.pafPrazoRemessaCffDias ?? DEFAULT_COUNCIL_CONFIG.pafPrazoRemessaCffDias,
+          pafPrazoDividaAtivaDias: parsed.pafPrazoDividaAtivaDias ?? DEFAULT_COUNCIL_CONFIG.pafPrazoDividaAtivaDias,
+          pafValorMulta1: parsed.pafValorMulta1 ?? DEFAULT_COUNCIL_CONFIG.pafValorMulta1,
+          pafValorMulta2: parsed.pafValorMulta2 ?? DEFAULT_COUNCIL_CONFIG.pafValorMulta2,
+          pafValorMulta3: parsed.pafValorMulta3 ?? DEFAULT_COUNCIL_CONFIG.pafValorMulta3,
+          pafValorPorteRemessaCff: parsed.pafValorPorteRemessaCff ?? DEFAULT_COUNCIL_CONFIG.pafValorPorteRemessaCff,
+          pafRegrasVisuais: Array.isArray(parsed.pafRegrasVisuais) ? parsed.pafRegrasVisuais : DEFAULT_PAF_REGRAS_VISUAIS
         };
       }
 
@@ -1731,18 +1811,6 @@ class StorageService {
         safeSetLocalStorage(STORAGE_KEYS.TRANSPARENCIA_DOCS, this.transparenciaDocs);
       }
 
-      const savedPerfisAssistencia = localStorage.getItem(STORAGE_KEYS.PERFIS_ASSISTENCIA);
-      if (savedPerfisAssistencia) {
-        try {
-          const parsed = JSON.parse(savedPerfisAssistencia);
-          this.perfisAssistencia = Array.isArray(parsed) ? parsed : [];
-        } catch {
-          this.perfisAssistencia = [];
-        }
-      } else {
-        this.perfisAssistencia = [];
-      }
-
       // Migração automática dos dados atuais de empresas (Situação do Vínculo e Natureza de Atividade)
       this.migrateEmpresaDataToCadastrosBasicos();
     } catch (e) {
@@ -1752,6 +1820,7 @@ class StorageService {
       this.lancamentos = INITIAL_LANCAMENTOS;
       this.cobrancas = INITIAL_COBRANCAS;
       this.termosFiscalizacao = INITIAL_TERMOS_FISCALIZACAO;
+      this.pafs = [];
       this.protocolos = INITIAL_PROTOCOLOS;
       this.formularios = INITIAL_DYNAMIC_FORMS;
       this.cadastrosBasicos = INITIAL_CADASTROS_BASICOS;
@@ -1935,7 +2004,13 @@ class StorageService {
             dataBloqueio: p.data_bloqueio || undefined,
             dataDesbloqueioPrevista: p.data_desbloqueio_prevista || undefined,
             usuarioBloqueio: p.usuario_bloqueio || undefined,
-            observacoesBloqueio: p.observacoes_bloqueio || undefined
+            observacoesBloqueio: p.observacoes_bloqueio || undefined,
+            senhaHash: p.senha_hash || undefined,
+            primeiroAcessoPendente: p.primeiro_acesso_pendente !== undefined && p.primeiro_acesso_pendente !== null ? Boolean(p.primeiro_acesso_pendente) : undefined,
+            zerarSenhaPendente: Boolean(p.zerar_senha_pendente),
+            tokenPrimeiroAcesso: p.token_primeiro_acesso || undefined,
+            expiracaoTokenPrimeiroAcesso: p.expiracao_token_primeiro_acesso || undefined,
+            ultimoAcesso: p.ultimo_acesso || undefined
           }));
           localStorage.setItem(STORAGE_KEYS.PROFISSIONAIS, JSON.stringify(this.customProfissionais));
         }
@@ -2009,7 +2084,13 @@ class StorageService {
             dataBloqueio: e.data_bloqueio || undefined,
             dataDesbloqueioPrevista: e.data_desbloqueio_prevista || undefined,
             usuarioBloqueio: e.usuario_bloqueio || undefined,
-            observacoesBloqueio: e.observacoes_bloqueio || undefined
+            observacoesBloqueio: e.observacoes_bloqueio || undefined,
+            senhaHash: e.senha_hash || undefined,
+            primeiroAcessoPendente: e.primeiro_acesso_pendente !== undefined && e.primeiro_acesso_pendente !== null ? Boolean(e.primeiro_acesso_pendente) : undefined,
+            zerarSenhaPendente: Boolean(e.zerar_senha_pendente),
+            tokenPrimeiroAcesso: e.token_primeiro_acesso || undefined,
+            expiracaoTokenPrimeiroAcesso: e.expiracao_token_primeiro_acesso || undefined,
+            ultimoAcesso: e.ultimo_acesso || undefined
           }));
           localStorage.setItem(STORAGE_KEYS.EMPRESAS, JSON.stringify(this.empresas));
         }
@@ -2043,6 +2124,8 @@ class StorageService {
             senhaHash: f.senha_hash || undefined,
             primeiroAcessoPendente: Boolean(f.primeiro_acesso_pendente),
             zerarSenhaPendente: Boolean(f.zerar_senha_pendente),
+            tokenPrimeiroAcesso: f.token_primeiro_acesso || undefined,
+            expiracaoTokenPrimeiroAcesso: f.expiracao_token_primeiro_acesso || undefined,
             ultimoAcesso: f.ultimo_acesso || 'Nunca acessou',
             observacoes: f.observacoes || '',
             possuiInscricaoProfissional: Boolean(f.possui_inscricao_profissional),
@@ -2271,6 +2354,141 @@ class StorageService {
         console.warn('Erro ao carregar termos_fiscalizacao:', e);
       }
 
+      // 7.1 Fetch Processos Administrativos Fiscais (PAF)
+      try {
+        const { data: pafData, error: pafErr } = await supabase.from('processos_administrativos_fiscais').select('*');
+        if (pafErr) {
+          console.warn('Erro ao carregar processos_administrativos_fiscais do Supabase:', pafErr.message);
+        } else if (pafData && Array.isArray(pafData)) {
+          const remotePafs: ProcessoAdministrativoFiscal[] = pafData.map((r: any) => ({
+            id: r.id,
+            numeroProcessoFisc: r.numero_processo_fisc,
+            anoProcesso: Number(r.ano_processo) || new Date().getFullYear(),
+            sequencialNumero: Number(r.sequencial_numero) || 1,
+            termoId: r.termo_id,
+            numeroTermo: r.numero_termo || '',
+            numeroAutoInfracao: r.numero_auto_infracao || '',
+            empresaId: r.empresa_id,
+            empresaInscricao: r.empresa_inscricao || '',
+            empresaRazaoSocial: r.empresa_razao_social || '',
+            empresaNomeFantasia: r.empresa_nome_fantasia || undefined,
+            empresaCnpj: r.empresa_cnpj || '',
+            empresaCidade: r.empresa_cidade || '',
+            empresaUf: r.empresa_uf || 'AM',
+            empresaZona: r.empresa_zona || undefined,
+            empresaEndereco: r.empresa_endereco || undefined,
+            empresaBairro: r.empresa_bairro || undefined,
+            empresaCep: r.empresa_cep || undefined,
+            empresaEmail: r.empresa_email || undefined,
+            isInterior: Boolean(r.is_interior),
+            rtNome: r.rt_nome || undefined,
+            rtInscricao: r.rt_inscricao || undefined,
+            fiscalId: r.fiscal_id || undefined,
+            fiscalNome: r.fiscal_nome || '',
+            fiscalMatricula: r.fiscal_matricula || undefined,
+            dataInfracao: r.data_infracao || '',
+            dataInstauracao: r.data_instauracao || '',
+            naturezaInfracao: r.natureza_infracao || '',
+            motivosInfracao: Array.isArray(r.motivos_infracao) ? r.motivos_infracao : [],
+            dataInicioPrazoDefesa: r.data_inicio_prazo_defesa || '',
+            dataFimPrazoDefesa: r.data_fim_prazo_defesa || '',
+            prazoInstrucaoDias: Number(r.prazo_instrucao_dias) || 15,
+            dataLimiteInstrucao: r.data_limite_instrucao || '',
+            classificacaoDefesa: (r.classificacao_defesa as any) || 'AGUARDANDO_PRAZO',
+            justificativaDefesa: (r.justificativa_defesa as any) || 'PENDENTE',
+            defesaProtocoloId: r.defesa_protocolo_id || undefined,
+            defesaProtocoloNumero: r.defesa_protocolo_numero || undefined,
+            defesaDataProtocolo: r.defesa_data_protocolo || undefined,
+            defesaRepresentanteLegal: r.defesa_representante_legal || undefined,
+            defesaProcuracaoAnexada: Boolean(r.defesa_procuracao_anexada),
+            defesaProfissionalNome: r.defesa_profissional_nome || undefined,
+            defesaProfissionalInscricao: r.defesa_profissional_inscricao || undefined,
+            defesaMotivosFatoDireito: r.defesa_motivos_fato_direito || undefined,
+            defesaPedidoDiligencias: r.defesa_pedido_diligencias || undefined,
+            defesaAnexos: Array.isArray(r.defesa_anexos) ? r.defesa_anexos : [],
+            defesaPendenteAcao: Boolean(r.defesa_pendente_acao),
+            defesaRecebidaEm: r.defesa_recebida_em || undefined,
+            defesaRespostaFormularioId: r.defesa_resposta_formulario_id || undefined,
+            dataInstrucao: r.data_instrucao || undefined,
+            instruidoPor: r.instruido_por || undefined,
+            parecerJuridicoTexto: r.parecer_juridico_texto || undefined,
+            parecerJuridicoData: r.parecer_juridico_data || undefined,
+            parecerJuridicoResponsavel: r.parecer_juridico_responsavel || undefined,
+            parecerJuridicoSugestao: r.parecer_juridico_sugestao || undefined,
+            diligenciasDeterminadas: r.diligencias_determinadas || undefined,
+            conselheiroRelatorNome: r.conselheiro_relator_nome || undefined,
+            conselheiroRelatorDataDesignacao: r.conselheiro_relator_data_designacao || undefined,
+            folhaVotoNumero: r.folha_voto_numero || undefined,
+            votoRelatorTexto: r.voto_relator_texto || undefined,
+            tipoDecisao: (r.tipo_decisao as any) || 'PENDENTE',
+            resultadoJulgamento: (r.resultado_julgamento as any) || 'PENDENTE',
+            dataPlenaria: r.data_plenaria || undefined,
+            numeroReuniaoPlenaria: r.numero_reuniao_plenaria || undefined,
+            dataRetornoFiscalizacao: r.data_retorno_fiscalizacao || undefined,
+            prazoNotificacaoMultaLimite: r.prazo_notificacao_multa_limite || undefined,
+            reincidenciaVerificada: Boolean(r.reincidencia_verificada),
+            quantidadeMultas5Anos: Number(r.quantidade_multas_5_anos) || 0,
+            grauMulta: r.grau_multa ? Number(r.grau_multa) : undefined,
+            numeroAutoMulta: r.numero_auto_multa || undefined,
+            dataEmissaoAutoMulta: r.data_emissao_auto_multa || undefined,
+            valorMulta: r.valor_multa !== null && r.valor_multa !== undefined ? Number(r.valor_multa) : undefined,
+            complementoAutoMulta: r.complemento_auto_multa || undefined,
+            observacaoPadraoSiscon: r.observacao_padrao_siscon || undefined,
+            notificacaoMultaEnviadaEm: r.notificacao_multa_enviada_em || undefined,
+            notificacaoMultaVia: r.notificacao_multa_via || undefined,
+            arNumeroRegistro: r.ar_numero_registro || undefined,
+            arDataPostagem: r.ar_data_postagem || undefined,
+            arDataJuntada: r.ar_data_juntada || undefined,
+            prazoRecursoCffLimite: r.prazo_recurso_cff_limite || undefined,
+            confissaoDividaSolicitada: Boolean(r.confissao_divida_solicitada),
+            confissaoDividaData: r.confissao_divida_data || undefined,
+            confissaoDividaResponsavel: r.confissao_divida_responsavel || undefined,
+            recursoCffProtocolado: Boolean(r.recurso_cff_protocolado),
+            recursoCffNumeroProtocolo: r.recurso_cff_numero_protocolo || undefined,
+            recursoCffDataProtocolo: r.recurso_cff_data_protocolo || undefined,
+            recursoCffTempestivo: r.recurso_cff_tempestivo ?? undefined,
+            recursoCffPorteRemessaValor: r.recurso_cff_porte_remessa_valor !== null && r.recurso_cff_porte_remessa_valor !== undefined ? Number(r.recurso_cff_porte_remessa_valor) : undefined,
+            recursoCffPorteRemessaPago: Boolean(r.recurso_cff_porte_remessa_pago),
+            recursoCffDataRemessa: r.recurso_cff_data_remessa || undefined,
+            recursoCffPrazoRemessaLimite: r.recurso_cff_prazo_remessa_limite || undefined,
+            recursoCffResultado: r.recurso_cff_resultado || undefined,
+            lancamentoFinanceiroId: r.lancamento_financeiro_id || undefined,
+            boletoDataEmissao: r.boleto_data_emissao || undefined,
+            boletoDataVencimento: r.boleto_data_vencimento || undefined,
+            boletoValor: r.boleto_valor !== null && r.boleto_valor !== undefined ? Number(r.boleto_valor) : undefined,
+            boletoPago: Boolean(r.boleto_pago),
+            boletoDataPagamento: r.boleto_data_pagamento || undefined,
+            processoCobrancaId: r.processo_cobranca_id || undefined,
+            dataLimiteDividaAtiva: r.data_limite_divida_ativa || undefined,
+            dataEncaminhamentoDividaAtiva: r.data_encaminhamento_divida_ativa || undefined,
+            dataArquivamento: r.data_arquivamento || undefined,
+            motivoArquivamento: r.motivo_arquivamento || undefined,
+            novoAutoPendenteAcao: Boolean(r.novo_auto_pendente_acao),
+            novoAutoCriadoEm: r.novo_auto_criado_em || undefined,
+            origemInstauracao: r.origem_instauracao || undefined,
+            regrasAplicadas: Array.isArray(r.regras_aplicadas) ? r.regras_aplicadas : undefined,
+            alertaRegraTexto: r.alerta_regra_texto || undefined,
+            setorAtribuidoRegra: r.setor_atribuido_regra || undefined,
+            faseAtual: (r.fase_atual as any) || 'PRAZO_DEFESA',
+            statusGeral: r.status_geral || 'EM TRÂMITE',
+            pecasProcessuais: Array.isArray(r.pecas_processuais) ? r.pecas_processuais : [],
+            movimentacoes: Array.isArray(r.movimentacoes) ? r.movimentacoes : [],
+            updatedAt: r.updated_at_local || undefined
+          }));
+
+          const remoteIds = new Set(remotePafs.map(rp => rp.id));
+          const localOnly = this.pafs.filter(lp => !remoteIds.has(lp.id));
+          this.pafs = [...localOnly, ...remotePafs];
+          safeSetLocalStorage(STORAGE_KEYS.PAFS, this.pafs);
+
+          if (localOnly.length > 0 && this.isOnline) {
+            localOnly.forEach(lp => this.syncSinglePafToSupabase(lp));
+          }
+        }
+      } catch (e) {
+        console.warn('Erro ao carregar processos_administrativos_fiscais:', e);
+      }
+
       // 8. Fetch Protocolos
       try {
         const { data: protData, error: protErr } = await supabase.from('protocolos_processos').select('*');
@@ -2350,7 +2568,9 @@ class StorageService {
             prazoDiasConclusao: Number(f.prazo_dias_conclusao ?? f.prazoDiasConclusao ?? 15),
             permiteAnonimo: Boolean(f.permite_anonimo ?? f.permiteAnonimo ?? false),
             vincularEmpresasProfissional: Boolean(f.vincular_empresas_profissional ?? f.vincularEmpresasProfissional ?? false),
-            vincularProfissionaisEmpresa: Boolean(f.vincular_profissionais_empresa ?? f.vincularProfissionaisEmpresa ?? false)
+            vincularProfissionaisEmpresa: Boolean(f.vincular_profissionais_empresa ?? f.vincularProfissionaisEmpresa ?? false),
+            integracaoPafDefesa: Boolean(f.integracao_paf_defesa ?? f.schema_json?.metadata?.integracaoPafDefesa ?? false),
+            schemaJson: f.schema_json || f.schemaJson || undefined
           }));
 
           // MERGE CRÍTICO: Não descartar formulários criados localmente
@@ -2387,7 +2607,8 @@ class StorageService {
             respostas: r.respostas || {},
             dadosCampos: r.dados_campos || {},
             anexos: r.anexos || [],
-            status: r.status || 'Em Análise'
+            status: r.status || 'Em Análise',
+            setorDestinoResolvido: r.setor_destino_resolvido || r.setorDestinoResolvido || undefined
           }));
 
           // MERGE CRÍTICO: Não descartar respostas salvas localmente e re-sincronizar pendentes
@@ -2539,7 +2760,25 @@ class StorageService {
             protocoloRegrasCores: Array.isArray(cfgData.protocolo_regras_cores) && cfgData.protocolo_regras_cores.length > 0
               ? cfgData.protocolo_regras_cores
               : (this.councilConfig.protocoloRegrasCores || DEFAULT_PROTOCOLO_COR_REGRAS),
-            protocoloMostrarLegendaDias: cfgData.protocolo_mostrar_legenda_dias ?? this.councilConfig.protocoloMostrarLegendaDias ?? true
+            protocoloMostrarLegendaDias: cfgData.protocolo_mostrar_legenda_dias ?? this.councilConfig.protocoloMostrarLegendaDias ?? true,
+            pafProximoNumeroFisc: cfgData.paf_proximo_numero_fisc ?? this.councilConfig.pafProximoNumeroFisc ?? 1,
+            pafUltimoAno: cfgData.paf_ultimo_ano ?? this.councilConfig.pafUltimoAno ?? new Date().getFullYear(),
+            pafProximoNumeroAutoMulta: cfgData.paf_proximo_numero_auto_multa ?? this.councilConfig.pafProximoNumeroAutoMulta ?? 1,
+            pafProximoNumeroVoto: cfgData.paf_proximo_numero_voto ?? this.councilConfig.pafProximoNumeroVoto ?? 1,
+            pafPrazoDefesaDias: cfgData.paf_prazo_defesa_dias ?? this.councilConfig.pafPrazoDefesaDias ?? 5,
+            pafPrazoInstrucaoCapitalDias: cfgData.paf_prazo_instrucao_capital_dias ?? this.councilConfig.pafPrazoInstrucaoCapitalDias ?? 15,
+            pafPrazoInstrucaoInteriorDias: cfgData.paf_prazo_instrucao_interior_dias ?? this.councilConfig.pafPrazoInstrucaoInteriorDias ?? 30,
+            pafPrazoNotificacaoMultaDias: cfgData.paf_prazo_notificacao_multa_dias ?? this.councilConfig.pafPrazoNotificacaoMultaDias ?? 15,
+            pafPrazoRecursoCffDias: cfgData.paf_prazo_recurso_cff_dias ?? this.councilConfig.pafPrazoRecursoCffDias ?? 15,
+            pafPrazoRemessaCffDias: cfgData.paf_prazo_remessa_cff_dias ?? this.councilConfig.pafPrazoRemessaCffDias ?? 30,
+            pafPrazoDividaAtivaDias: cfgData.paf_prazo_divida_ativa_dias ?? this.councilConfig.pafPrazoDividaAtivaDias ?? 120,
+            pafValorMulta1: cfgData.paf_valor_multa_1 !== null && cfgData.paf_valor_multa_1 !== undefined ? Number(cfgData.paf_valor_multa_1) : (this.councilConfig.pafValorMulta1 ?? 880.00),
+            pafValorMulta2: cfgData.paf_valor_multa_2 !== null && cfgData.paf_valor_multa_2 !== undefined ? Number(cfgData.paf_valor_multa_2) : (this.councilConfig.pafValorMulta2 ?? 1760.00),
+            pafValorMulta3: cfgData.paf_valor_multa_3 !== null && cfgData.paf_valor_multa_3 !== undefined ? Number(cfgData.paf_valor_multa_3) : (this.councilConfig.pafValorMulta3 ?? 2640.00),
+            pafValorPorteRemessaCff: cfgData.paf_valor_porte_remessa_cff !== null && cfgData.paf_valor_porte_remessa_cff !== undefined ? Number(cfgData.paf_valor_porte_remessa_cff) : (this.councilConfig.pafValorPorteRemessaCff ?? 93.80),
+            pafRegrasVisuais: Array.isArray(cfgData.paf_regras_visuais)
+              ? cfgData.paf_regras_visuais
+              : (this.councilConfig.pafRegrasVisuais ?? DEFAULT_PAF_REGRAS_VISUAIS)
           };
           safeSetLocalStorage(STORAGE_KEYS.COUNCIL_CONFIG, this.councilConfig);
         }
@@ -2637,42 +2876,6 @@ class StorageService {
       } catch (e) {
         console.warn('Erro ao carregar transparencia_documentos:', e);
       }
-
-      try {
-        const { data: perfisData, error: perfisErr } = await supabase
-          .from('perfis_assistencia_farmaceutica')
-          .select('*')
-          .order('calculado_em', { ascending: false });
-        if (!perfisErr && Array.isArray(perfisData)) {
-          const remotePerfis: PerfilAssistenciaSnapshot[] = perfisData.map((p: any) => ({
-            id: p.id,
-            empresaId: p.empresa_id,
-            empresaInscricao: p.empresa_inscricao || undefined,
-            empresaNome: p.empresa_nome || '',
-            cnpj: p.cnpj || '',
-            periodoLabel: p.periodo_label || 'Últimos 24 meses',
-            periodoMeses: p.periodo_meses !== null && p.periodo_meses !== undefined ? Number(p.periodo_meses) : null,
-            dataInicio: p.data_inicio || undefined,
-            dataFim: p.data_fim || undefined,
-            totalInspecoes: Number(p.total_inspecoes) || 0,
-            qtdPresente: Number(p.qtd_presente) || 0,
-            qtdAusente: Number(p.qtd_ausente) || 0,
-            qtdOutros: Number(p.qtd_outros) || 0,
-            percentualPresenca: Number(p.percentual_presenca) || 0,
-            perfilNumero: (Number(p.perfil_numero) || 4) as 1 | 2 | 3 | 4 | 5,
-            perfilTitulo: p.perfil_titulo || '',
-            condicaoEmpresa: p.condicao_empresa || 'Regular',
-            calculadoPor: p.calculado_por || 'SISTEMA',
-            calculadoEm: p.calculado_em || new Date().toISOString()
-          }));
-          const remoteIds = new Set(remotePerfis.map(r => r.id));
-          const localOnly = this.perfisAssistencia.filter(l => !remoteIds.has(l.id));
-          this.perfisAssistencia = [...localOnly, ...remotePerfis];
-          safeSetLocalStorage(STORAGE_KEYS.PERFIS_ASSISTENCIA, this.perfisAssistencia);
-        }
-      } catch (e) {
-        console.warn('Erro ao carregar perfis_assistencia_farmaceutica:', e);
-      }
     } catch (err) {
       console.warn('Supabase fetch failed, continuing with local dataset', err);
     } finally {
@@ -2759,7 +2962,23 @@ class StorageService {
         acessos_inscrito_pf: cfg.acessosInscritoPF || DEFAULT_ACESSOS_INSCRITO_PF,
         acessos_inscrito_pj: cfg.acessosInscritoPJ || DEFAULT_ACESSOS_INSCRITO_PJ,
         protocolo_regras_cores: cfg.protocoloRegrasCores || DEFAULT_PROTOCOLO_COR_REGRAS,
-        protocolo_mostrar_legenda_dias: cfg.protocoloMostrarLegendaDias ?? true
+        protocolo_mostrar_legenda_dias: cfg.protocoloMostrarLegendaDias ?? true,
+        paf_proximo_numero_fisc: cfg.pafProximoNumeroFisc ?? 1,
+        paf_ultimo_ano: cfg.pafUltimoAno ?? new Date().getFullYear(),
+        paf_proximo_numero_auto_multa: cfg.pafProximoNumeroAutoMulta ?? 1,
+        paf_proximo_numero_voto: cfg.pafProximoNumeroVoto ?? 1,
+        paf_prazo_defesa_dias: cfg.pafPrazoDefesaDias ?? 5,
+        paf_prazo_instrucao_capital_dias: cfg.pafPrazoInstrucaoCapitalDias ?? 15,
+        paf_prazo_instrucao_interior_dias: cfg.pafPrazoInstrucaoInteriorDias ?? 30,
+        paf_prazo_notificacao_multa_dias: cfg.pafPrazoNotificacaoMultaDias ?? 15,
+        paf_prazo_recurso_cff_dias: cfg.pafPrazoRecursoCffDias ?? 15,
+        paf_prazo_remessa_cff_dias: cfg.pafPrazoRemessaCffDias ?? 30,
+        paf_prazo_divida_ativa_dias: cfg.pafPrazoDividaAtivaDias ?? 120,
+        paf_valor_multa_1: cfg.pafValorMulta1 ?? 880.00,
+        paf_valor_multa_2: cfg.pafValorMulta2 ?? 1760.00,
+        paf_valor_multa_3: cfg.pafValorMulta3 ?? 2640.00,
+        paf_valor_porte_remessa_cff: cfg.pafValorPorteRemessaCff ?? 93.80,
+        paf_regras_visuais: cfg.pafRegrasVisuais ?? DEFAULT_PAF_REGRAS_VISUAIS
       };
 
       let { error: cfgErr } = await supabase.from('council_config').upsert(fullCfgPayload);
@@ -2938,11 +3157,22 @@ class StorageService {
         data_bloqueio: p.dataBloqueio || null,
         data_desbloqueio_prevista: p.dataDesbloqueioPrevista || null,
         usuario_bloqueio: p.usuarioBloqueio || null,
-        observacoes_bloqueio: p.observacoesBloqueio || null
+        observacoes_bloqueio: p.observacoesBloqueio || null,
+        senha_hash: p.senhaHash || null,
+        primeiro_acesso_pendente: p.primeiroAcessoPendente ?? false,
+        zerar_senha_pendente: p.zerarSenhaPendente ?? false,
+        token_primeiro_acesso: p.tokenPrimeiroAcesso || null,
+        expiracao_token_primeiro_acesso: p.expiracaoTokenPrimeiroAcesso || null,
+        ultimo_acesso: p.ultimoAcesso || null
       }));
 
       if (profRows.length > 0) {
-        const { error: pErr } = await supabase.from('profissionais').upsert(profRows, { onConflict: 'id' });
+        let { error: pErr } = await supabase.from('profissionais').upsert(profRows, { onConflict: 'id' });
+        if (pErr && (pErr.code === '42703' || pErr.message.includes('column') || pErr.message.includes('schema cache'))) {
+          const baseProfRows = profRows.map(({ senha_hash: _sh, primeiro_acesso_pendente: _pa, zerar_senha_pendente: _zs, token_primeiro_acesso: _tk, expiracao_token_primeiro_acesso: _ex, ultimo_acesso: _ua, ...rest }) => rest);
+          const retryP = await supabase.from('profissionais').upsert(baseProfRows, { onConflict: 'id' });
+          pErr = retryP.error;
+        }
         if (pErr) throw new Error(`Falha ao migrar Profissionais: ${pErr.message}`);
       }
 
@@ -3012,11 +3242,22 @@ class StorageService {
         data_bloqueio: e.dataBloqueio || null,
         data_desbloqueio_prevista: e.dataDesbloqueioPrevista || null,
         usuario_bloqueio: e.usuarioBloqueio || null,
-        observacoes_bloqueio: e.observacoesBloqueio || null
+        observacoes_bloqueio: e.observacoesBloqueio || null,
+        senha_hash: e.senhaHash || null,
+        primeiro_acesso_pendente: e.primeiroAcessoPendente ?? false,
+        zerar_senha_pendente: e.zerarSenhaPendente ?? false,
+        token_primeiro_acesso: e.tokenPrimeiroAcesso || null,
+        expiracao_token_primeiro_acesso: e.expiracaoTokenPrimeiroAcesso || null,
+        ultimo_acesso: e.ultimoAcesso || null
       }));
 
       if (empRows.length > 0) {
         let { error: eErr } = await supabase.from('empresas').upsert(empRows, { onConflict: 'id' });
+        if (eErr && (eErr.code === '42703' || eErr.message.includes('column') || eErr.message.includes('schema cache'))) {
+          const baseEmpRows = empRows.map(({ senha_hash: _sh, primeiro_acesso_pendente: _pa, zerar_senha_pendente: _zs, token_primeiro_acesso: _tk, expiracao_token_primeiro_acesso: _ex, ultimo_acesso: _ua, ...rest }) => rest);
+          const retryE = await supabase.from('empresas').upsert(baseEmpRows, { onConflict: 'id' });
+          eErr = retryE.error;
+        }
         if (eErr && eErr.code === '22P02') {
           console.warn('Detectado erro 22P02 em migrateAllToSupabase. Aplicando fallback com inteiros arredondados...');
           const fallbackRows = empRows.map(r => ({
@@ -3160,6 +3401,11 @@ class StorageService {
       if (termoRows.length > 0) {
         const { error: tErr } = await supabase.from('termos_fiscalizacao').upsert(termoRows, { onConflict: 'id' });
         if (tErr) throw new Error(`Falha ao migrar Fiscalização: ${tErr.message}`);
+      }
+
+      // 8.1 Processos Administrativos Fiscais (PAF)
+      for (const paf of this.pafs) {
+        await this.syncSinglePafToSupabase(paf);
       }
 
       // 9. Protocolos (sincroniza individualmente com fallback de colunas e proteção contra duplicidade)
@@ -3307,33 +3553,6 @@ class StorageService {
               arquivo_url: d.arquivoUrl || null,
               storage_path: d.storagePath || null,
               publicado: d.publicado !== false
-            })),
-            { onConflict: 'id' }
-          );
-        }
-
-        if (this.perfisAssistencia.length > 0) {
-          await supabase.from('perfis_assistencia_farmaceutica').upsert(
-            this.perfisAssistencia.map(p => ({
-              id: p.id,
-              empresa_id: p.empresaId,
-              empresa_inscricao: p.empresaInscricao || null,
-              empresa_nome: p.empresaNome,
-              cnpj: p.cnpj,
-              periodo_label: p.periodoLabel,
-              periodo_meses: p.periodoMeses ?? null,
-              data_inicio: p.dataInicio || null,
-              data_fim: p.dataFim || null,
-              total_inspecoes: p.totalInspecoes,
-              qtd_presente: p.qtdPresente,
-              qtd_ausente: p.qtdAusente,
-              qtd_outros: p.qtdOutros,
-              percentual_presenca: p.percentualPresenca,
-              perfil_numero: p.perfilNumero,
-              perfil_titulo: p.perfilTitulo,
-              condicao_empresa: p.condicaoEmpresa,
-              calculado_por: p.calculadoPor,
-              calculado_em: p.calculadoEm
             })),
             { onConflict: 'id' }
           );
@@ -3566,7 +3785,23 @@ class StorageService {
           acessos_inscrito_pf: this.councilConfig.acessosInscritoPF || DEFAULT_ACESSOS_INSCRITO_PF,
           acessos_inscrito_pj: this.councilConfig.acessosInscritoPJ || DEFAULT_ACESSOS_INSCRITO_PJ,
           protocolo_regras_cores: this.councilConfig.protocoloRegrasCores || DEFAULT_PROTOCOLO_COR_REGRAS,
-          protocolo_mostrar_legenda_dias: this.councilConfig.protocoloMostrarLegendaDias ?? true
+          protocolo_mostrar_legenda_dias: this.councilConfig.protocoloMostrarLegendaDias ?? true,
+          paf_proximo_numero_fisc: this.councilConfig.pafProximoNumeroFisc ?? 1,
+          paf_ultimo_ano: this.councilConfig.pafUltimoAno ?? new Date().getFullYear(),
+          paf_proximo_numero_auto_multa: this.councilConfig.pafProximoNumeroAutoMulta ?? 1,
+          paf_proximo_numero_voto: this.councilConfig.pafProximoNumeroVoto ?? 1,
+          paf_prazo_defesa_dias: this.councilConfig.pafPrazoDefesaDias ?? 5,
+          paf_prazo_instrucao_capital_dias: this.councilConfig.pafPrazoInstrucaoCapitalDias ?? 15,
+          paf_prazo_instrucao_interior_dias: this.councilConfig.pafPrazoInstrucaoInteriorDias ?? 30,
+          paf_prazo_notificacao_multa_dias: this.councilConfig.pafPrazoNotificacaoMultaDias ?? 15,
+          paf_prazo_recurso_cff_dias: this.councilConfig.pafPrazoRecursoCffDias ?? 15,
+          paf_prazo_remessa_cff_dias: this.councilConfig.pafPrazoRemessaCffDias ?? 30,
+          paf_prazo_divida_ativa_dias: this.councilConfig.pafPrazoDividaAtivaDias ?? 120,
+          paf_valor_multa_1: this.councilConfig.pafValorMulta1 ?? 880.00,
+          paf_valor_multa_2: this.councilConfig.pafValorMulta2 ?? 1760.00,
+          paf_valor_multa_3: this.councilConfig.pafValorMulta3 ?? 2640.00,
+          paf_valor_porte_remessa_cff: this.councilConfig.pafValorPorteRemessaCff ?? 93.80,
+          paf_regras_visuais: this.councilConfig.pafRegrasVisuais ?? DEFAULT_PAF_REGRAS_VISUAIS
         };
 
         const { error } = await supabase.from('council_config').upsert(fullPayload);
@@ -5237,7 +5472,7 @@ class StorageService {
   }
 
   public saveProfissional(prof: Profissional) {
-    const sanitized = sanitizeToUpper(prof, ['id', 'fotoUrl', 'emailComercial', 'emailPessoal']);
+    const sanitized = sanitizeToUpper(prof, ['id', 'fotoUrl', 'emailComercial', 'emailPessoal', 'senhaHash', 'tokenPrimeiroAcesso', 'expiracaoTokenPrimeiroAcesso', 'ultimoAcesso']);
     const cleanCpf = (c?: string) => (c || '').replace(/\D/g, '');
     const cleanInsc = (i?: string) => (i || '').trim().toUpperCase();
 
@@ -5313,7 +5548,7 @@ class StorageService {
             // Continua com targetId existente se busca falhar
           }
 
-          const { error } = await supabase.from('profissionais').upsert({
+          const baseProfPayload = {
             id: targetId,
             inscricao: sanitized.inscricao,
             inscricao_anterior: sanitized.inscricaoAnterior || null,
@@ -5395,7 +5630,22 @@ class StorageService {
             observacoes_bloqueio: sanitized.observacoesBloqueio || null,
             e_colaborador_crf: sanitized.eColaboradorCRF ?? false,
             matricula_colaborador: sanitized.matriculaColaborador || null
+          };
+
+          let { error } = await supabase.from('profissionais').upsert({
+            ...baseProfPayload,
+            senha_hash: sanitized.senhaHash || null,
+            primeiro_acesso_pendente: sanitized.primeiroAcessoPendente ?? false,
+            zerar_senha_pendente: sanitized.zerarSenhaPendente ?? false,
+            token_primeiro_acesso: sanitized.tokenPrimeiroAcesso || null,
+            expiracao_token_primeiro_acesso: sanitized.expiracaoTokenPrimeiroAcesso || null,
+            ultimo_acesso: sanitized.ultimoAcesso || null
           }, { onConflict: 'id' });
+
+          if (error && (error.code === '42703' || error.message.includes('column') || error.message.includes('schema cache'))) {
+            const retryBase = await supabase.from('profissionais').upsert(baseProfPayload, { onConflict: 'id' });
+            error = retryBase.error;
+          }
 
           if (error) {
             console.warn('Supabase professional upsert failed:', error);
@@ -5611,7 +5861,7 @@ class StorageService {
   }
 
   public saveEmpresa(empresa: Empresa) {
-    const sanitized = sanitizeToUpper(empresa, ['id', 'email']);
+    const sanitized = sanitizeToUpper(empresa, ['id', 'email', 'senhaHash', 'tokenPrimeiroAcesso', 'expiracaoTokenPrimeiroAcesso', 'ultimoAcesso']);
     const cleanCnpj = (c?: string) => (c || '').replace(/\D/g, '');
     const cleanInsc = (i?: string) => (i || '').trim().toUpperCase();
 
@@ -5700,7 +5950,7 @@ class StorageService {
             // Continua com targetId
           }
 
-          const { error } = await supabase.from('empresas').upsert({
+          const baseEmpPayload = {
             id: targetId,
             cnpj: sanitized.cnpj,
             razao_social: sanitized.razaoSocial,
@@ -5767,7 +6017,22 @@ class StorageService {
             data_desbloqueio_prevista: sanitized.dataDesbloqueioPrevista || null,
             usuario_bloqueio: sanitized.usuarioBloqueio || null,
             observacoes_bloqueio: sanitized.observacoesBloqueio || null
+          };
+
+          let { error } = await supabase.from('empresas').upsert({
+            ...baseEmpPayload,
+            senha_hash: sanitized.senhaHash || null,
+            primeiro_acesso_pendente: sanitized.primeiroAcessoPendente ?? false,
+            zerar_senha_pendente: sanitized.zerarSenhaPendente ?? false,
+            token_primeiro_acesso: sanitized.tokenPrimeiroAcesso || null,
+            expiracao_token_primeiro_acesso: sanitized.expiracaoTokenPrimeiroAcesso || null,
+            ultimo_acesso: sanitized.ultimoAcesso || null
           }, { onConflict: 'id' });
+
+          if (error && (error.code === '42703' || error.message.includes('column') || error.message.includes('schema cache'))) {
+            const retryBase = await supabase.from('empresas').upsert(baseEmpPayload, { onConflict: 'id' });
+            error = retryBase.error;
+          }
 
           if (error) {
             console.warn('Supabase empresa upsert failed:', error);
@@ -6019,6 +6284,42 @@ class StorageService {
       lanc.status = 'Pago';
       lanc.dataPagamento = new Date().toLocaleDateString('pt-BR');
       this.saveLancamento(lanc);
+
+      // Se houver PAF vinculado a este boleto de multa, arquiva automaticamente por quitação
+      const pafVinculado = this.pafs.find(
+        p => p.lancamentoFinanceiroId === id && p.faseAtual !== 'ARQUIVADO_PAGO' && p.faseAtual !== 'ARQUIVADO_DEFERIDO'
+      );
+      if (pafVinculado) {
+        const clone: ProcessoAdministrativoFiscal = {
+          ...pafVinculado,
+          pecasProcessuais: [...(pafVinculado.pecasProcessuais || [])],
+          movimentacoes: [...(pafVinculado.movimentacoes || [])]
+        };
+        clone.boletoPago = true;
+        clone.boletoDataPagamento = lanc.dataPagamento;
+        clone.dataArquivamento = lanc.dataPagamento;
+        clone.motivoArquivamento = `Multa quitada integralmente via ${formaPagamento} em ${lanc.dataPagamento}.`;
+        clone.statusGeral = 'ARQUIVADO';
+
+        adicionarPecaPaginada(clone, {
+          codigoAnexo: 'CERT_QUITACAO',
+          titulo: 'Certidão de Quitação da Multa e Arquivamento do PAF',
+          conteudoResumo: `Comprovada a quitação integral do Auto de Multa nº ${clone.numeroAutoMulta || clone.numeroAutoInfracao} (Lançamento ${lanc.id}) no valor de R$ ${Number(lanc.valorTotal || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })} via ${formaPagamento} em ${lanc.dataPagamento}. Processo arquivado definitivamente.`,
+          assinadoPor: 'Tesouraria / Sistema Financeiro',
+          setorResponsavel: 'Tesouraria / Arquivo Digital'
+        });
+
+        registrarMovimentacaoPAF(clone, {
+          setorOrigem: 'Tesouraria / Financeiro',
+          setorDestino: 'Arquivo Digital (PAF)',
+          faseNova: 'ARQUIVADO_PAGO',
+          situacao: 'ARQUIVADO — MULTA PAGA',
+          descricao: `Pagamento confirmado (${formaPagamento}). PAF arquivado automaticamente conforme Seção 8.2 do POP 002.`,
+          usuario: 'Tesouraria / Financeiro'
+        });
+
+        this.savePaf(clone);
+      }
     }
   }
 
@@ -6229,6 +6530,9 @@ class StorageService {
     } catch (e) {
       console.warn('Erro ao salvar no localStorage:', e);
     }
+    if (termo.autoInfracaoGerado) {
+      this.ensurePafForTermo(termo, { origem: 'FISCALIZACAO_ELETRONICA' });
+    }
     this.notify();
   }
 
@@ -6257,7 +6561,7 @@ class StorageService {
     termo.statusSincronizacao = isCurrentlyOffline ? 'Pendente Offline' : 'Sincronizado';
     termo.sincronizado = !isCurrentlyOffline;
 
-    // Salva o termo SEMPRE no repositório local de termos (persistido no localStorage)
+    // Salva o termo SEMPRE no repositório local de termos e instaura PAF se houver Auto de Infração
     this.saveTermoFiscalizacao(termo);
 
     // Se estiver offline, adiciona ou atualiza também na fila offline
@@ -6281,33 +6585,862 @@ class StorageService {
       this.saveEmpresa(emp);
     }
 
-    if (termo.autoInfracaoGerado && termo.valorMultaPrevisto) {
-      const novoLanc: LancamentoFinanceiro = {
-        id: `lan-fisc-${Date.now()}`,
-        targetId: termo.empresaId,
-        targetTipo: 'EMPRESA',
-        targetNome: termo.empresaNome || emp?.razaoSocial || 'EMPRESA',
-        targetDoc: termo.cnpj || emp?.cnpj || '00.000.000/0001-00',
-        targetInscricao: emp?.inscricao || 'CRF-PJ',
-        descricao: `Auto de Multa nº ${termo.numeroAutoInfracao || 'AI-2026'}`,
-        tipo: 'Auto de Multa',
-        exercicio: new Date().getFullYear(),
-        valorOriginal: termo.valorMultaPrevisto,
-        desconto: 0,
-        jurosMulta: 0,
-        valorTotal: termo.valorMultaPrevisto,
-        dataEmissao: new Date().toLocaleDateString('pt-BR'),
-        dataVencimento: new Date(Date.now() + 30 * 86400000).toLocaleDateString('pt-BR'),
-        status: 'Pendente',
-        codigoBarras: '00190000090' + Date.now().toString().slice(-10),
-        linhaDigitavel: '00190.00009 01234.567890 12345.678901 8 ' + String(termo.valorMultaPrevisto * 100).padStart(14, '0'),
-        pixCopiaECola: `00020126580014br.gov.bcb.pix0136crfam-multa-${Date.now()}5204000053039865405${termo.valorMultaPrevisto}5802BR5915CRF AMAZONAS6006MANAUS62070503***6304`
-      };
-      this.addLancamento(novoLanc);
-    }
-
+    // Conforme POP 002, o boleto de multa NÃO é emitido no momento da autuação in loco,
+    // mas sim após a instauração do PAF, instrução, decisão (Ad Referendum / Plenária) e notificação/AR.
     this.notify();
     return { success: true, offline: isCurrentlyOffline };
+  }
+
+  // ==============================================================================
+  // PAF — PROCESSO ADMINISTRATIVO FISCAL (POP 002 - 100% ELETRÔNICO)
+  // ==============================================================================
+
+  public getPafs(): ProcessoAdministrativoFiscal[] {
+    return [...this.pafs];
+  }
+
+  public getPafById(id: string): ProcessoAdministrativoFiscal | undefined {
+    return this.pafs.find(p => p.id === id);
+  }
+
+  public getPafByTermoId(termoId: string): ProcessoAdministrativoFiscal | undefined {
+    return this.pafs.find(p => p.termoId === termoId);
+  }
+
+  public syncSinglePafToSupabase(paf: ProcessoAdministrativoFiscal) {
+    if (!this.isOnline) return;
+    runBackgroundSupabase(
+      (async () => {
+        const payload = {
+          id: paf.id,
+          numero_processo_fisc: paf.numeroProcessoFisc,
+          ano_processo: paf.anoProcesso,
+          sequencial_numero: paf.sequencialNumero,
+          termo_id: paf.termoId,
+          numero_termo: paf.numeroTermo,
+          numero_auto_infracao: paf.numeroAutoInfracao,
+          empresa_id: paf.empresaId,
+          empresa_inscricao: paf.empresaInscricao,
+          empresa_razao_social: paf.empresaRazaoSocial,
+          empresa_nome_fantasia: paf.empresaNomeFantasia || null,
+          empresa_cnpj: paf.empresaCnpj,
+          empresa_cidade: paf.empresaCidade,
+          empresa_uf: paf.empresaUf,
+          empresa_zona: paf.empresaZona || null,
+          empresa_endereco: paf.empresaEndereco || null,
+          empresa_bairro: paf.empresaBairro || null,
+          empresa_cep: paf.empresaCep || null,
+          empresa_email: paf.empresaEmail || null,
+          is_interior: Boolean(paf.isInterior),
+          rt_nome: paf.rtNome || null,
+          rt_inscricao: paf.rtInscricao || null,
+          fiscal_id: paf.fiscalId || null,
+          fiscal_nome: paf.fiscalNome,
+          fiscal_matricula: paf.fiscalMatricula || null,
+          data_infracao: paf.dataInfracao,
+          data_instauracao: paf.dataInstauracao,
+          natureza_infracao: paf.naturezaInfracao,
+          motivos_infracao: paf.motivosInfracao || [],
+          data_inicio_prazo_defesa: paf.dataInicioPrazoDefesa,
+          data_fim_prazo_defesa: paf.dataFimPrazoDefesa,
+          prazo_instrucao_dias: paf.prazoInstrucaoDias,
+          data_limite_instrucao: paf.dataLimiteInstrucao,
+          classificacao_defesa: paf.classificacaoDefesa,
+          justificativa_defesa: paf.justificativaDefesa,
+          defesa_protocolo_id: paf.defesaProtocoloId || null,
+          defesa_protocolo_numero: paf.defesaProtocoloNumero || null,
+          defesa_data_protocolo: paf.defesaDataProtocolo || null,
+          defesa_representante_legal: paf.defesaRepresentanteLegal || null,
+          defesa_procuracao_anexada: Boolean(paf.defesaProcuracaoAnexada),
+          defesa_profissional_nome: paf.defesaProfissionalNome || null,
+          defesa_profissional_inscricao: paf.defesaProfissionalInscricao || null,
+          defesa_motivos_fato_direito: paf.defesaMotivosFatoDireito || null,
+          defesa_pedido_diligencias: paf.defesaPedidoDiligencias || null,
+          defesa_anexos: paf.defesaAnexos || [],
+          defesa_pendente_acao: Boolean(paf.defesaPendenteAcao),
+          defesa_recebida_em: paf.defesaRecebidaEm || null,
+          defesa_resposta_formulario_id: paf.defesaRespostaFormularioId || null,
+          data_instrucao: paf.dataInstrucao || null,
+          instruido_por: paf.instruidoPor || null,
+          parecer_juridico_texto: paf.parecerJuridicoTexto || null,
+          parecer_juridico_data: paf.parecerJuridicoData || null,
+          parecer_juridico_responsavel: paf.parecerJuridicoResponsavel || null,
+          parecer_juridico_sugestao: paf.parecerJuridicoSugestao || null,
+          diligencias_determinadas: paf.diligenciasDeterminadas || null,
+          conselheiro_relator_nome: paf.conselheiroRelatorNome || null,
+          conselheiro_relator_data_designacao: paf.conselheiroRelatorDataDesignacao || null,
+          folha_voto_numero: paf.folhaVotoNumero || null,
+          voto_relator_texto: paf.votoRelatorTexto || null,
+          tipo_decisao: paf.tipoDecisao,
+          resultado_julgamento: paf.resultadoJulgamento,
+          data_plenaria: paf.dataPlenaria || null,
+          numero_reuniao_plenaria: paf.numeroReuniaoPlenaria || null,
+          data_retorno_fiscalizacao: paf.dataRetornoFiscalizacao || null,
+          prazo_notificacao_multa_limite: paf.prazoNotificacaoMultaLimite || null,
+          reincidencia_verificada: Boolean(paf.reincidenciaVerificada),
+          quantidade_multas_5_anos: paf.quantidadeMultas5Anos ?? 0,
+          grau_multa: paf.grauMulta ?? null,
+          numero_auto_multa: paf.numeroAutoMulta || null,
+          data_emissao_auto_multa: paf.dataEmissaoAutoMulta || null,
+          valor_multa: paf.valorMulta ?? null,
+          complemento_auto_multa: paf.complementoAutoMulta || null,
+          observacao_padrao_siscon: paf.observacaoPadraoSiscon || null,
+          notificacao_multa_enviada_em: paf.notificacaoMultaEnviadaEm || null,
+          notificacao_multa_via: paf.notificacaoMultaVia || null,
+          ar_numero_registro: paf.arNumeroRegistro || null,
+          ar_data_postagem: paf.arDataPostagem || null,
+          ar_data_juntada: paf.arDataJuntada || null,
+          prazo_recurso_cff_limite: paf.prazoRecursoCffLimite || null,
+          confissao_divida_solicitada: Boolean(paf.confissaoDividaSolicitada),
+          confissao_divida_data: paf.confissaoDividaData || null,
+          confissao_divida_responsavel: paf.confissaoDividaResponsavel || null,
+          recurso_cff_protocolado: Boolean(paf.recursoCffProtocolado),
+          recurso_cff_numero_protocolo: paf.recursoCffNumeroProtocolo || null,
+          recurso_cff_data_protocolo: paf.recursoCffDataProtocolo || null,
+          recurso_cff_tempestivo: paf.recursoCffTempestivo ?? null,
+          recurso_cff_porte_remessa_valor: paf.recursoCffPorteRemessaValor ?? null,
+          recurso_cff_porte_remessa_pago: Boolean(paf.recursoCffPorteRemessaPago),
+          recurso_cff_data_remessa: paf.recursoCffDataRemessa || null,
+          recurso_cff_prazo_remessa_limite: paf.recursoCffPrazoRemessaLimite || null,
+          recurso_cff_resultado: paf.recursoCffResultado || null,
+          lancamento_financeiro_id: paf.lancamentoFinanceiroId || null,
+          boleto_data_emissao: paf.boletoDataEmissao || null,
+          boleto_data_vencimento: paf.boletoDataVencimento || null,
+          boleto_valor: paf.boletoValor ?? null,
+          boleto_pago: Boolean(paf.boletoPago),
+          boleto_data_pagamento: paf.boletoDataPagamento || null,
+          processo_cobranca_id: paf.processoCobrancaId || null,
+          data_limite_divida_ativa: paf.dataLimiteDividaAtiva || null,
+          data_encaminhamento_divida_ativa: paf.dataEncaminhamentoDividaAtiva || null,
+          data_arquivamento: paf.dataArquivamento || null,
+          motivo_arquivamento: paf.motivoArquivamento || null,
+          novo_auto_pendente_acao: Boolean(paf.novoAutoPendenteAcao),
+          novo_auto_criado_em: paf.novoAutoCriadoEm || null,
+          origem_instauracao: paf.origemInstauracao || null,
+          regras_aplicadas: paf.regrasAplicadas || [],
+          alerta_regra_texto: paf.alertaRegraTexto || null,
+          setor_atribuido_regra: paf.setorAtribuidoRegra || null,
+          fase_atual: paf.faseAtual,
+          status_geral: paf.statusGeral,
+          pecas_processuais: paf.pecasProcessuais || [],
+          movimentacoes: paf.movimentacoes || [],
+          updated_at_local: paf.updatedAt || new Date().toLocaleString('pt-BR')
+        };
+        let { error } = await supabase.from('processos_administrativos_fiscais').upsert(payload, { onConflict: 'id' });
+        if (error && (error.code === '42703' || error.message.includes('column') || error.message.includes('schema cache'))) {
+          const {
+            defesa_pendente_acao: _d1,
+            defesa_recebida_em: _d2,
+            defesa_resposta_formulario_id: _d3,
+            novo_auto_pendente_acao: _n1,
+            novo_auto_criado_em: _n2,
+            origem_instauracao: _n3,
+            regras_aplicadas: _n4,
+            alerta_regra_texto: _n5,
+            setor_atribuido_regra: _n6,
+            ...legacyPayload
+          } = payload;
+          const retry = await supabase.from('processos_administrativos_fiscais').upsert(legacyPayload, { onConflict: 'id' });
+          error = retry.error;
+        }
+        if (error) {
+          console.warn('Aviso Supabase ao salvar PAF:', error.message);
+        }
+      })()
+    );
+  }
+
+  public savePaf(paf: ProcessoAdministrativoFiscal) {
+    const updated: ProcessoAdministrativoFiscal = {
+      ...paf,
+      updatedAt: new Date().toLocaleString('pt-BR')
+    };
+    const idx = this.pafs.findIndex(p => p.id === updated.id);
+    if (idx >= 0) {
+      this.pafs[idx] = updated;
+    } else {
+      this.pafs.unshift(updated);
+    }
+    safeSetLocalStorage(STORAGE_KEYS.PAFS, this.pafs);
+    if (this.isOnline) {
+      this.syncSinglePafToSupabase(updated);
+    }
+    this.notify();
+  }
+
+  public deletePaf(id: string) {
+    this.pafs = this.pafs.filter(p => p.id !== id);
+    safeSetLocalStorage(STORAGE_KEYS.PAFS, this.pafs);
+    if (this.isOnline) {
+      runBackgroundSupabase(
+        supabase.from('processos_administrativos_fiscais').delete().eq('id', id)
+      );
+    }
+    this.notify();
+  }
+
+  private generateNextPafNumeroFisc(anoAlvo?: number): {
+    numeroProcessoFisc: string;
+    anoProcesso: number;
+    sequencialNumero: number;
+  } {
+    const ano = anoAlvo || new Date().getFullYear();
+    const cfg = this.councilConfig;
+    let seq = cfg.pafUltimoAno && cfg.pafUltimoAno !== ano
+      ? 1
+      : (cfg.pafProximoNumeroFisc ?? 1);
+
+    const existingNums = new Set(
+      this.pafs.map(p => String(p.numeroProcessoFisc || '').toUpperCase().trim())
+    );
+    const sameYearMax = this.pafs
+      .filter(p => p.anoProcesso === ano)
+      .reduce((acc, p) => Math.max(acc, Number(p.sequencialNumero) || 0), 0);
+    if (sameYearMax >= seq) {
+      seq = sameYearMax + 1;
+    }
+
+    let candidate = `${String(seq).padStart(4, '0')}/${ano} FISC`;
+    let guard = 0;
+    while (existingNums.has(candidate.toUpperCase()) && guard < 5000) {
+      seq += 1;
+      guard += 1;
+      candidate = `${String(seq).padStart(4, '0')}/${ano} FISC`;
+    }
+
+    this.updateCouncilConfig({
+      pafProximoNumeroFisc: seq + 1,
+      pafUltimoAno: ano
+    });
+
+    return {
+      numeroProcessoFisc: candidate,
+      anoProcesso: ano,
+      sequencialNumero: seq
+    };
+  }
+
+  public ensurePafForTermo(
+    termo: TermoFiscalizacao,
+    options?: { origem?: 'FISCALIZACAO_ELETRONICA' | 'SINCRONIZACAO' | 'IMPORTACAO' }
+  ): ProcessoAdministrativoFiscal | null {
+    if (!termo || !termo.autoInfracaoGerado) return null;
+
+    const existing = this.pafs.find(p => p.termoId === termo.id);
+    if (existing) {
+      return existing;
+    }
+
+    const emp = this.empresas.find(e => e.id === termo.empresaId);
+    const cfg = this.councilConfig;
+    const dataInfracaoYmd = parseAnyDateToYmd(termo.dataFiscalizacao || termo.dataHora);
+    const dataInfracaoBr = ymdToBr(dataInfracaoYmd);
+    const anoProc = Number(dataInfracaoYmd.slice(0, 4)) || new Date().getFullYear();
+
+    const { numeroProcessoFisc, anoProcesso, sequencialNumero } = this.generateNextPafNumeroFisc(anoProc);
+
+    const diasDefesa = Number(cfg.pafPrazoDefesaDias ?? 5);
+    const prazoDef = calcularPrazoDefesaPOP(dataInfracaoYmd, diasDefesa);
+
+    const cidade = emp?.cidade || termo.cidade || cfg.cidadeSede || 'MANAUS';
+    const uf = emp?.uf || cfg.uf || 'AM';
+    const interior = isEmpresaInterior(cidade, cfg);
+    const prazoInst = calcularPrazoInstrucaoPOP(
+      prazoDef.dataFimYmd,
+      interior,
+      Number(cfg.pafPrazoInstrucaoCapitalDias ?? 15),
+      Number(cfg.pafPrazoInstrucaoInteriorDias ?? 30)
+    );
+
+    const { naturezaPrincipal, motivos } = extrairNaturezaEMotivosTermo(termo);
+
+    const rtPrincipal = emp?.responsaveisTecnicos?.[0];
+    const rtNome = rtPrincipal?.profissionalNome || emp?.responsavelTecnico || termo.respTecnicoSelecionadoNome || termo.rtNomePresente || undefined;
+    const rtInscricao = rtPrincipal?.profissionalInscricao || emp?.crfResponsavel || termo.respTecnicoSelecionadoInscricao || undefined;
+
+    const reincidencia = analisarReincidencia5Anos(
+      termo.empresaId,
+      emp?.cnpj || termo.empresaCnpj || termo.cnpj || '',
+      dataInfracaoBr,
+      undefined,
+      this.pafs,
+      this.lancamentos,
+      cfg
+    );
+
+    const usuarioAtivo = this.currentAuthUser?.nome || termo.fiscalNome || 'Fiscalização / Sistema';
+    const origem = options?.origem || 'FISCALIZACAO_ELETRONICA';
+
+    let novoPaf: ProcessoAdministrativoFiscal = {
+      id: `paf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      numeroProcessoFisc,
+      anoProcesso,
+      sequencialNumero,
+      termoId: termo.id,
+      numeroTermo: termo.numeroTermo,
+      numeroAutoInfracao: termo.numeroAutoInfracao || `AI-${sequencialNumero}/${anoProcesso}`,
+      empresaId: termo.empresaId,
+      empresaInscricao: emp?.inscricao || termo.empresaInscricao || 'S/N',
+      empresaRazaoSocial: emp?.razaoSocial || termo.empresaRazaoSocial || termo.empresaNome || 'ESTABELECIMENTO AUTUADO',
+      empresaNomeFantasia: emp?.nomeFantasia || termo.empresaNome || undefined,
+      empresaCnpj: emp?.cnpj || termo.empresaCnpj || termo.cnpj || '',
+      empresaCidade: cidade,
+      empresaUf: uf,
+      empresaZona: emp?.zona || termo.rota || undefined,
+      empresaEndereco: emp?.endereco || termo.endereco || undefined,
+      empresaBairro: emp?.bairro || termo.bairro || undefined,
+      empresaCep: emp?.cep || undefined,
+      empresaEmail: emp?.email || undefined,
+      isInterior: interior,
+      rtNome,
+      rtInscricao,
+      fiscalId: termo.fiscalId,
+      fiscalNome: termo.fiscalNome || 'Fiscal do Conselho',
+      fiscalMatricula: termo.fiscalMatricula || termo.matriculaFiscal,
+      dataInfracao: dataInfracaoBr,
+      dataInstauracao: new Date().toLocaleString('pt-BR'),
+      naturezaInfracao: naturezaPrincipal,
+      motivosInfracao: motivos,
+      dataInicioPrazoDefesa: prazoDef.dataInicioYmd,
+      dataFimPrazoDefesa: prazoDef.dataFimYmd,
+      prazoInstrucaoDias: prazoInst.dias,
+      dataLimiteInstrucao: prazoInst.dataLimiteYmd,
+      classificacaoDefesa: 'AGUARDANDO_PRAZO',
+      justificativaDefesa: 'PENDENTE',
+      tipoDecisao: 'PENDENTE',
+      resultadoJulgamento: 'PENDENTE',
+      reincidenciaVerificada: reincidencia.reincidenciaVerificada,
+      quantidadeMultas5Anos: reincidencia.quantidadeMultas5Anos,
+      grauMulta: reincidencia.grauMulta,
+      valorMulta: reincidencia.valorMultaSugerido,
+      origemInstauracao: origem,
+      novoAutoPendenteAcao: origem === 'FISCALIZACAO_ELETRONICA',
+      novoAutoCriadoEm: origem === 'FISCALIZACAO_ELETRONICA' ? new Date().toLocaleString('pt-BR') : undefined,
+      faseAtual: 'PRAZO_DEFESA',
+      statusGeral: 'EM TRÂMITE',
+      pecasProcessuais: [],
+      movimentacoes: []
+    };
+
+    // Executa Motor de Regras Visual configurado pelo Administrador em Parâmetros & Multas
+    novoPaf = applyCreationRulesToPaf(novoPaf, cfg.pafRegrasVisuais);
+
+    // Folha 01: Capa Digital do PAF
+    adicionarPecaPaginada(novoPaf, {
+      codigoAnexo: 'CAPA',
+      titulo: `Capa Digital do PAF nº ${novoPaf.numeroProcessoFisc}`,
+      conteudoResumo: `Instauração eletrônica do Processo Administrativo Fiscal para apuração do Auto de Infração nº ${novoPaf.numeroAutoInfracao} (Termo de Inspeção nº ${novoPaf.numeroTermo}).`,
+      conteudoCompletoHtml: buildHtmlCapaPAF(novoPaf, cfg),
+      assinadoPor: usuarioAtivo,
+      setorResponsavel: 'Departamento de Fiscalização (DEFIS)'
+    });
+
+    // Folha 02: Termo de Inspeção & Auto de Infração Lavrado
+    const motivosHtml = motivos.map(m => `<li>${escapeHtml(m)}</li>`).join('');
+    adicionarPecaPaginada(novoPaf, {
+      codigoAnexo: 'TERMO_AI',
+      titulo: `Termo de Inspeção nº ${novoPaf.numeroTermo} e Auto de Infração nº ${novoPaf.numeroAutoInfracao}`,
+      conteudoResumo: `Lavrado em ${dataInfracaoBr} por ${novoPaf.fiscalNome}. Natureza: ${naturezaPrincipal}. Motivos: ${motivos.join(' | ')}`,
+      conteudoCompletoHtml: `
+        ${buildCabecalhoConselho(cfg, 'PEÇA INICIAL — AUTO DE INFRAÇÃO E TERMO DE INSPEÇÃO')}
+        <p style="font-size: 9.5pt;"><strong>Termo de Inspeção:</strong> ${escapeHtml(novoPaf.numeroTermo)} &nbsp;|&nbsp; <strong>Auto de Infração:</strong> ${escapeHtml(novoPaf.numeroAutoInfracao)}</p>
+        <p style="font-size: 9.5pt;"><strong>Estabelecimento:</strong> ${escapeHtml(novoPaf.empresaRazaoSocial)} (CNPJ ${escapeHtml(novoPaf.empresaCnpj)} • Insc. ${escapeHtml(novoPaf.empresaInscricao)})</p>
+        <p style="font-size: 9.5pt;"><strong>Data da Lavratura:</strong> ${escapeHtml(dataInfracaoBr)} &nbsp;|&nbsp; <strong>Fiscal:</strong> ${escapeHtml(novoPaf.fiscalNome)} ${novoPaf.fiscalMatricula ? `(Mat. ${escapeHtml(novoPaf.fiscalMatricula)})` : ''}</p>
+        <p style="font-size: 9.5pt;"><strong>Natureza Enquadrada (POP 002):</strong> ${escapeHtml(naturezaPrincipal)}</p>
+        <div style="margin-top: 10px; padding: 10px; border: 1px solid #cbd5e1; border-radius: 6px; background: #f8fafc;">
+          <strong style="font-size: 9.5pt;">Irregularidades / Motivos Constatados:</strong>
+          <ul style="margin: 6px 0 0 18px; font-size: 9pt;">${motivosHtml}</ul>
+          ${termo.relatoFiscal ? `<p style="margin-top: 8px; font-size: 9pt;"><strong>Relato do Fiscal:</strong> ${escapeHtml(termo.relatoFiscal)}</p>` : ''}
+        </div>
+      `,
+      assinadoPor: novoPaf.fiscalNome,
+      setorResponsavel: 'Fiscalização em Campo'
+    });
+
+    registrarMovimentacaoPAF(novoPaf, {
+      setorOrigem: 'Fiscalização Eletrônica (Campo)',
+      setorDestino: 'Fiscalização / Protocolo (Prazo Defesa 5d)',
+      faseNova: 'PRAZO_DEFESA',
+      situacao: 'EM PRAZO DE DEFESA (5 DIAS)',
+      descricao: `PAF nº ${novoPaf.numeroProcessoFisc} instaurado automaticamente a partir do AI ${novoPaf.numeroAutoInfracao}. Prazo de defesa contínua de ${ymdToBr(novoPaf.dataInicioPrazoDefesa)} até ${ymdToBr(novoPaf.dataFimPrazoDefesa)}.`,
+      usuario: usuarioAtivo
+    });
+
+    this.savePaf(novoPaf);
+    return novoPaf;
+  }
+
+  public sincronizarPafsDosAutosExistentes(): number {
+    let criados = 0;
+    const termosComAi = this.termosFiscalizacao.filter(t => Boolean(t.autoInfracaoGerado));
+    termosComAi.forEach(t => {
+      const exists = this.pafs.some(p => p.termoId === t.id);
+      if (!exists) {
+        const res = this.ensurePafForTermo(t, { origem: 'SINCRONIZACAO' });
+        if (res) criados += 1;
+      }
+    });
+    return criados;
+  }
+
+  public vincularDefesaFormularioAoPaf(
+    resposta: RespostaFormulario,
+    protocolo?: { id?: string; numeroProtocolo?: string }
+  ): ProcessoAdministrativoFiscal | null {
+    const form = this.formularios.find(f => f.id === resposta.formularioId);
+    const fields = form?.schemaJson?.fields || form?.campos || [];
+
+    const normPlain = (val?: string) =>
+      String(val || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+
+    const parseStrictYmdLocal = (raw?: string): string | null => {
+      if (!raw) return null;
+      const t = String(raw).trim();
+      const br = t.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+      if (br) {
+        const dd = Number(br[1]);
+        const mm = Number(br[2]);
+        const yyyy = Number(br[3]);
+        if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31 && yyyy >= 1900 && yyyy <= 2100) {
+          return `${br[3]}-${br[2]}-${br[1]}`;
+        }
+        return null;
+      }
+      const iso = t.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (iso) {
+        const yyyy = Number(iso[1]);
+        const mm = Number(iso[2]);
+        const dd = Number(iso[3]);
+        if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31 && yyyy >= 1900 && yyyy <= 2100) {
+          return `${iso[1]}-${iso[2]}-${iso[3]}`;
+        }
+        return null;
+      }
+      return null;
+    };
+
+    const docMatches = (inputRaw: string, candidateRaw?: string): boolean => {
+      const norm = (s?: string) => String(s || '').trim().toUpperCase().replace(/\s+/g, '');
+      const strip = (s: string) => s.replace(/^(AI|TI|AUTO|TERMO|N[º°O]?)[-:\s.]*/i, '').trim();
+      const inp = norm(inputRaw);
+      const cand = norm(candidateRaw);
+      if (!inp || !cand) return false;
+      if (inp === cand) return true;
+      const iStr = strip(inp);
+      const cStr = strip(cand);
+      return Boolean(iStr.length >= 2 && cStr.length >= 2 && iStr === cStr);
+    };
+
+    const findField = (role: string, pred: (f: any, txt: string) => boolean) => {
+      const byRole = fields.find((f: any) => f.dataBinding?.pafRole === role);
+      if (byRole) return byRole;
+      return fields.find((f: any) => pred(f, `${normPlain(f.label)} ${normPlain(f.id)}`));
+    };
+
+    const cnpjField = findField(
+      'cnpj',
+      (f, txt) =>
+        f.tipo === 'empresa_vinculada' ||
+        f.tipo === 'cnpj' ||
+        txt.includes('cnpj') ||
+        (f.tipo === 'lookup_db' && f.dataBinding?.dataSource === 'pj_empresas_login')
+    );
+
+    const numeroAiField = findField('numero_ai', (f, txt) => {
+      if (f.tipo === 'date' || f.tipo === 'textarea' || f.tipo === 'file_upload') return false;
+      const mentions =
+        txt.includes('auto de infra') ||
+        txt.includes('termo de infra') ||
+        txt.includes('termo de inspec') ||
+        txt.includes('numero_ai') ||
+        txt.includes('numero ai') ||
+        txt.includes('nº do auto') ||
+        txt.includes('no do auto') ||
+        txt.includes('numero do auto');
+      const isDateLabel = txt.includes('data do auto') || txt.includes('data da infra') || txt.includes('data do termo');
+      return mentions && !isDateLabel;
+    });
+
+    const dataAiField = findField('data_ai', (f, txt) => {
+      const isDate = f.tipo === 'date' || txt.includes('data');
+      const mentionsInfra =
+        txt.includes('auto') ||
+        txt.includes('infra') ||
+        txt.includes('termo') ||
+        txt.includes('autuacao') ||
+        txt.includes('data_ai');
+      return isDate && mentionsInfra;
+    });
+
+    const explicitEnabled = Boolean(
+      form?.integracaoPafDefesa ||
+        form?.schemaJson?.metadata?.integracaoPafDefesa ||
+        fields.some((f: any) => f.dataBinding?.pafRole === 'numero_ai' || f.dataBinding?.pafRole === 'data_ai')
+    );
+
+    const titleOrCat = normPlain(`${form?.titulo || resposta.formularioTitulo || ''} ${form?.categoria || ''}`);
+    const looksLikeDefenseForm =
+      titleOrCat.includes('defesa') ||
+      titleOrCat.includes('impugna') ||
+      titleOrCat.includes('recurso auto') ||
+      titleOrCat.includes('paf');
+
+    if (!explicitEnabled && !(looksLikeDefenseForm && numeroAiField && dataAiField)) {
+      return null;
+    }
+
+    const values = resposta.dadosCampos || resposta.respostas || {};
+    const numeroInput = numeroAiField ? String(values[numeroAiField.id] || '').trim() : '';
+    const dataInputRaw = dataAiField ? String(values[dataAiField.id] || '').trim() : '';
+    const inputDateYmd = parseStrictYmdLocal(dataInputRaw);
+
+    if (!numeroInput || !inputDateYmd) {
+      return null;
+    }
+
+    let cnpjDigits = '';
+    if (cnpjField && values[cnpjField.id]) {
+      const rawVal = String(values[cnpjField.id]);
+      const m = rawVal.match(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/);
+      if (m) {
+        cnpjDigits = m[0].replace(/\D/g, '');
+      } else {
+        const d = rawVal.replace(/\D/g, '');
+        if (d.length === 14) cnpjDigits = d;
+      }
+    }
+    if (cnpjDigits.length !== 14 && resposta.autorDocumento) {
+      const d = String(resposta.autorDocumento).replace(/\D/g, '');
+      if (d.length === 14) cnpjDigits = d;
+    }
+    if (cnpjDigits.length !== 14 && resposta.vinculoId) {
+      const empVinc = this.empresas.find(e => e.id === resposta.vinculoId);
+      const d = String(empVinc?.cnpj || '').replace(/\D/g, '');
+      if (d.length === 14) cnpjDigits = d;
+    }
+
+    const shouldValidateCnpj = cnpjField?.validations?.validarCnpj !== false;
+    if (shouldValidateCnpj && cnpjDigits.length !== 14) {
+      return null;
+    }
+
+    const matchPafByCriteria = (requireCnpj: boolean) =>
+      this.pafs.find(p => {
+        const pCnpj = (p.empresaCnpj || '').replace(/\D/g, '');
+        if (requireCnpj && pCnpj !== cnpjDigits) return false;
+        const numMatch = docMatches(numeroInput, p.numeroAutoInfracao) || docMatches(numeroInput, p.numeroTermo);
+        if (!numMatch) return false;
+        return parseStrictYmdLocal(p.dataInfracao) === inputDateYmd;
+      });
+
+    let targetPaf =
+      shouldValidateCnpj
+        ? matchPafByCriteria(true)
+        : (cnpjDigits.length === 14 ? matchPafByCriteria(true) : undefined) || matchPafByCriteria(false);
+
+    if (!targetPaf) {
+      const findTermoByCriteria = (requireCnpj: boolean) =>
+        this.termosFiscalizacao.find(t => {
+          if (!t.autoInfracaoGerado) return false;
+          const emp = this.empresas.find(e => e.id === t.empresaId);
+          const tCnpj = (emp?.cnpj || t.empresaCnpj || t.cnpj || '').replace(/\D/g, '');
+          if (requireCnpj && tCnpj !== cnpjDigits) return false;
+          const numMatch = docMatches(numeroInput, t.numeroAutoInfracao) || docMatches(numeroInput, t.numeroTermo);
+          if (!numMatch) return false;
+          return parseStrictYmdLocal(t.dataFiscalizacao || t.dataHora) === inputDateYmd;
+        });
+
+      const matchingTermo = shouldValidateCnpj
+        ? findTermoByCriteria(true)
+        : (cnpjDigits.length === 14 ? findTermoByCriteria(true) : undefined) || findTermoByCriteria(false);
+      if (matchingTermo) {
+        targetPaf = this.ensurePafForTermo(matchingTermo) || undefined;
+      }
+    }
+
+    if (!targetPaf) {
+      return null;
+    }
+
+    const representanteField = findField(
+      'representante',
+      (f, txt) =>
+        (f.tipo === 'text' || f.tipo === 'metadata_readonly') &&
+        (txt.includes('representante') || txt.includes('signatario') || txt.includes('solicitante'))
+    );
+    const motivosField = findField(
+      'motivos_defesa',
+      (f, txt) =>
+        f.tipo === 'textarea' ||
+        txt.includes('motivos') ||
+        txt.includes('razoes') ||
+        txt.includes('alegac') ||
+        txt.includes('justificativa')
+    );
+    const diligenciasField = findField(
+      'pedido_diligencias',
+      (_f, txt) => txt.includes('diligencia') || txt.includes('pedido')
+    );
+
+    const representanteLegal =
+      (representanteField ? String(values[representanteField.id] || '').trim() : '') ||
+      resposta.autorNome ||
+      targetPaf.empresaRazaoSocial;
+
+    let motivosDefesa = motivosField ? String(values[motivosField.id] || '').trim() : '';
+    if (!motivosDefesa) {
+      const outrosTextos = fields
+        .filter(
+          (f: any) =>
+            f.id !== cnpjField?.id &&
+            f.id !== numeroAiField?.id &&
+            f.id !== dataAiField?.id &&
+            f.id !== representanteField?.id &&
+            f.tipo !== 'alert_banner' &&
+            f.tipo !== 'section_divider' &&
+            f.tipo !== 'signature_terms' &&
+            values[f.id] !== undefined &&
+            String(values[f.id]).trim() !== ''
+        )
+        .map((f: any) => `${f.label}: ${String(values[f.id]).trim()}`);
+      motivosDefesa =
+        outrosTextos.length > 0
+          ? outrosTextos.join('\n')
+          : 'Defesa Administrativa protocolada eletronicamente via Portal da Empresa.';
+    }
+
+    const diligencias = diligenciasField ? String(values[diligenciasField.id] || '').trim() : '';
+    const now = new Date();
+    const todayYmd = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const classif = classificarDefesaPorData(todayYmd, targetPaf.dataFimPrazoDefesa);
+    const protNumero = resposta.protocoloGerado || protocolo?.numeroProtocolo || `DEF-${now.getFullYear()}`;
+    const anexosMapeados = (resposta.anexos || []).map((a: any) => ({
+      nome: a.nome,
+      tamanho: Number(a.tamanho ?? a.tamanhoBytes ?? 0),
+      tipo: a.tipo || 'application/octet-stream',
+      url: a.url || a.dataUrl
+    }));
+
+    const clone: ProcessoAdministrativoFiscal = JSON.parse(JSON.stringify(targetPaf));
+    clone.classificacaoDefesa = classif;
+    clone.justificativaDefesa = classif === 'TEMPESTIVA' ? 'TEMPESTIVA_EM_ANALISE' : 'INTEMPESTIVA';
+    clone.defesaProtocoloId = protocolo?.id || clone.defesaProtocoloId;
+    clone.defesaProtocoloNumero = protNumero;
+    clone.defesaDataProtocolo = todayYmd;
+    clone.defesaRepresentanteLegal = representanteLegal;
+    clone.defesaProcuracaoAnexada = anexosMapeados.length > 0;
+    clone.defesaMotivosFatoDireito = motivosDefesa;
+    clone.defesaPedidoDiligencias = diligencias || clone.defesaPedidoDiligencias;
+    if (anexosMapeados.length > 0) {
+      clone.defesaAnexos = anexosMapeados;
+    }
+    clone.defesaPendenteAcao = true;
+    clone.defesaRecebidaEm = now.toLocaleString('pt-BR');
+    clone.defesaRespostaFormularioId = resposta.id;
+
+    adicionarPecaPaginada(clone, {
+      codigoAnexo: 'ANEXO I',
+      titulo: `ANEXO I — Defesa Administrativa Online (${classif}) — Prot. ${protNumero}`,
+      conteudoResumo: `Defesa enviada via Portal em ${clone.defesaRecebidaEm} (${classif}). Representante: ${representanteLegal}. Auto/Termo validado: ${numeroInput} (${ymdToBr(inputDateYmd)}).`,
+      conteudoCompletoHtml: `
+        ${buildCabecalhoConselho(this.councilConfig, 'ANEXO I — DEFESA ADMINISTRATIVA PROTOCOLADA ONLINE')}
+        <p style="font-size: 9.5pt;"><strong>PAF Nº:</strong> ${escapeHtml(clone.numeroProcessoFisc)} &nbsp;|&nbsp; <strong>Auto de Infração:</strong> ${escapeHtml(clone.numeroAutoInfracao)} &nbsp;|&nbsp; <strong>Termo:</strong> ${escapeHtml(clone.numeroTermo)}</p>
+        <p style="font-size: 9.5pt;"><strong>Protocolo Eletrônico:</strong> ${escapeHtml(protNumero)} em ${escapeHtml(ymdToBr(todayYmd))} — <strong>Classificação Automática: ${classif}</strong></p>
+        <p style="font-size: 9.5pt;"><strong>Empresa Autuada:</strong> ${escapeHtml(clone.empresaRazaoSocial)} (CNPJ ${escapeHtml(clone.empresaCnpj)})</p>
+        <p style="font-size: 9.5pt;"><strong>Representante Legal:</strong> ${escapeHtml(representanteLegal)}</p>
+        <div style="margin-top: 10px; padding: 10px; border: 1px solid #cbd5e1; border-radius: 6px; background: #f8fafc;">
+          <strong>Razões de Fato e de Direito:</strong>
+          <p style="margin-top: 6px; font-size: 9.5pt; white-space: pre-wrap;">${escapeHtml(motivosDefesa)}</p>
+          ${diligencias ? `<p style="margin-top: 8px; font-size: 9pt;"><strong>Pedido de Diligências:</strong> ${escapeHtml(diligencias)}</p>` : ''}
+        </div>
+      `,
+      assinadoPor: `${representanteLegal} (Protocolo Eletrônico ${protNumero})`,
+      setorResponsavel: 'Portal da Empresa / Protocolo Digital',
+      anexosArquivos: anexosMapeados
+    });
+
+    const novaFase = clone.faseAtual === 'PRAZO_DEFESA' ? 'AGUARDANDO_INSTRUCAO' : clone.faseAtual;
+    registrarMovimentacaoPAF(clone, {
+      setorOrigem: 'Portal da Empresa (Defesa Online)',
+      setorDestino: 'Setor de Fiscalização (Aguardando Ação)',
+      faseNova: novaFase,
+      situacao: `DEFESA ONLINE RECEBIDA (${classif})`,
+      descricao: `Defesa Administrativa recebida via formulário eletrônico (Prot. ${protNumero}), validada contra AI ${clone.numeroAutoInfracao} de ${clone.dataInfracao}. Processo destacado no topo da fila para análise do funcionário.`,
+      usuario: representanteLegal
+    });
+
+    this.savePaf(clone);
+    return clone;
+  }
+
+  public gerarAutoMultaENotificacaoPaf(
+    pafId: string,
+    params: {
+      valorMulta: number;
+      grauMulta: number;
+      complemento?: string;
+      observacaoPadrao?: string;
+      viaEnvio: 'EMAIL_PORTAL' | 'CORREIO_AR' | 'AMBOS' | string;
+      usuario: string;
+    }
+  ): ProcessoAdministrativoFiscal | null {
+    const orig = this.getPafById(pafId);
+    if (!orig) return null;
+
+    const paf: ProcessoAdministrativoFiscal = {
+      ...orig,
+      pecasProcessuais: [...(orig.pecasProcessuais || [])],
+      movimentacoes: [...(orig.movimentacoes || [])]
+    };
+
+    const ano = new Date().getFullYear();
+    let seqAm = this.councilConfig.pafProximoNumeroAutoMulta ?? 1;
+    const existingAms = new Set(
+      this.pafs.map(p => String(p.numeroAutoMulta || '').toUpperCase().trim()).filter(Boolean)
+    );
+    let numAm = `AM-${String(seqAm).padStart(4, '0')}/${ano}`;
+    let guard = 0;
+    while (existingAms.has(numAm.toUpperCase()) && guard < 5000) {
+      seqAm += 1;
+      guard += 1;
+      numAm = `AM-${String(seqAm).padStart(4, '0')}/${ano}`;
+    }
+
+    this.updateCouncilConfig({ pafProximoNumeroAutoMulta: seqAm + 1 });
+
+    const hojeBr = new Date().toLocaleDateString('pt-BR');
+    const obsDefault = params.observacaoPadrao?.trim() ||
+      `NOTIFICAÇÃO GERADA EM ${hojeBr} - INDEFERIDO.${paf.defesaProtocoloNumero ? ` PROT ${paf.defesaProtocoloNumero}` : ' SEM DEFESA'}`;
+
+    paf.numeroAutoMulta = numAm;
+    paf.dataEmissaoAutoMulta = hojeBr;
+    paf.valorMulta = Number(params.valorMulta);
+    paf.grauMulta = Number(params.grauMulta);
+    paf.complementoAutoMulta = params.complemento?.trim() || undefined;
+    paf.observacaoPadraoSiscon = obsDefault;
+    paf.notificacaoMultaEnviadaEm = new Date().toLocaleString('pt-BR');
+    paf.notificacaoMultaVia = params.viaEnvio;
+
+    return paf;
+  }
+
+  public gerarLancamentoMultaPaf(
+    pafId: string,
+    opts?: { diasVencimento?: number; isConfissaoDivida?: boolean }
+  ): LancamentoFinanceiro | null {
+    const paf = this.getPafById(pafId);
+    if (!paf) return null;
+
+    if (paf.lancamentoFinanceiroId) {
+      const existing = this.lancamentos.find(l => l.id === paf.lancamentoFinanceiroId);
+      if (existing) return existing;
+    }
+
+    const valor = Number(paf.valorMulta || this.councilConfig.pafValorMulta1 || 880);
+    const dias = opts?.diasVencimento ?? 30;
+    const vencDate = new Date(Date.now() + dias * 86400000);
+    const vencBr = vencDate.toLocaleDateString('pt-BR');
+    const hojeBr = new Date().toLocaleDateString('pt-BR');
+
+    const novoLanc: LancamentoFinanceiro = {
+      id: `lan-paf-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      targetId: paf.empresaId,
+      targetTipo: 'EMPRESA',
+      targetNome: paf.empresaRazaoSocial,
+      targetDoc: paf.empresaCnpj || '00.000.000/0001-00',
+      targetInscricao: paf.empresaInscricao || 'CRF-PJ',
+      descricao: opts?.isConfissaoDivida
+        ? `Confissão de Dívida - PAF ${paf.numeroProcessoFisc} (${paf.numeroAutoMulta || paf.numeroAutoInfracao})`
+        : `Auto de Multa ${paf.numeroAutoMulta || paf.numeroAutoInfracao} - PAF ${paf.numeroProcessoFisc}`,
+      tipo: 'Auto de Multa',
+      exercicio: new Date().getFullYear(),
+      valorOriginal: valor,
+      desconto: 0,
+      jurosMulta: 0,
+      valorTotal: valor,
+      dataEmissao: hojeBr,
+      dataVencimento: vencBr,
+      status: 'Pendente',
+      codigoBarras: '00190000090' + Date.now().toString().slice(-10),
+      linhaDigitavel: '00190.00009 01234.567890 12345.678901 8 ' + String(Math.round(valor * 100)).padStart(14, '0'),
+      pixCopiaECola: `00020126580014br.gov.bcb.pix0136crfam-paf-${Date.now()}5204000053039865405${valor.toFixed(2)}5802BR5915${(this.councilConfig.sigla || 'CRF').slice(0, 15)}6006${(this.councilConfig.cidadeSede || 'MANAUS').slice(0, 12)}62070503***6304`
+    };
+
+    this.addLancamento(novoLanc);
+    return novoLanc;
+  }
+
+  public encaminharPafDividaAtiva(pafId: string, usuario: string): ProcessoCobranca | null {
+    const orig = this.getPafById(pafId);
+    if (!orig) return null;
+
+    const existingCob = orig.processoCobrancaId
+      ? this.cobrancas.find(c => c.id === orig.processoCobrancaId)
+      : undefined;
+    if (existingCob) return existingCob;
+
+    const hojeBr = new Date().toLocaleDateString('pt-BR');
+    const limiteDef = addDaysYmd(parseAnyDateToYmd(hojeBr), 15);
+    const valor = Number(orig.boletoValor || orig.valorMulta || 880);
+
+    const novoProcCob: ProcessoCobranca = {
+      id: `cob-paf-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      targetId: orig.empresaId,
+      targetTipo: 'EMPRESA',
+      targetNome: orig.empresaRazaoSocial,
+      targetDoc: orig.empresaCnpj,
+      targetInscricao: orig.empresaInscricao,
+      valorTotalDebito: valor,
+      qtdLancamentos: 1,
+      faseCobranca: 'Inscrição Dívida Ativa',
+      dataInicio: hojeBr,
+      dataUltimaNotificacao: hojeBr,
+      dataLimiteDefesa: ymdToBr(limiteDef),
+      statusAcordo: 'Sem Acordo',
+      historicoNotificacoes: [
+        {
+          data: hojeBr,
+          tipo: 'Encaminhamento de PAF Inadimplente (POP 002)',
+          descricao: `Débito originado do PAF nº ${orig.numeroProcessoFisc} (Auto de Multa ${orig.numeroAutoMulta || orig.numeroAutoInfracao}) encaminhado ao Setor Jurídico para inscrição em Dívida Ativa / CDA.`,
+          usuario
+        }
+      ]
+    };
+
+    this.saveCobranca(novoProcCob);
+
+    const clone: ProcessoAdministrativoFiscal = {
+      ...orig,
+      pecasProcessuais: [...(orig.pecasProcessuais || [])],
+      movimentacoes: [...(orig.movimentacoes || [])]
+    };
+    clone.processoCobrancaId = novoProcCob.id;
+    clone.dataEncaminhamentoDividaAtiva = hojeBr;
+    clone.statusGeral = 'DÍVIDA ATIVA';
+
+    adicionarPecaPaginada(clone, {
+      codigoAnexo: 'REMESSA_DA',
+      titulo: 'Despacho de Encaminhamento à Dívida Ativa / Setor Jurídico',
+      conteudoResumo: `Auto de Multa ${clone.numeroAutoMulta || clone.numeroAutoInfracao} não quitado no vencimento (${clone.boletoDataVencimento || 'N/I'}). Processo encaminhado ao Setor Jurídico (Cobrança ID ${novoProcCob.id}) para inscrição em Dívida Ativa / CDA dentro do prazo máximo de ${this.councilConfig.pafPrazoDividaAtivaDias ?? 120} dias.`,
+      assinadoPor: usuario,
+      setorResponsavel: 'Tesouraria / Setor Jurídico'
+    });
+
+    registrarMovimentacaoPAF(clone, {
+      setorOrigem: 'Tesouraria / Financeiro',
+      setorDestino: 'Setor Jurídico — Dívida Ativa',
+      faseNova: 'DIVIDA_ATIVA_JURIDICO',
+      situacao: 'INSCRITO / ENCAMINHADO PARA DÍVIDA ATIVA',
+      descricao: `Débito de R$ ${valor.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} enviado ao Setor Jurídico para lavratura de CDA.`,
+      usuario
+    });
+
+    this.savePaf(clone);
+    return novoProcCob;
   }
 
   public syncOfflineQueue(): number {
@@ -6530,7 +7663,8 @@ class StorageService {
       prazo_dias_conclusao: form.prazoDiasConclusao || 15,
       permite_anonimo: Boolean(form.permiteAnonimo),
       vincular_empresas_profissional: Boolean(form.vincularEmpresasProfissional),
-      vincular_profissionais_empresa: Boolean(form.vincularProfissionaisEmpresa)
+      vincular_profissionais_empresa: Boolean(form.vincularProfissionaisEmpresa),
+      schema_json: form.schemaJson || null
     };
 
     try {
@@ -6632,7 +7766,8 @@ class StorageService {
       respostas: resposta.respostas || {},
       dados_campos: resposta.dadosCampos || {},
       anexos: Array.isArray(resposta.anexos) ? resposta.anexos : [],
-      status: String(resposta.status || 'Em Análise').slice(0, 50)
+      status: String(resposta.status || 'Em Análise').slice(0, 50),
+      setor_destino_resolvido: resposta.setorDestinoResolvido ? String(resposta.setorDestinoResolvido).slice(0, 150) : null
     };
 
     try {
@@ -6712,7 +7847,10 @@ class StorageService {
 
     const diasPrazo = form?.prazoDiasConclusao || 15;
     const prazoCalculado = new Date(Date.now() + diasPrazo * 86400000).toLocaleDateString('pt-BR');
-    const setorDestino = this.resolveCanonicalSetorProtocolo(form?.setorTramitacaoNome, form);
+    const setorDestino = this.resolveCanonicalSetorProtocolo(
+      resposta.setorDestinoResolvido || form?.setorTramitacaoNome,
+      form
+    );
     const statusInicial = form?.statusProtocoloInicial || (resposta.status && resposta.status !== 'Em Análise' ? resposta.status : 'PENDENTE');
     const canalUpper = (resposta.canalOrigem || '').toUpperCase();
     const isSite = canalUpper === 'SITE' || canalUpper === 'SITE_PUBLICO';
@@ -6778,6 +7916,15 @@ class StorageService {
     safeSetLocalStorage(STORAGE_KEYS.RESPOSTAS_FORMS, this.respostasForms);
 
     const novoProt = this.buildProtocoloFromFormResponse(resposta);
+    const pafVinculado = this.vincularDefesaFormularioAoPaf(resposta, novoProt);
+    if (pafVinculado) {
+      novoProt.historico.push({
+        data: `${new Date().toLocaleDateString('pt-BR')} ${new Date().toLocaleTimeString('pt-BR').slice(0, 5)}`,
+        setor: 'Integração PAF (POP 002)',
+        descricao: `Defesa Administrativa vinculada automaticamente ao PAF nº ${pafVinculado.numeroProcessoFisc} (AI ${pafVinculado.numeroAutoInfracao}) com alerta pendente para ação do setor.`,
+        responsavel: 'Sistema Automático'
+      });
+    }
     this.saveProtocolo(novoProt);
 
     if (this.isOnline) {
@@ -6787,7 +7934,12 @@ class StorageService {
     this.notify();
   }
 
-  public async submitFormResponseAsync(resposta: RespostaFormulario): Promise<{ protocolo: string; synced: boolean; error?: string }> {
+  public async submitFormResponseAsync(resposta: RespostaFormulario): Promise<{
+    protocolo: string;
+    synced: boolean;
+    pafVinculado?: ProcessoAdministrativoFiscal | null;
+    error?: string;
+  }> {
     if (!resposta.id) {
       resposta.id = `resp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     }
@@ -6804,12 +7956,22 @@ class StorageService {
     safeSetLocalStorage(STORAGE_KEYS.RESPOSTAS_FORMS, this.respostasForms);
 
     const novoProt = this.buildProtocoloFromFormResponse(resposta);
+    const pafVinculado = this.vincularDefesaFormularioAoPaf(resposta, novoProt);
+    if (pafVinculado) {
+      novoProt.historico.push({
+        data: `${new Date().toLocaleDateString('pt-BR')} ${new Date().toLocaleTimeString('pt-BR').slice(0, 5)}`,
+        setor: 'Integração PAF (POP 002)',
+        descricao: `Defesa Administrativa vinculada automaticamente ao PAF nº ${pafVinculado.numeroProcessoFisc} (AI ${pafVinculado.numeroAutoInfracao}) com alerta pendente para ação do setor.`,
+        responsavel: 'Sistema Automático'
+      });
+    }
+
     this.protocolos.unshift(novoProt);
     safeSetLocalStorage(STORAGE_KEYS.PROTOCOLOS, this.protocolos);
     this.notify();
 
     if (!this.isOnline) {
-      return { protocolo: novoProt.numeroProtocolo, synced: false, error: 'Offline' };
+      return { protocolo: novoProt.numeroProtocolo, synced: false, pafVinculado, error: 'Offline' };
     }
 
     const [protSynced, respSynced] = await Promise.all([
@@ -6820,6 +7982,7 @@ class StorageService {
     return {
       protocolo: novoProt.numeroProtocolo,
       synced: protSynced && respSynced,
+      pafVinculado,
       error: !(protSynced && respSynced) ? 'Falha parcial ao sincronizar com o banco em nuvem' : undefined
     };
   }
@@ -7244,12 +8407,12 @@ class StorageService {
       lancamentos_financeiros: this.lancamentos.length,
       processos_cobranca: this.cobrancas.length,
       termos_fiscalizacao: this.termosFiscalizacao.length,
+      processos_administrativos_fiscais: this.pafs.length,
       protocolos_processos: this.protocolos.length,
       formularios_dinamicos: this.formularios.length,
       respostas_formularios: this.respostasForms.length,
       council_config: 1,
-      historico_auditoria: this.historicoAuditoria.length,
-      perfis_assistencia_farmaceutica: this.perfisAssistencia.length
+      historico_auditoria: this.historicoAuditoria.length
     };
   }
 
@@ -7290,6 +8453,10 @@ class StorageService {
       tablesData.termos_fiscalizacao = this.termosFiscalizacao;
       totalRecords += tablesData.termos_fiscalizacao.length;
     }
+    if (tablesToExport.includes('processos_administrativos_fiscais')) {
+      tablesData.processos_administrativos_fiscais = this.pafs;
+      totalRecords += tablesData.processos_administrativos_fiscais.length;
+    }
     if (tablesToExport.includes('protocolos_processos')) {
       tablesData.protocolos_processos = this.protocolos;
       totalRecords += tablesData.protocolos_processos.length;
@@ -7309,10 +8476,6 @@ class StorageService {
     if (tablesToExport.includes('historico_auditoria')) {
       tablesData.historico_auditoria = this.historicoAuditoria;
       totalRecords += tablesData.historico_auditoria.length;
-    }
-    if (tablesToExport.includes('perfis_assistencia_farmaceutica')) {
-      tablesData.perfis_assistencia_farmaceutica = this.perfisAssistencia;
-      totalRecords += tablesData.perfis_assistencia_farmaceutica.length;
     }
 
     return {
@@ -7567,6 +8730,22 @@ class StorageService {
         details['termos_fiscalizacao'] = rows.length;
       }
 
+      // 7.1 Processos Administrativos Fiscais (PAF)
+      if (Array.isArray(sourceData.processos_administrativos_fiscais || sourceData.pafs)) {
+        const rows = sourceData.processos_administrativos_fiscais || sourceData.pafs;
+        if (options.mode === 'replace') {
+          this.pafs = [...rows];
+        } else {
+          for (const item of rows) {
+            const idx = this.pafs.findIndex(p => p.id === item.id);
+            if (idx >= 0) this.pafs[idx] = { ...this.pafs[idx], ...item };
+            else this.pafs.push(item);
+          }
+        }
+        safeSetLocalStorage(STORAGE_KEYS.PAFS, this.pafs);
+        details['processos_administrativos_fiscais'] = rows.length;
+      }
+
       // 8. Protocolos
       if (Array.isArray(sourceData.protocolos_processos || sourceData.protocolos)) {
         const rows = sourceData.protocolos_processos || sourceData.protocolos;
@@ -7635,21 +8814,6 @@ class StorageService {
         }
         localStorage.setItem(STORAGE_KEYS.HISTORICO_AUDITORIA, JSON.stringify(this.historicoAuditoria));
         details['historico_auditoria'] = sourceData.historico_auditoria.length;
-      }
-
-      // 13. Perfis de Assistência Farmacêutica
-      if (Array.isArray(sourceData.perfis_assistencia_farmaceutica)) {
-        if (options.mode === 'replace') {
-          this.perfisAssistencia = [...sourceData.perfis_assistencia_farmaceutica];
-        } else {
-          for (const item of sourceData.perfis_assistencia_farmaceutica) {
-            const idx = this.perfisAssistencia.findIndex(p => p.id === item.id);
-            if (idx >= 0) this.perfisAssistencia[idx] = { ...this.perfisAssistencia[idx], ...item };
-            else this.perfisAssistencia.push(item);
-          }
-        }
-        safeSetLocalStorage(STORAGE_KEYS.PERFIS_ASSISTENCIA, this.perfisAssistencia);
-        details['perfis_assistencia_farmaceutica'] = sourceData.perfis_assistencia_farmaceutica.length;
       }
 
       // Sincronização opcional com Supabase
@@ -7796,6 +8960,7 @@ class StorageService {
       permissoesModulos: Array.isArray(func.permissoesModulos) 
         ? func.permissoesModulos.map(m => String(m).toLowerCase().trim()) 
         : ['dashboard'],
+      permissoesAcoes: func.permissoesAcoes,
       ativo: func.ativo ?? true,
       dataAdmissao: func.dataAdmissao || new Date().toISOString().split('T')[0],
       senhaHash: func.senhaHash || '123456',
@@ -7864,6 +9029,8 @@ class StorageService {
 
       const extendedFields = {
         ...baseFields,
+        token_primeiro_acesso: sanitized.tokenPrimeiroAcesso || null,
+        expiracao_token_primeiro_acesso: sanitized.expiracaoTokenPrimeiroAcesso || null,
         possui_inscricao_profissional: sanitized.possuiInscricaoProfissional ?? false,
         numero_inscricao_profissional: sanitized.numeroInscricaoProfissional || null,
         setor_permissao_protocolos: sanitized.setorPermissaoProtocolos || 'APENAS_MEU',
@@ -8685,39 +9852,58 @@ class StorageService {
     targetDoc?: string;
     email?: string;
   } {
-    const cleanKey = (token || '').trim();
+    const cleanKey = (token || '').trim().toLowerCase();
     if (!cleanKey) return { success: false, message: 'Token não fornecido.' };
 
-    const func = this.funcionarios.find(f => f.tokenPrimeiroAcesso && f.tokenPrimeiroAcesso === cleanKey);
+    const isExpired = (exp?: string) => {
+      if (!exp) return false;
+      const ms = new Date(exp).getTime();
+      return Number.isFinite(ms) && ms < Date.now();
+    };
+
+    const func = this.funcionarios.find(f => f.tokenPrimeiroAcesso && f.tokenPrimeiroAcesso.trim().toLowerCase() === cleanKey);
     if (func) {
+      if (isExpired(func.expiracaoTokenPrimeiroAcesso)) {
+        return { success: false, message: 'Link de primeiro acesso expirado. Solicite um novo link.' };
+      }
+      const cleanDoc = func.cpf.replace(/\D/g, '');
+      const profMatch = this.customProfissionais.find(p => p.cpf.replace(/\D/g, '') === cleanDoc);
       return {
         success: true,
         message: 'Token válido',
-        token: cleanKey,
+        token: func.tokenPrimeiroAcesso || token.trim(),
         targetNome: func.nome,
-        targetTipo: 'FUNCIONARIO',
+        targetTipo: profMatch ? ('DUPLO_VINCULO' as any) : 'FUNCIONARIO',
         targetDoc: func.cpf,
         email: func.email
       };
     }
-    const prof = this.customProfissionais.find(p => p.tokenPrimeiroAcesso && p.tokenPrimeiroAcesso === cleanKey);
+    const prof = this.customProfissionais.find(p => p.tokenPrimeiroAcesso && p.tokenPrimeiroAcesso.trim().toLowerCase() === cleanKey);
     if (prof) {
+      if (isExpired(prof.expiracaoTokenPrimeiroAcesso)) {
+        return { success: false, message: 'Link de primeiro acesso expirado. Solicite um novo link.' };
+      }
+      const cleanDoc = prof.cpf.replace(/\D/g, '');
+      const funcMatch = this.funcionarios.find(f => f.cpf.replace(/\D/g, '') === cleanDoc);
       return {
         success: true,
         message: 'Token válido',
-        token: cleanKey,
+        token: prof.tokenPrimeiroAcesso || token.trim(),
         targetNome: prof.nome,
-        targetTipo: 'PROFISSIONAL',
+        targetTipo: funcMatch ? ('DUPLO_VINCULO' as any) : 'PROFISSIONAL',
         targetDoc: prof.cpf,
         email: prof.emailPessoal || prof.emailComercial
       };
     }
-    const emp = this.empresas.find(e => e.tokenPrimeiroAcesso && e.tokenPrimeiroAcesso === cleanKey);
+    const emp = this.empresas.find(e => e.tokenPrimeiroAcesso && e.tokenPrimeiroAcesso.trim().toLowerCase() === cleanKey);
     if (emp) {
+      if (isExpired(emp.expiracaoTokenPrimeiroAcesso)) {
+        return { success: false, message: 'Link de primeiro acesso expirado. Solicite um novo link.' };
+      }
       return {
         success: true,
         message: 'Token válido',
-        token: cleanKey,
+        token: emp.tokenPrimeiroAcesso || token.trim(),
         targetNome: emp.nomeFantasia || emp.razaoSocial,
         targetTipo: 'EMPRESA',
         targetDoc: emp.cnpj,
@@ -8743,14 +9929,19 @@ class StorageService {
 
     // 1. Procurar em Funcionários
     const func = this.funcionarios.find(f => 
-      (f.tokenPrimeiroAcesso && f.tokenPrimeiroAcesso.toLowerCase() === cleanKey) ||
+      (f.tokenPrimeiroAcesso && f.tokenPrimeiroAcesso.trim().toLowerCase() === cleanKey) ||
       (f.email && f.email.trim().toLowerCase() === cleanKey)
     );
     if (func) {
-      this.definirSenha('FUNCIONARIO', func.id, novaSenha);
       func.tokenPrimeiroAcesso = undefined;
       func.expiracaoTokenPrimeiroAcesso = undefined;
-      this.saveFuncionario(func);
+      const cleanDoc = func.cpf.replace(/\D/g, '');
+      const profVinculado = this.customProfissionais.find(p => p.cpf.replace(/\D/g, '') === cleanDoc);
+      if (profVinculado) {
+        profVinculado.tokenPrimeiroAcesso = undefined;
+        profVinculado.expiracaoTokenPrimeiroAcesso = undefined;
+      }
+      this.definirSenha('FUNCIONARIO', func.id, novaSenha);
       return {
         success: true,
         message: 'Senha cadastrada com sucesso! Realize o login com seu CPF.',
@@ -8760,15 +9951,20 @@ class StorageService {
 
     // 2. Procurar em Profissionais
     const prof = this.customProfissionais.find(p => 
-      (p.tokenPrimeiroAcesso && p.tokenPrimeiroAcesso.toLowerCase() === cleanKey) ||
+      (p.tokenPrimeiroAcesso && p.tokenPrimeiroAcesso.trim().toLowerCase() === cleanKey) ||
       (p.emailPessoal && p.emailPessoal.trim().toLowerCase() === cleanKey) ||
       (p.emailComercial && p.emailComercial.trim().toLowerCase() === cleanKey)
     );
     if (prof) {
-      this.definirSenha('PROFISSIONAL', prof.id, novaSenha);
       prof.tokenPrimeiroAcesso = undefined;
       prof.expiracaoTokenPrimeiroAcesso = undefined;
-      this.saveProfissional(prof);
+      const cleanDoc = prof.cpf.replace(/\D/g, '');
+      const funcVinculado = this.funcionarios.find(f => f.cpf.replace(/\D/g, '') === cleanDoc);
+      if (funcVinculado) {
+        funcVinculado.tokenPrimeiroAcesso = undefined;
+        funcVinculado.expiracaoTokenPrimeiroAcesso = undefined;
+      }
+      this.definirSenha('PROFISSIONAL', prof.id, novaSenha);
       return {
         success: true,
         message: 'Senha cadastrada com sucesso! Realize o login com seu CPF.',
@@ -8778,14 +9974,13 @@ class StorageService {
 
     // 3. Procurar em Empresas
     const emp = this.empresas.find(e => 
-      (e.tokenPrimeiroAcesso && e.tokenPrimeiroAcesso.toLowerCase() === cleanKey) ||
+      (e.tokenPrimeiroAcesso && e.tokenPrimeiroAcesso.trim().toLowerCase() === cleanKey) ||
       (e.email && e.email.trim().toLowerCase() === cleanKey)
     );
     if (emp) {
-      this.definirSenha('EMPRESA', emp.id, novaSenha);
       emp.tokenPrimeiroAcesso = undefined;
       emp.expiracaoTokenPrimeiroAcesso = undefined;
-      this.saveEmpresa(emp);
+      this.definirSenha('EMPRESA', emp.id, novaSenha);
       return {
         success: true,
         message: 'Senha cadastrada com sucesso! Realize o login com seu CNPJ.',
@@ -9108,120 +10303,6 @@ class StorageService {
     safeSetLocalStorage(STORAGE_KEYS.TRANSPARENCIA_DOCS, this.transparenciaDocs);
     if (this.isOnline) {
       runBackgroundSupabase(supabase.from('transparencia_documentos').delete().eq('id', id), 'deleteTransparenciaDocumento');
-    }
-    this.notify();
-  }
-
-  // =========================================================================
-  // PERFIL DE ASSISTÊNCIA FARMACÊUTICA (HISTÓRICO DE AVALIAÇÕES)
-  // =========================================================================
-  public getPerfisAssistencia(): PerfilAssistenciaSnapshot[] {
-    return [...this.perfisAssistencia].sort((a, b) =>
-      String(b.calculadoEm || '').localeCompare(String(a.calculadoEm || ''))
-    );
-  }
-
-  public savePerfilAssistenciaSnapshot(snapshot: PerfilAssistenciaSnapshot): PerfilAssistenciaSnapshot {
-    const normalized: PerfilAssistenciaSnapshot = {
-      ...snapshot,
-      id: snapshot.id || `paf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      calculadoEm: snapshot.calculadoEm || new Date().toISOString()
-    };
-    const idx = this.perfisAssistencia.findIndex(p => p.id === normalized.id);
-    if (idx >= 0) {
-      this.perfisAssistencia[idx] = normalized;
-    } else {
-      this.perfisAssistencia.unshift(normalized);
-    }
-    safeSetLocalStorage(STORAGE_KEYS.PERFIS_ASSISTENCIA, this.perfisAssistencia);
-
-    if (this.isOnline) {
-      runBackgroundSupabase(
-        supabase.from('perfis_assistencia_farmaceutica').upsert({
-          id: normalized.id,
-          empresa_id: normalized.empresaId,
-          empresa_inscricao: normalized.empresaInscricao || null,
-          empresa_nome: normalized.empresaNome,
-          cnpj: normalized.cnpj,
-          periodo_label: normalized.periodoLabel,
-          periodo_meses: normalized.periodoMeses ?? null,
-          data_inicio: normalized.dataInicio || null,
-          data_fim: normalized.dataFim || null,
-          total_inspecoes: normalized.totalInspecoes,
-          qtd_presente: normalized.qtdPresente,
-          qtd_ausente: normalized.qtdAusente,
-          qtd_outros: normalized.qtdOutros,
-          percentual_presenca: normalized.percentualPresenca,
-          perfil_numero: normalized.perfilNumero,
-          perfil_titulo: normalized.perfilTitulo,
-          condicao_empresa: normalized.condicaoEmpresa,
-          calculado_por: normalized.calculadoPor,
-          calculado_em: normalized.calculadoEm
-        }, { onConflict: 'id' }),
-        'savePerfilAssistenciaSnapshot'
-      );
-    }
-
-    this.notify();
-    return normalized;
-  }
-
-  public savePerfilAssistenciaBatch(snapshots: PerfilAssistenciaSnapshot[]): PerfilAssistenciaSnapshot[] {
-    const savedList = snapshots.map(s => ({
-      ...s,
-      id: s.id || `paf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      calculadoEm: s.calculadoEm || new Date().toISOString()
-    }));
-
-    savedList.forEach(item => {
-      const idx = this.perfisAssistencia.findIndex(p => p.id === item.id);
-      if (idx >= 0) this.perfisAssistencia[idx] = item;
-      else this.perfisAssistencia.unshift(item);
-    });
-    safeSetLocalStorage(STORAGE_KEYS.PERFIS_ASSISTENCIA, this.perfisAssistencia);
-
-    if (this.isOnline && savedList.length > 0) {
-      runBackgroundSupabase(
-        supabase.from('perfis_assistencia_farmaceutica').upsert(
-          savedList.map(normalized => ({
-            id: normalized.id,
-            empresa_id: normalized.empresaId,
-            empresa_inscricao: normalized.empresaInscricao || null,
-            empresa_nome: normalized.empresaNome,
-            cnpj: normalized.cnpj,
-            periodo_label: normalized.periodoLabel,
-            periodo_meses: normalized.periodoMeses ?? null,
-            data_inicio: normalized.dataInicio || null,
-            data_fim: normalized.dataFim || null,
-            total_inspecoes: normalized.totalInspecoes,
-            qtd_presente: normalized.qtdPresente,
-            qtd_ausente: normalized.qtdAusente,
-            qtd_outros: normalized.qtdOutros,
-            percentual_presenca: normalized.percentualPresenca,
-            perfil_numero: normalized.perfilNumero,
-            perfil_titulo: normalized.perfilTitulo,
-            condicao_empresa: normalized.condicaoEmpresa,
-            calculado_por: normalized.calculadoPor,
-            calculado_em: normalized.calculadoEm
-          })),
-          { onConflict: 'id' }
-        ),
-        'savePerfilAssistenciaBatch'
-      );
-    }
-
-    this.notify();
-    return savedList;
-  }
-
-  public deletePerfilAssistenciaSnapshot(id: string): void {
-    this.perfisAssistencia = this.perfisAssistencia.filter(p => p.id !== id);
-    safeSetLocalStorage(STORAGE_KEYS.PERFIS_ASSISTENCIA, this.perfisAssistencia);
-    if (this.isOnline) {
-      runBackgroundSupabase(
-        supabase.from('perfis_assistencia_farmaceutica').delete().eq('id', id),
-        'deletePerfilAssistenciaSnapshot'
-      );
     }
     this.notify();
   }

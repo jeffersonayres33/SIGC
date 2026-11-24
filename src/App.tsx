@@ -182,7 +182,8 @@ export default function App() {
           currentRole={currentUserRole}
           onRoleChange={(role) => {
             setCurrentUserRole(role);
-            if (!hasModulePermission(authUser, activeSection, role)) {
+            const permTarget = activeSection === 'fiscalizacao' && fiscalizacaoSubTab === 'paf' ? 'paf' : activeSection;
+            if (!hasModulePermission(authUser, permTarget, role)) {
               setActiveSection(getDefaultAllowedSection(authUser, role));
             }
           }}
@@ -255,7 +256,8 @@ export default function App() {
           currentRole={currentUserRole}
           onRoleChange={(role) => {
             setCurrentUserRole(role);
-            if (!hasModulePermission(authUser, activeSection, role)) {
+            const permTarget = activeSection === 'fiscalizacao' && fiscalizacaoSubTab === 'paf' ? 'paf' : activeSection;
+            if (!hasModulePermission(authUser, permTarget, role)) {
               setActiveSection(getDefaultAllowedSection(authUser, role));
             }
           }}
@@ -288,9 +290,13 @@ export default function App() {
             : 'p-4 sm:p-6 lg:p-8'
         }`}>
           <div className={isFiscalizacaoEletronica && isTopBarHidden ? 'w-full' : 'max-w-7xl mx-auto'}>
-            {!hasModulePermission(authUser, activeSection) ? (
+            {!(
+              activeSection === 'fiscalizacao' && fiscalizacaoSubTab === 'paf'
+                ? hasModulePermission(authUser, 'paf', currentUserRole)
+                : hasModulePermission(authUser, activeSection, currentUserRole)
+            ) ? (
               <AccessDeniedView
-                attemptedSection={activeSection}
+                attemptedSection={activeSection === 'fiscalizacao' && fiscalizacaoSubTab === 'paf' ? 'paf' : activeSection}
                 authUser={authUser}
                 onNavigateToAllowed={(sec) => setActiveSection(sec)}
               />
@@ -331,6 +337,8 @@ export default function App() {
                     onExitFiscalizacao={handleExitFiscalizacao}
                     isTopBarHidden={isTopBarHidden}
                     onToggleTopBar={() => setIsTopBarHidden(prev => !prev)}
+                    currentRole={currentUserRole}
+                    authUser={authUser}
                   />
                 )}
 

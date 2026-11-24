@@ -31,7 +31,7 @@ import {
 import { storageService, CouncilConfig } from '../../services/storageService';
 import { toastService } from '../../services/toastService';
 import { SIGCON_LOGO } from '../../constants/assets';
-import { DynamicFieldRenderer } from '../formularios/DynamicFieldRenderer';
+import { FormRenderer } from '../formularios/FormRenderer';
 import {
   uploadOriginalFile,
   formatAttachmentSize,
@@ -238,24 +238,20 @@ export const SitePublicoView: React.FC<SitePublicoViewProps> = ({
     setAnexosSelecionados(prev => prev.filter((_, i) => i !== index));
   };
 
-  const handleSubmitPublicForm = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmitPublicForm = async (payload: {
+    values: Record<string, any>;
+    resolvedSector: string;
+    attachmentsFromBlocks: StoredAttachment[];
+  }) => {
     if (!activeFormModal || isSubmitting) return;
-
-    for (const campo of activeFormModal.campos) {
-      const v = formResponses[campo.id];
-      if (campo.obrigatorio && (v === undefined || v === null || v === '' || v === false)) {
-        toastService.warning('Campo Obrigatório', `Por favor preencha o campo: "${campo.label}"`);
-        return;
-      }
-    }
+    const { values, resolvedSector, attachmentsFromBlocks } = payload;
 
     let nomeFinal = 'CIDADÃO / SOLICITANTE';
     let docFinal = 'NÃO INFORMADO';
     let emailFinal = '';
     let telFinal = '';
 
-    Object.entries(formResponses).forEach(([key, val]) => {
+    Object.entries(values).forEach(([key, val]) => {
       const campo = activeFormModal.campos.find(c => c.id === key);
       const label = (campo?.label || '').toLowerCase();
       if (typeof val === 'string' && val.trim()) {
@@ -279,10 +275,11 @@ export const SitePublicoView: React.FC<SitePublicoViewProps> = ({
         autorTelefone: telFinal,
         canalOrigem: 'SITE',
         protocoloGerado: '',
+        setorDestinoResolvido: resolvedSector,
         dataEnvio: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-        respostas: formResponses,
-        dadosCampos: formResponses,
-        anexos: anexosSelecionados,
+        respostas: values,
+        dadosCampos: values,
+        anexos: [...anexosSelecionados, ...attachmentsFromBlocks],
         status: activeFormModal.statusProtocoloInicial || 'Em Análise'
       };
 
@@ -290,14 +287,23 @@ export const SitePublicoView: React.FC<SitePublicoViewProps> = ({
       setProtocoloSucesso(result.protocolo);
 
       if (result.synced) {
-        toastService.success(
-          'Solicitação Enviada com Sucesso!',
-          `Seu protocolo foi gerado e salvo na base oficial: ${result.protocolo}. Guarde este número para acompanhamento.`
-        );
+        if (result.pafVinculado) {
+          toastService.success(
+            'Defesa Protocolada e Vinculada ao PAF!',
+            `Protocolo ${result.protocolo} juntado automaticamente ao PAF nº ${result.pafVinculado.numeroProcessoFisc} (AI: ${result.pafVinculado.numeroAutoInfracao}).`
+          );
+        } else {
+          toastService.success(
+            'Solicitação Enviada com Sucesso!',
+            `Seu protocolo foi gerado e direcionado ao setor "${resolvedSector}": ${result.protocolo}.`
+          );
+        }
       } else {
         toastService.warning(
           'Protocolo Registrado Localmente',
-          `Protocolo ${result.protocolo} criado, mas houve instabilidade ao gravar no banco online (${result.error || 'verifique a conexão'}).`
+          result.pafVinculado
+            ? `Protocolo ${result.protocolo} vinculado localmente ao PAF nº ${result.pafVinculado.numeroProcessoFisc}, mas houve instabilidade ao gravar no banco online.`
+            : `Protocolo ${result.protocolo} criado, mas houve instabilidade ao gravar no banco online (${result.error || 'verifique a conexão'}).`
         );
       }
     } finally {
@@ -949,31 +955,10 @@ export const SitePublicoView: React.FC<SitePublicoViewProps> = ({
                   </div>
                 </div>
               ) : (
-                <form onSubmit={handleSubmitPublicForm} className="space-y-4">
+                <div className="space-y-4">
                   <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl text-blue-900 leading-relaxed">
                     <strong className="block font-bold mb-0.5 uppercase">Finalidade do Atendimento:</strong>
                     <span>{activeFormModal.descricao}</span>
-                  </div>
-
-                  <div className="space-y-4 pt-1">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                      {activeFormModal.campos.map((campo) => (
-                        <div
-                          key={campo.id}
-                          className={
-                            campo.tipo === 'textarea' || campo.tipo === 'endereco_cep' || campo.larguraCol === '12' || campo.larguraCol === 12
-                              ? 'sm:col-span-2'
-                              : 'sm:col-span-1'
-                          }
-                        >
-                          <DynamicFieldRenderer
-                            campo={campo}
-                            value={formResponses[campo.id]}
-                            onChange={(val) => setFormResponses(prev => ({ ...prev, [campo.id]: val }))}
-                          />
-                        </div>
-                      ))}
-                    </div>
                   </div>
 
                   {activeFormModal.permiteAnexos && (
@@ -981,7 +966,7 @@ export const SitePublicoView: React.FC<SitePublicoViewProps> = ({
                       <div className="flex items-center justify-between">
                         <span className="font-bold text-xs text-purple-900 uppercase flex items-center gap-1.5">
                           <Paperclip className="w-4 h-4 text-purple-600" />
-                          <span>Anexo de Documentos Comprobatórios (PDF, DOCX, Imagens)</span>
+                          <span>Anexo Geral de Documentos (PDF, DOCX, Imagens)</span>
                         </span>
                         <span className="text-[10px] text-purple-700 bg-purple-100 px-2 py-0.5 rounded font-mono font-bold">
                           Até {activeFormModal.tamanhoMaximoMb || 15} MB
@@ -1034,24 +1019,16 @@ export const SitePublicoView: React.FC<SitePublicoViewProps> = ({
                     </div>
                   )}
 
-                  <div className="flex items-center justify-end space-x-2.5 pt-3 border-t border-slate-200">
-                    <button
-                      type="button"
-                      onClick={() => setActiveFormModal(null)}
-                      className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs uppercase cursor-pointer"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={isSubmitting}
-                      className="flex items-center space-x-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white font-bold rounded-xl text-xs uppercase shadow-md transition-all cursor-pointer"
-                    >
-                      <Send className="w-3.5 h-3.5" />
-                      <span>{isSubmitting ? 'Enviando...' : 'Enviar Solicitação & Gerar Protocolo'}</span>
-                    </button>
-                  </div>
-                </form>
+                  <FormRenderer
+                    formulario={activeFormModal}
+                    values={formResponses}
+                    onChange={setFormResponses}
+                    simulationMode="REAL"
+                    isSubmitting={isSubmitting}
+                    submitLabel="Enviar Solicitação & Gerar Protocolo"
+                    onSubmit={handleSubmitPublicForm}
+                  />
+                </div>
               )}
             </div>
           </div>

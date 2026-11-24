@@ -28,9 +28,10 @@ DECLARE
     target_tables text[] := ARRAY[
         'council_config', 'cadastros_basicos', 'regras_assistencia',
         'profissionais', 'empresas', 'lancamentos_financeiros',
-        'processos_cobranca', 'termos_fiscalizacao', 'protocolos_processos',
-        'formularios_dinamicos', 'respostas_formularios', 'historico_vinculos_profissionais',
-        'historico_auditoria', 'funcionarios', 'perfis_permissoes_usuario'
+        'processos_cobranca', 'termos_fiscalizacao', 'processos_administrativos_fiscais',
+        'protocolos_processos', 'formularios_dinamicos', 'respostas_formularios',
+        'historico_vinculos_profissionais', 'historico_auditoria', 'funcionarios',
+        'perfis_permissoes_usuario'
     ];
 BEGIN
     FOR pol IN
@@ -140,6 +141,22 @@ CREATE TABLE IF NOT EXISTS public.council_config (
     geolocalizacao_ativa BOOLEAN DEFAULT TRUE,
     acessos_inscrito_pf JSONB DEFAULT '{}'::jsonb,
     acessos_inscrito_pj JSONB DEFAULT '{}'::jsonb,
+    paf_proximo_numero_fisc INTEGER DEFAULT 1,
+    paf_ultimo_ano INTEGER DEFAULT 2026,
+    paf_proximo_numero_auto_multa INTEGER DEFAULT 1,
+    paf_proximo_numero_voto INTEGER DEFAULT 1,
+    paf_prazo_defesa_dias INTEGER DEFAULT 5,
+    paf_prazo_instrucao_capital_dias INTEGER DEFAULT 15,
+    paf_prazo_instrucao_interior_dias INTEGER DEFAULT 30,
+    paf_prazo_notificacao_multa_dias INTEGER DEFAULT 15,
+    paf_prazo_recurso_cff_dias INTEGER DEFAULT 15,
+    paf_prazo_remessa_cff_dias INTEGER DEFAULT 30,
+    paf_prazo_divida_ativa_dias INTEGER DEFAULT 120,
+    paf_valor_multa_1 NUMERIC(12,2) DEFAULT 880.00,
+    paf_valor_multa_2 NUMERIC(12,2) DEFAULT 1760.00,
+    paf_valor_multa_3 NUMERIC(12,2) DEFAULT 2640.00,
+    paf_valor_porte_remessa_cff NUMERIC(12,2) DEFAULT 93.80,
+    paf_regras_visuais JSONB DEFAULT '[]'::jsonb,
     created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
     updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
 );
@@ -181,6 +198,22 @@ ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS acessos_inscrito_pf J
 ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS acessos_inscrito_pj JSONB DEFAULT '{}'::jsonb;
 ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS protocolo_regras_cores JSONB DEFAULT '[]'::jsonb;
 ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS protocolo_mostrar_legenda_dias BOOLEAN DEFAULT TRUE;
+ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS paf_proximo_numero_fisc INTEGER DEFAULT 1;
+ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS paf_ultimo_ano INTEGER DEFAULT 2026;
+ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS paf_proximo_numero_auto_multa INTEGER DEFAULT 1;
+ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS paf_proximo_numero_voto INTEGER DEFAULT 1;
+ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS paf_prazo_defesa_dias INTEGER DEFAULT 5;
+ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS paf_prazo_instrucao_capital_dias INTEGER DEFAULT 15;
+ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS paf_prazo_instrucao_interior_dias INTEGER DEFAULT 30;
+ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS paf_prazo_notificacao_multa_dias INTEGER DEFAULT 15;
+ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS paf_prazo_recurso_cff_dias INTEGER DEFAULT 15;
+ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS paf_prazo_remessa_cff_dias INTEGER DEFAULT 30;
+ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS paf_prazo_divida_ativa_dias INTEGER DEFAULT 120;
+ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS paf_valor_multa_1 NUMERIC(12,2) DEFAULT 880.00;
+ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS paf_valor_multa_2 NUMERIC(12,2) DEFAULT 1760.00;
+ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS paf_valor_multa_3 NUMERIC(12,2) DEFAULT 2640.00;
+ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS paf_valor_porte_remessa_cff NUMERIC(12,2) DEFAULT 93.80;
+ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS paf_regras_visuais JSONB DEFAULT '[]'::jsonb;
 
 -- ------------------------------------------------------------------------------
 -- 2. CADASTROS BÁSICOS
@@ -330,6 +363,12 @@ CREATE TABLE IF NOT EXISTS public.profissionais (
     observacoes_bloqueio TEXT,
     e_colaborador_crf BOOLEAN DEFAULT FALSE,
     matricula_colaborador VARCHAR(50),
+    senha_hash VARCHAR(255),
+    primeiro_acesso_pendente BOOLEAN DEFAULT TRUE,
+    zerar_senha_pendente BOOLEAN DEFAULT FALSE,
+    token_primeiro_acesso VARCHAR(150),
+    expiracao_token_primeiro_acesso VARCHAR(50),
+    ultimo_acesso VARCHAR(50),
     created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
     updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
 );
@@ -345,6 +384,12 @@ ALTER TABLE public.profissionais ADD COLUMN IF NOT EXISTS especialidade VARCHAR(
 ALTER TABLE public.profissionais ADD COLUMN IF NOT EXISTS email VARCHAR(150);
 ALTER TABLE public.profissionais ADD COLUMN IF NOT EXISTS e_colaborador_crf BOOLEAN DEFAULT FALSE;
 ALTER TABLE public.profissionais ADD COLUMN IF NOT EXISTS matricula_colaborador VARCHAR(50);
+ALTER TABLE public.profissionais ADD COLUMN IF NOT EXISTS senha_hash VARCHAR(255);
+ALTER TABLE public.profissionais ADD COLUMN IF NOT EXISTS primeiro_acesso_pendente BOOLEAN DEFAULT TRUE;
+ALTER TABLE public.profissionais ADD COLUMN IF NOT EXISTS zerar_senha_pendente BOOLEAN DEFAULT FALSE;
+ALTER TABLE public.profissionais ADD COLUMN IF NOT EXISTS token_primeiro_acesso VARCHAR(150);
+ALTER TABLE public.profissionais ADD COLUMN IF NOT EXISTS expiracao_token_primeiro_acesso VARCHAR(50);
+ALTER TABLE public.profissionais ADD COLUMN IF NOT EXISTS ultimo_acesso VARCHAR(50);
 
 DO $$
 BEGIN
@@ -432,6 +477,12 @@ CREATE TABLE IF NOT EXISTS public.empresas (
     data_desbloqueio_prevista VARCHAR(20),
     usuario_bloqueio VARCHAR(150),
     observacoes_bloqueio TEXT,
+    senha_hash VARCHAR(255),
+    primeiro_acesso_pendente BOOLEAN DEFAULT TRUE,
+    zerar_senha_pendente BOOLEAN DEFAULT FALSE,
+    token_primeiro_acesso VARCHAR(150),
+    expiracao_token_primeiro_acesso VARCHAR(50),
+    ultimo_acesso VARCHAR(50),
     created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
     updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
 );
@@ -448,6 +499,12 @@ ALTER TABLE public.empresas ADD COLUMN IF NOT EXISTS carga_horaria_funcionamento
 ALTER TABLE public.empresas ADD COLUMN IF NOT EXISTS carga_horaria_assistencia_semanal NUMERIC(10,2) DEFAULT 0.00;
 ALTER TABLE public.empresas ALTER COLUMN carga_horaria_funcionamento_semanal TYPE NUMERIC(10,2) USING carga_horaria_funcionamento_semanal::numeric;
 ALTER TABLE public.empresas ALTER COLUMN carga_horaria_assistencia_semanal TYPE NUMERIC(10,2) USING carga_horaria_assistencia_semanal::numeric;
+ALTER TABLE public.empresas ADD COLUMN IF NOT EXISTS senha_hash VARCHAR(255);
+ALTER TABLE public.empresas ADD COLUMN IF NOT EXISTS primeiro_acesso_pendente BOOLEAN DEFAULT TRUE;
+ALTER TABLE public.empresas ADD COLUMN IF NOT EXISTS zerar_senha_pendente BOOLEAN DEFAULT FALSE;
+ALTER TABLE public.empresas ADD COLUMN IF NOT EXISTS token_primeiro_acesso VARCHAR(150);
+ALTER TABLE public.empresas ADD COLUMN IF NOT EXISTS expiracao_token_primeiro_acesso VARCHAR(50);
+ALTER TABLE public.empresas ADD COLUMN IF NOT EXISTS ultimo_acesso VARCHAR(50);
 
 DO $$
 BEGIN
@@ -771,6 +828,7 @@ CREATE TABLE IF NOT EXISTS public.formularios_dinamicos (
     permite_anonimo BOOLEAN DEFAULT FALSE,
     vincular_empresas_profissional BOOLEAN DEFAULT FALSE,
     vincular_profissionais_empresa BOOLEAN DEFAULT FALSE,
+    schema_json JSONB DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
     updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
 );
@@ -789,6 +847,7 @@ ALTER TABLE public.formularios_dinamicos ADD COLUMN IF NOT EXISTS prazo_dias_con
 ALTER TABLE public.formularios_dinamicos ADD COLUMN IF NOT EXISTS permite_anonimo BOOLEAN DEFAULT FALSE;
 ALTER TABLE public.formularios_dinamicos ADD COLUMN IF NOT EXISTS vincular_empresas_profissional BOOLEAN DEFAULT FALSE;
 ALTER TABLE public.formularios_dinamicos ADD COLUMN IF NOT EXISTS vincular_profissionais_empresa BOOLEAN DEFAULT FALSE;
+ALTER TABLE public.formularios_dinamicos ADD COLUMN IF NOT EXISTS schema_json JSONB DEFAULT '{}'::jsonb;
 ALTER TABLE public.formularios_dinamicos ALTER COLUMN versao TYPE VARCHAR(20) USING versao::text;
 
 CREATE TABLE IF NOT EXISTS public.respostas_formularios (
@@ -806,6 +865,7 @@ CREATE TABLE IF NOT EXISTS public.respostas_formularios (
     autor_telefone VARCHAR(50),
     anexos JSONB DEFAULT '[]'::jsonb,
     status VARCHAR(50) DEFAULT 'Em Análise',
+    setor_destino_resolvido VARCHAR(150),
     created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
     updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
 );
@@ -815,6 +875,7 @@ ALTER TABLE public.respostas_formularios ADD COLUMN IF NOT EXISTS canal_origem V
 ALTER TABLE public.respostas_formularios ADD COLUMN IF NOT EXISTS autor_email VARCHAR(150);
 ALTER TABLE public.respostas_formularios ADD COLUMN IF NOT EXISTS autor_telefone VARCHAR(50);
 ALTER TABLE public.respostas_formularios ADD COLUMN IF NOT EXISTS anexos JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE public.respostas_formularios ADD COLUMN IF NOT EXISTS setor_destino_resolvido VARCHAR(150);
 ALTER TABLE public.respostas_formularios ALTER COLUMN autor_documento TYPE VARCHAR(100);
 
 CREATE INDEX IF NOT EXISTS idx_respostas_form_id ON public.respostas_formularios(formulario_id);
@@ -924,6 +985,8 @@ CREATE TABLE IF NOT EXISTS public.funcionarios (
     senha_hash VARCHAR(255),
     primeiro_acesso_pendente BOOLEAN NOT NULL DEFAULT TRUE,
     zerar_senha_pendente BOOLEAN NOT NULL DEFAULT FALSE,
+    token_primeiro_acesso VARCHAR(150),
+    expiracao_token_primeiro_acesso VARCHAR(50),
     ultimo_acesso VARCHAR(50),
     observacoes TEXT,
     possui_inscricao_profissional BOOLEAN DEFAULT FALSE,
@@ -941,6 +1004,8 @@ ALTER TABLE public.funcionarios ADD COLUMN IF NOT EXISTS numero_inscricao_profis
 ALTER TABLE public.funcionarios ADD COLUMN IF NOT EXISTS setor_permissao_protocolos VARCHAR(50) DEFAULT 'APENAS_MEU';
 ALTER TABLE public.funcionarios ADD COLUMN IF NOT EXISTS setores_permitidos_protocolos TEXT[] DEFAULT '{}';
 ALTER TABLE public.funcionarios ADD COLUMN IF NOT EXISTS responsavel_permissao_protocolos VARCHAR(50) DEFAULT 'TODOS';
+ALTER TABLE public.funcionarios ADD COLUMN IF NOT EXISTS token_primeiro_acesso VARCHAR(150);
+ALTER TABLE public.funcionarios ADD COLUMN IF NOT EXISTS expiracao_token_primeiro_acesso VARCHAR(50);
 
 DO $$
 BEGIN
@@ -1137,44 +1202,140 @@ CREATE INDEX IF NOT EXISTS idx_transparencia_categoria ON public.transparencia_d
 CREATE INDEX IF NOT EXISTS idx_transparencia_publicado ON public.transparencia_documentos(publicado);
 
 -- ------------------------------------------------------------------------------
--- 15.B PERFIL DE ASSISTÊNCIA FARMACÊUTICA (HISTÓRICO DE AVALIAÇÕES E SNAPSHOTS)
+-- 15B. PROCESSO ADMINISTRATIVO FISCAL (PAF - POP 002)
 -- ------------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS public.perfis_assistencia_farmaceutica (
+CREATE TABLE IF NOT EXISTS public.processos_administrativos_fiscais (
     id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+    numero_processo_fisc VARCHAR(50) NOT NULL,
+    ano_processo INTEGER NOT NULL,
+    sequencial_numero INTEGER NOT NULL,
+    termo_id TEXT NOT NULL,
+    numero_termo VARCHAR(60),
+    numero_auto_infracao VARCHAR(60),
     empresa_id TEXT NOT NULL,
     empresa_inscricao VARCHAR(50),
-    empresa_nome VARCHAR(255) NOT NULL,
-    cnpj VARCHAR(30) NOT NULL,
-    periodo_label VARCHAR(120) NOT NULL DEFAULT 'Últimos 24 meses',
-    periodo_meses INTEGER,
-    data_inicio VARCHAR(30),
-    data_fim VARCHAR(30),
-    total_inspecoes INTEGER NOT NULL DEFAULT 0,
-    qtd_presente INTEGER NOT NULL DEFAULT 0,
-    qtd_ausente INTEGER NOT NULL DEFAULT 0,
-    qtd_outros INTEGER NOT NULL DEFAULT 0,
-    percentual_presenca NUMERIC(5,2) NOT NULL DEFAULT 0,
-    perfil_numero INTEGER NOT NULL,
-    perfil_titulo VARCHAR(150) NOT NULL,
-    condicao_empresa VARCHAR(50) DEFAULT 'Regular',
-    calculado_por VARCHAR(150) DEFAULT 'SISTEMA',
-    calculado_em TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
+    empresa_razao_social VARCHAR(255) NOT NULL,
+    empresa_nome_fantasia VARCHAR(255),
+    empresa_cnpj VARCHAR(30),
+    empresa_cidade VARCHAR(120),
+    empresa_uf VARCHAR(10),
+    empresa_zona VARCHAR(100),
+    empresa_endereco TEXT,
+    empresa_bairro VARCHAR(120),
+    empresa_cep VARCHAR(20),
+    empresa_email VARCHAR(150),
+    is_interior BOOLEAN DEFAULT FALSE,
+    rt_nome VARCHAR(255),
+    rt_inscricao VARCHAR(50),
+    fiscal_id TEXT,
+    fiscal_nome VARCHAR(255),
+    fiscal_matricula VARCHAR(50),
+    data_infracao VARCHAR(30),
+    data_instauracao VARCHAR(40),
+    natureza_infracao VARCHAR(255),
+    motivos_infracao JSONB DEFAULT '[]'::jsonb,
+    data_inicio_prazo_defesa VARCHAR(20),
+    data_fim_prazo_defesa VARCHAR(20),
+    prazo_instrucao_dias INTEGER DEFAULT 15,
+    data_limite_instrucao VARCHAR(20),
+    classificacao_defesa VARCHAR(40) DEFAULT 'AGUARDANDO_PRAZO',
+    justificativa_defesa VARCHAR(60) DEFAULT 'PENDENTE',
+    defesa_protocolo_id TEXT,
+    defesa_protocolo_numero VARCHAR(60),
+    defesa_data_protocolo VARCHAR(20),
+    defesa_representante_legal VARCHAR(255),
+    defesa_procuracao_anexada BOOLEAN DEFAULT FALSE,
+    defesa_profissional_nome VARCHAR(255),
+    defesa_profissional_inscricao VARCHAR(50),
+    defesa_motivos_fato_direito TEXT,
+    defesa_pedido_diligencias TEXT,
+    defesa_anexos JSONB DEFAULT '[]'::jsonb,
+    defesa_pendente_acao BOOLEAN DEFAULT FALSE,
+    defesa_recebida_em VARCHAR(30),
+    defesa_resposta_formulario_id TEXT,
+    novo_auto_pendente_acao BOOLEAN DEFAULT FALSE,
+    novo_auto_criado_em VARCHAR(30),
+    origem_instauracao VARCHAR(50),
+    regras_aplicadas JSONB DEFAULT '[]'::jsonb,
+    alerta_regra_texto TEXT,
+    setor_atribuido_regra VARCHAR(150),
+    data_instrucao VARCHAR(40),
+    instruido_por VARCHAR(255),
+    parecer_juridico_texto TEXT,
+    parecer_juridico_data VARCHAR(40),
+    parecer_juridico_responsavel VARCHAR(255),
+    parecer_juridico_sugestao VARCHAR(50),
+    diligencias_determinadas TEXT,
+    conselheiro_relator_nome VARCHAR(255),
+    conselheiro_relator_data_designacao VARCHAR(40),
+    folha_voto_numero VARCHAR(50),
+    voto_relator_texto TEXT,
+    tipo_decisao VARCHAR(40) DEFAULT 'PENDENTE',
+    resultado_julgamento VARCHAR(40) DEFAULT 'PENDENTE',
+    data_plenaria VARCHAR(30),
+    numero_reuniao_plenaria VARCHAR(60),
+    data_retorno_fiscalizacao VARCHAR(30),
+    prazo_notificacao_multa_limite VARCHAR(20),
+    reincidencia_verificada BOOLEAN DEFAULT FALSE,
+    quantidade_multas_5_anos INTEGER DEFAULT 0,
+    grau_multa INTEGER,
+    numero_auto_multa VARCHAR(60),
+    data_emissao_auto_multa VARCHAR(30),
+    valor_multa NUMERIC(12,2),
+    complemento_auto_multa TEXT,
+    observacao_padrao_siscon TEXT,
+    notificacao_multa_enviada_em VARCHAR(40),
+    notificacao_multa_via VARCHAR(40),
+    ar_numero_registro VARCHAR(80),
+    ar_data_postagem VARCHAR(20),
+    ar_data_juntada VARCHAR(20),
+    prazo_recurso_cff_limite VARCHAR(20),
+    confissao_divida_solicitada BOOLEAN DEFAULT FALSE,
+    confissao_divida_data VARCHAR(30),
+    confissao_divida_responsavel VARCHAR(255),
+    recurso_cff_protocolado BOOLEAN DEFAULT FALSE,
+    recurso_cff_numero_protocolo VARCHAR(60),
+    recurso_cff_data_protocolo VARCHAR(20),
+    recurso_cff_tempestivo BOOLEAN,
+    recurso_cff_porte_remessa_valor NUMERIC(12,2),
+    recurso_cff_porte_remessa_pago BOOLEAN DEFAULT FALSE,
+    recurso_cff_data_remessa VARCHAR(30),
+    recurso_cff_prazo_remessa_limite VARCHAR(20),
+    recurso_cff_resultado VARCHAR(40),
+    lancamento_financeiro_id TEXT,
+    boleto_data_emissao VARCHAR(30),
+    boleto_data_vencimento VARCHAR(30),
+    boleto_valor NUMERIC(12,2),
+    boleto_pago BOOLEAN DEFAULT FALSE,
+    boleto_data_pagamento VARCHAR(30),
+    processo_cobranca_id TEXT,
+    data_limite_divida_ativa VARCHAR(20),
+    data_encaminhamento_divida_ativa VARCHAR(30),
+    data_arquivamento VARCHAR(30),
+    motivo_arquivamento TEXT,
+    fase_atual VARCHAR(60) DEFAULT 'PRAZO_DEFESA',
+    status_geral VARCHAR(60) DEFAULT 'EM TRÂMITE',
+    pecas_processuais JSONB DEFAULT '[]'::jsonb,
+    movimentacoes JSONB DEFAULT '[]'::jsonb,
+    updated_at_local VARCHAR(50),
     created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
     updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 
-ALTER TABLE public.perfis_assistencia_farmaceutica ADD COLUMN IF NOT EXISTS empresa_inscricao VARCHAR(50);
-ALTER TABLE public.perfis_assistencia_farmaceutica ADD COLUMN IF NOT EXISTS periodo_meses INTEGER;
-ALTER TABLE public.perfis_assistencia_farmaceutica ADD COLUMN IF NOT EXISTS data_inicio VARCHAR(30);
-ALTER TABLE public.perfis_assistencia_farmaceutica ADD COLUMN IF NOT EXISTS data_fim VARCHAR(30);
-ALTER TABLE public.perfis_assistencia_farmaceutica ADD COLUMN IF NOT EXISTS qtd_outros INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE public.perfis_assistencia_farmaceutica ADD COLUMN IF NOT EXISTS condicao_empresa VARCHAR(50) DEFAULT 'Regular';
-ALTER TABLE public.perfis_assistencia_farmaceutica ADD COLUMN IF NOT EXISTS calculado_por VARCHAR(150) DEFAULT 'SISTEMA';
-ALTER TABLE public.perfis_assistencia_farmaceutica ADD COLUMN IF NOT EXISTS calculado_em TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_paf_numero ON public.processos_administrativos_fiscais(numero_processo_fisc);
+CREATE INDEX IF NOT EXISTS idx_paf_empresa ON public.processos_administrativos_fiscais(empresa_id);
+CREATE INDEX IF NOT EXISTS idx_paf_termo ON public.processos_administrativos_fiscais(termo_id);
+CREATE INDEX IF NOT EXISTS idx_paf_fase ON public.processos_administrativos_fiscais(fase_atual);
 
-CREATE INDEX IF NOT EXISTS idx_perfis_assistencia_empresa_id ON public.perfis_assistencia_farmaceutica(empresa_id);
-CREATE INDEX IF NOT EXISTS idx_perfis_assistencia_perfil_num ON public.perfis_assistencia_farmaceutica(perfil_numero);
-CREATE INDEX IF NOT EXISTS idx_perfis_assistencia_percentual ON public.perfis_assistencia_farmaceutica(percentual_presenca);
+ALTER TABLE public.processos_administrativos_fiscais ADD COLUMN IF NOT EXISTS defesa_pendente_acao BOOLEAN DEFAULT FALSE;
+ALTER TABLE public.processos_administrativos_fiscais ADD COLUMN IF NOT EXISTS defesa_recebida_em VARCHAR(30);
+ALTER TABLE public.processos_administrativos_fiscais ADD COLUMN IF NOT EXISTS defesa_resposta_formulario_id TEXT;
+ALTER TABLE public.processos_administrativos_fiscais ADD COLUMN IF NOT EXISTS novo_auto_pendente_acao BOOLEAN DEFAULT FALSE;
+ALTER TABLE public.processos_administrativos_fiscais ADD COLUMN IF NOT EXISTS novo_auto_criado_em VARCHAR(30);
+ALTER TABLE public.processos_administrativos_fiscais ADD COLUMN IF NOT EXISTS origem_instauracao VARCHAR(50);
+ALTER TABLE public.processos_administrativos_fiscais ADD COLUMN IF NOT EXISTS regras_aplicadas JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE public.processos_administrativos_fiscais ADD COLUMN IF NOT EXISTS alerta_regra_texto TEXT;
+ALTER TABLE public.processos_administrativos_fiscais ADD COLUMN IF NOT EXISTS setor_atribuido_regra VARCHAR(150);
 
 -- ------------------------------------------------------------------------------
 -- 16. TRIGGERS DE ATUALIZAÇÃO E ROW LEVEL SECURITY (RLS) 100% IDEMPOTENTE
@@ -1185,11 +1346,11 @@ DECLARE
     tables text[] := ARRAY[
         'council_config', 'cadastros_basicos', 'regras_assistencia',
         'profissionais', 'empresas', 'lancamentos_financeiros',
-        'processos_cobranca', 'termos_fiscalizacao', 'protocolos_processos',
-        'formularios_dinamicos', 'respostas_formularios', 'historico_vinculos_profissionais',
-        'historico_auditoria', 'funcionarios', 'perfis_permissoes_usuario',
-        'website_config', 'website_noticias', 'website_banners', 'transparencia_documentos',
-        'perfis_assistencia_farmaceutica'
+        'processos_cobranca', 'termos_fiscalizacao', 'processos_administrativos_fiscais',
+        'protocolos_processos', 'formularios_dinamicos', 'respostas_formularios',
+        'historico_vinculos_profissionais', 'historico_auditoria', 'funcionarios',
+        'perfis_permissoes_usuario', 'website_config', 'website_noticias',
+        'website_banners', 'transparencia_documentos'
     ];
 BEGIN
     FOREACH tbl IN ARRAY tables

@@ -534,28 +534,6 @@ export interface PerfilAssistenciaResultado {
   termosNoPeriodo: TermoFiscalizacao[];
 }
 
-export interface PerfilAssistenciaSnapshot {
-  id: string;
-  empresaId: string;
-  empresaInscricao?: string;
-  empresaNome: string;
-  cnpj: string;
-  periodoLabel: string;
-  periodoMeses?: number | null;
-  dataInicio?: string;
-  dataFim?: string;
-  totalInspecoes: number;
-  qtdPresente: number;
-  qtdAusente: number;
-  qtdOutros: number;
-  percentualPresenca: number;
-  perfilNumero: PerfilAssistenciaNumero;
-  perfilTitulo: string;
-  condicaoEmpresa: string;
-  calculadoPor: string;
-  calculadoEm: string;
-}
-
 export interface RelatorioFiltro {
   tipo: 'profissionais' | 'empresas' | 'financeiro' | 'fiscalizacao' | 'juridico';
   dataInicio?: string;
@@ -608,15 +586,182 @@ export interface ProtocoloProcesso {
   }[];
 }
 
+export type FormSessionVar =
+  | 'none'
+  | '{{user.nome}}'
+  | '{{user.cpf}}'
+  | '{{user.cnpj}}'
+  | '{{user.crf}}'
+  | '{{user.email}}'
+  | '{{user.telefone}}'
+  | '{{user.tipo}}';
+
+export type FormDataSourceType =
+  | 'none'
+  | 'pj_empresas_login'
+  | 'pj_profissionais_por_cnpj'
+  | 'pf_empresas_vinculadas'
+  | 'cadastros_basicos';
+
+export type FormAutoFillProperty =
+  | 'none'
+  | 'razaoSocial'
+  | 'cnpj'
+  | 'inscricao'
+  | 'endereco'
+  | 'horarioFuncionamento'
+  | 'statusRegularidade'
+  | 'certidaoValidade'
+  | 'nome'
+  | 'cpf'
+  | 'crf'
+  | 'email'
+  | 'cargaHoraria';
+
+export type FormRuleOperator =
+  | 'equals'
+  | 'not_equals'
+  | 'contains'
+  | 'greater_than'
+  | 'less_than'
+  | 'is_empty'
+  | 'is_not_empty'
+  | 'is_valid'
+  | 'is_invalid';
+
+export type FormRuleActionType =
+  | 'SHOW'
+  | 'HIDE'
+  | 'REQUIRE'
+  | 'OPTIONAL'
+  | 'LOCK'
+  | 'UNLOCK'
+  | 'ALERT_INFO'
+  | 'ALERT_WARNING'
+  | 'ALERT_ERROR_BLOCK'
+  | 'ROUTE_SECTOR';
+
+export interface FormFieldValidation {
+  regex?: string;
+  regexMessage?: string;
+  min?: number;
+  max?: number;
+  minLength?: number;
+  maxLength?: number;
+  allowedMimeTypes?: string[];
+  maxSizeMb?: number;
+  validarCnpj?: boolean;
+}
+
+export type FormPafRole =
+  | 'none'
+  | 'cnpj'
+  | 'numero_ai'
+  | 'data_ai'
+  | 'representante'
+  | 'motivos_defesa'
+  | 'pedido_diligencias';
+
+export interface FormDataBinding {
+  sessionVar?: FormSessionVar;
+  dataSource?: FormDataSourceType;
+  cadastroCategoria?: string;
+  dependsOnFieldId?: string;
+  autoFillFromFieldId?: string;
+  autoFillProperty?: FormAutoFillProperty;
+  pafRole?: FormPafRole;
+}
+
+export interface FormRuleAction {
+  type: FormRuleActionType;
+  targetFieldId?: string;
+  message?: string;
+  linkLabel?: string;
+  linkUrl?: string;
+  sectorName?: string;
+}
+
+export interface FormConditionalRule {
+  id: string;
+  name?: string;
+  active: boolean;
+  condition: {
+    sourceType: 'field' | 'session' | 'lookup_meta';
+    sourceFieldId: string;
+    metaProperty?: string;
+    operator: FormRuleOperator;
+    value: string;
+  };
+  actions: FormRuleAction[];
+}
+
+export interface FormSectionConfig {
+  id: string;
+  title: string;
+  description?: string;
+}
+
 export interface FormFieldConfig {
   id: string;
+  sectionId?: string;
   label: string;
-  tipo: 'text' | 'number' | 'email' | 'date' | 'select' | 'textarea' | 'radio' | 'checkbox' | 'cpf' | 'cnpj' | 'endereco_cep' | string;
+  tipo:
+    | 'text'
+    | 'number'
+    | 'email'
+    | 'date'
+    | 'select'
+    | 'multiselect'
+    | 'textarea'
+    | 'radio'
+    | 'checkbox'
+    | 'cpf'
+    | 'cnpj'
+    | 'endereco_cep'
+    | 'file_upload'
+    | 'empresa_vinculada'
+    | 'profissional_vinculado'
+    | 'empresas_profissional_vinculado'
+    | 'lookup_db'
+    | 'metadata_readonly'
+    | 'alert_banner'
+    | 'section_divider'
+    | 'signature_terms'
+    | string;
   obrigatorio: boolean;
+  somenteLeitura?: boolean;
   opcoes?: string[];
   placeholder?: string;
   ajuda?: string;
   larguraCol?: number | string;
+  validations?: FormFieldValidation;
+  dataBinding?: FormDataBinding;
+  alertConfig?: {
+    variant: 'info' | 'warning' | 'error';
+    title: string;
+    body: string;
+  };
+  termsText?: string;
+}
+
+export interface SmartFormSchema {
+  schemaVersion: '2.0';
+  metadata: {
+    title: string;
+    description: string;
+    category: string;
+    targetAudience: 'PF' | 'PJ' | 'AMBOS';
+    defaultSector: string;
+    initialStatus: string;
+    slaDays: number;
+    allowAnonymous: boolean;
+    integracaoPafDefesa?: boolean;
+    version: number;
+    updatedAt: string;
+  };
+  sections: FormSectionConfig[];
+  fields: FormFieldConfig[];
+  rules: FormConditionalRule[];
 }
 
 export interface HistoricoVinculoProfissional {
@@ -674,6 +819,12 @@ export interface FormularioDinamico {
   tiposAnexosPermitidos?: string[]; // ['.pdf', '.docx', '.jpg', '.png']
   tamanhoMaximoMb?: number;
   instrucoesAnexo?: string;
+
+  // Integração Automática com PAF (Defesa Administrativa)
+  integracaoPafDefesa?: boolean;
+
+  // Schema JSON v2.0 Estruturado (Blocos, Data Binding, Regras Condicionais)
+  schemaJson?: SmartFormSchema;
 }
 
 export interface RespostaFormulario {
@@ -686,6 +837,7 @@ export interface RespostaFormulario {
   autorTelefone?: string;
   canalOrigem?: 'PROFISSIONAL' | 'EMPRESA' | 'SITE' | string;
   protocoloGerado: string;
+  setorDestinoResolvido?: string;
   vinculoId?: string;
   vinculoInscricao?: string;
   vinculoDetalhes?: string;
@@ -957,6 +1109,281 @@ export interface TransparenciaDocumento {
   publicado: boolean;
 }
 
+export type ClassificacaoDefesaPAF =
+  | 'AGUARDANDO_PRAZO'
+  | 'TEMPESTIVA'
+  | 'INTEMPESTIVA'
+  | 'SEM_DEFESA';
 
+export type JustificativaDefesaPAF =
+  | 'PENDENTE'
+  | 'TEMPESTIVA_EM_ANALISE'
+  | 'SEM JUSTIFICATIVA'
+  | 'INTEMPESTIVA'
+  | 'NÃO ACATADA'
+  | 'ACATADA';
 
+export type TipoDecisaoPAF = 'PENDENTE' | 'AD_REFERENDUM' | 'DECISAO_PLENARIA';
+
+export type ResultadoJulgamentoPAF = 'PENDENTE' | 'DEFERIDO' | 'INDEFERIDO';
+
+export type FasePAF =
+  | 'PRAZO_DEFESA'
+  | 'AGUARDANDO_INSTRUCAO'
+  | 'AGUARDANDO_AD_REFERENDUM'
+  | 'AGUARDANDO_PARECER_JURIDICO'
+  | 'AGUARDANDO_RELATOR_DIRETORIA'
+  | 'AGUARDANDO_PLENARIA'
+  | 'AGUARDANDO_NOTIFICACAO_MULTA'
+  | 'AGUARDANDO_AR_NOTIFICACAO'
+  | 'PRAZO_RECURSO_CFF'
+  | 'RECURSO_CFF_PROTOCOLADO'
+  | 'EM_COBRANCA_TESOURARIA'
+  | 'DIVIDA_ATIVA_JURIDICO'
+  | 'ARQUIVADO_DEFERIDO'
+  | 'ARQUIVADO_PAGO';
+
+export interface PecaProcessualPAF {
+  id: string;
+  folhaNumero: number;
+  codigoAnexo?: string;
+  titulo: string;
+  conteudoResumo: string;
+  conteudoCompletoHtml?: string;
+  dataHora: string;
+  assinadoPor: string;
+  setorResponsavel: string;
+  hashDigital: string;
+  anexosArquivos?: {
+    nome: string;
+    tamanho: number;
+    tipo: string;
+    url?: string;
+  }[];
+}
+
+export interface MovimentacaoPAF {
+  id: string;
+  seq: number;
+  dataHora: string;
+  setorOrigem: string;
+  setorDestino: string;
+  faseAnterior?: FasePAF | string;
+  faseNova: FasePAF | string;
+  situacao: string;
+  descricao: string;
+  usuario: string;
+}
+
+export interface ProcessoAdministrativoFiscal {
+  id: string;
+  numeroProcessoFisc: string; // Ex: 0001/2026 FISC
+  anoProcesso: number;
+  sequencialNumero: number;
+
+  // Vínculo com o Termo de Inspeção e Auto de Infração
+  termoId: string;
+  numeroTermo: string;
+  numeroAutoInfracao: string;
+
+  // Dados da Empresa Autuada
+  empresaId: string;
+  empresaInscricao: string;
+  empresaRazaoSocial: string;
+  empresaNomeFantasia?: string;
+  empresaCnpj: string;
+  empresaCidade: string;
+  empresaUf: string;
+  empresaZona?: string;
+  empresaEndereco?: string;
+  empresaBairro?: string;
+  empresaCep?: string;
+  empresaEmail?: string;
+  isInterior: boolean;
+
+  // Dados do RT e do Fiscal Autuante
+  rtNome?: string;
+  rtInscricao?: string;
+  fiscalId?: string;
+  fiscalNome: string;
+  fiscalMatricula?: string;
+
+  // Dados da Infração
+  dataInfracao: string; // DD/MM/AAAA
+  dataInstauracao: string; // DD/MM/AAAA HH:mm
+  naturezaInfracao: string; // Ex: '3 - Ausência de Responsável Técnico'
+  motivosInfracao: string[];
+
+  // Controle de Prazos Iniciais (POP 002)
+  dataInicioPrazoDefesa: string; // YYYY-MM-DD
+  dataFimPrazoDefesa: string; // YYYY-MM-DD (5 dias contínuos iniciando/vencendo em dia útil)
+  prazoInstrucaoDias: number; // 15 Capital, 30 Interior
+  dataLimiteInstrucao: string; // YYYY-MM-DD
+
+  // Defesa Administrativa (ANEXO I)
+  classificacaoDefesa: ClassificacaoDefesaPAF;
+  justificativaDefesa: JustificativaDefesaPAF;
+  defesaProtocoloId?: string;
+  defesaProtocoloNumero?: string;
+  defesaDataProtocolo?: string; // YYYY-MM-DD
+  defesaRepresentanteLegal?: string;
+  defesaProcuracaoAnexada?: boolean;
+  defesaProfissionalNome?: string;
+  defesaProfissionalInscricao?: string;
+  defesaMotivosFatoDireito?: string;
+  defesaPedidoDiligencias?: string;
+  defesaAnexos?: {
+    nome: string;
+    tamanho: number;
+    tipo: string;
+    url?: string;
+  }[];
+  defesaPendenteAcao?: boolean;
+  defesaRecebidaEm?: string;
+  defesaRespostaFormularioId?: string;
+
+  // Instrução Digital & Setor Jurídico (ANEXOS II, IV, V)
+  dataInstrucao?: string;
+  instruidoPor?: string;
+  parecerJuridicoTexto?: string;
+  parecerJuridicoData?: string;
+  parecerJuridicoResponsavel?: string;
+  parecerJuridicoSugestao?: 'DEFERIMENTO' | 'INDEFERIMENTO' | 'DILIGENCIA' | string;
+  diligenciasDeterminadas?: string;
+
+  // Diretoria / Conselheiro Relator / Plenária (ANEXOS III, V, VI, VII, VIII, IX)
+  conselheiroRelatorNome?: string;
+  conselheiroRelatorDataDesignacao?: string;
+  folhaVotoNumero?: string;
+  votoRelatorTexto?: string;
+  tipoDecisao: TipoDecisaoPAF;
+  resultadoJulgamento: ResultadoJulgamentoPAF;
+  dataPlenaria?: string;
+  numeroReuniaoPlenaria?: string;
+  dataRetornoFiscalizacao?: string;
+  prazoNotificacaoMultaLimite?: string; // YYYY-MM-DD (15 dias)
+
+  // Reincidência (5 anos) & Auto de Multa / Notificação de Multa
+  reincidenciaVerificada?: boolean;
+  quantidadeMultas5Anos?: number;
+  grauMulta?: number; // 1 = 1ª Multa, 2 = 2ª Multa, 3 = 3ª+ Multa
+  numeroAutoMulta?: string;
+  dataEmissaoAutoMulta?: string;
+  valorMulta?: number;
+  complementoAutoMulta?: string;
+  observacaoPadraoSiscon?: string;
+  notificacaoMultaEnviadaEm?: string;
+  notificacaoMultaVia?: 'EMAIL_PORTAL' | 'CORREIO_AR' | 'AMBOS' | string;
+
+  // Controle de AR & Recurso ao CFF (15 dias pós-AR + 30 dias remessa)
+  arNumeroRegistro?: string;
+  arDataPostagem?: string; // YYYY-MM-DD
+  arDataJuntada?: string; // YYYY-MM-DD
+  prazoRecursoCffLimite?: string; // YYYY-MM-DD
+
+  // Confissão de Dívida (pagamento antes dos 15 dias)
+  confissaoDividaSolicitada?: boolean;
+  confissaoDividaData?: string;
+  confissaoDividaResponsavel?: string;
+
+  // Recurso ao CFF (ANEXO X)
+  recursoCffProtocolado?: boolean;
+  recursoCffNumeroProtocolo?: string;
+  recursoCffDataProtocolo?: string; // YYYY-MM-DD
+  recursoCffTempestivo?: boolean;
+  recursoCffPorteRemessaValor?: number;
+  recursoCffPorteRemessaPago?: boolean;
+  recursoCffDataRemessa?: string;
+  recursoCffPrazoRemessaLimite?: string; // YYYY-MM-DD (30 dias)
+  recursoCffResultado?: 'PENDENTE' | 'PROCEDENTE' | 'IMPROCEDENTE' | string;
+
+  // Tesouraria / Boleto & Dívida Ativa (120 dias)
+  lancamentoFinanceiroId?: string;
+  boletoDataEmissao?: string;
+  boletoDataVencimento?: string; // DD/MM/AAAA
+  boletoValor?: number;
+  boletoPago?: boolean;
+  boletoDataPagamento?: string;
+  processoCobrancaId?: string;
+  dataLimiteDividaAtiva?: string; // YYYY-MM-DD
+  dataEncaminhamentoDividaAtiva?: string;
+
+  // Encerramento / Arquivamento
+  dataArquivamento?: string;
+  motivoArquivamento?: string;
+
+  // Notificação de Novo PAF gerado por Auto de Infração da Fiscalização Eletrônica
+  novoAutoPendenteAcao?: boolean;
+  novoAutoCriadoEm?: string;
+  origemInstauracao?: 'FISCALIZACAO_ELETRONICA' | 'SINCRONIZACAO' | 'IMPORTACAO' | string;
+  regrasAplicadas?: string[];
+  alertaRegraTexto?: string;
+  setorAtribuidoRegra?: string;
+
+  // Estado Global e Peças Paginadas
+  faseAtual: FasePAF;
+  statusGeral: 'EM TRÂMITE' | 'AGUARDANDO PAGAMENTO' | 'DÍVIDA ATIVA' | 'ARQUIVADO' | string;
+  pecasProcessuais: PecaProcessualPAF[];
+  movimentacoes: MovimentacaoPAF[];
+  updatedAt?: string;
+}
+
+// ==============================================================================
+// MOTOR DE REGRAS VISUAL DO PAF (CONFIGURÁVEL EM PARÂMETROS & MULTAS)
+// ==============================================================================
+
+export type PafRegraCampoCondicao =
+  | 'ORIGEM_INSTAURACAO'
+  | 'NATUREZA_INFRACAO'
+  | 'LOCALIDADE'
+  | 'REINCIDENCIA'
+  | 'GRAU_MULTA'
+  | 'FASE_ATUAL'
+  | 'CLASSIFICACAO_DEFESA'
+  | 'DEFESA_RECEBIDA_PORTAL'
+  | 'DIAS_PRAZO_RESTANTE';
+
+export type PafRegraOperador =
+  | 'IGUAL'
+  | 'DIFERENTE'
+  | 'CONTEM'
+  | 'MENOR_IGUAL'
+  | 'MENOR'
+  | 'MAIOR_IGUAL';
+
+export interface PafRegraCondicao {
+  id: string;
+  campo: PafRegraCampoCondicao;
+  operador: PafRegraOperador;
+  valor: string;
+}
+
+export type PafRegraCorDestaque = 'azul' | 'amarelo' | 'laranja' | 'vermelho' | 'roxo' | 'verde';
+
+export type PafRegraTipoAcao =
+  | 'NOTIFICAR_MENU_AZUL'
+  | 'DESTACAR_LINHA_AZUL'
+  | 'DESTACAR_LINHA_COR'
+  | 'DEFINIR_PRAZO_DEFESA'
+  | 'DEFINIR_PRAZO_INSTRUCAO'
+  | 'APLICAR_VALOR_MULTA'
+  | 'ENCAMINHAR_SETOR'
+  | 'EXIBIR_ALERTA_NO_PAF';
+
+export interface PafRegraAcao {
+  id: string;
+  tipo: PafRegraTipoAcao;
+  valor: string;
+}
+
+export interface PafRegraVisual {
+  id: string;
+  nome: string;
+  descricao?: string;
+  ativo: boolean;
+  ordem: number;
+  operadorLogico: 'E' | 'OU';
+  condicoes: PafRegraCondicao[];
+  acoes: PafRegraAcao[];
+}
 
