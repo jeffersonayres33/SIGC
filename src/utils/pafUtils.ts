@@ -1,14 +1,24 @@
 import {
+  AuthUser,
   Empresa,
   FasePAF,
+  Funcionario,
   LancamentoFinanceiro,
+  MandatoConselheiroDiretoria,
   MovimentacaoPAF,
+  PafCompetenciaSetor,
+  PafDiligenciaRelator,
+  PafDiligenciaSetorDestino,
+  PafEtapaHistoricoStatus,
+  PafEtapaId,
   PecaProcessualPAF,
   ProcessoAdministrativoFiscal,
   TermoFiscalizacao,
-  ClassificacaoDefesaPAF
+  ClassificacaoDefesaPAF,
+  UserRole
 } from '../types';
 import { CouncilConfig } from '../services/storageService';
+import { isMasterDeveloper } from './permissionUtils';
 
 export const NATUREZAS_INFRACAO_POP = [
   '1 - Sem Responsável Técnico (Sem RT)',
@@ -57,16 +67,23 @@ export const FASES_PAF_META: Record<FasePAF, FasePafMeta> = {
     stepOrder: 3
   },
   AGUARDANDO_RELATOR_DIRETORIA: {
-    label: 'À Diretoria — Diligências & Conselheiro Relator',
+    label: 'À Diretoria — Designação Direta de Conselheiro Relator (Mod. C)',
     shortLabel: 'Designar Relator',
     setorResponsavel: 'Diretoria / Secretaria',
     badgeClass: 'bg-violet-100 text-violet-800 border-violet-300',
     stepOrder: 4
   },
+  EM_DILIGENCIA_SETORIAL: {
+    label: 'Em Diligência Digital Setorial (Retorno Automático ao Relator)',
+    shortLabel: 'Diligência Setorial',
+    setorResponsavel: 'Setor Demandado (Diligência)',
+    badgeClass: 'bg-orange-100 text-orange-900 border-orange-300',
+    stepOrder: 5
+  },
   AGUARDANDO_PLENARIA: {
-    label: 'Em Pauta para Julgamento / Ciência em Plenária',
-    shortLabel: 'Plenária',
-    setorResponsavel: 'Secretaria / Plenária',
+    label: 'Em Relatoria / Pauta de Julgamento ou Ciência em Plenária',
+    shortLabel: 'Plenária / Relatoria',
+    setorResponsavel: 'Conselheiro / Plenário',
     badgeClass: 'bg-blue-100 text-blue-800 border-blue-300',
     stepOrder: 5
   },
@@ -92,8 +109,8 @@ export const FASES_PAF_META: Record<FasePAF, FasePafMeta> = {
     stepOrder: 8
   },
   RECURSO_CFF_PROTOCOLADO: {
-    label: 'Recurso ao CFF — Tempestividade & Remessa (30 dias)',
-    shortLabel: 'Recurso CFF',
+    label: 'Recurso ao CFF — Tempestividade & Remessa (60 dias)',
+    shortLabel: 'Recurso CFF (60d)',
     setorResponsavel: 'Fiscalização / CFF',
     badgeClass: 'bg-cyan-100 text-cyan-800 border-cyan-300',
     stepOrder: 8
@@ -127,6 +144,59 @@ export const FASES_PAF_META: Record<FasePAF, FasePafMeta> = {
     stepOrder: 11
   }
 };
+
+export interface PassoMatrizPAF {
+  passo: number;
+  titulo: string;
+  setor: string;
+  modelo?: 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'CAPA';
+  artigo?: string;
+  descricao: string;
+}
+
+export const MATRIZ_15_PASSOS_PAF: PassoMatrizPAF[] = [
+  { passo: 1, titulo: 'Lavratura do Auto & Capa PAF', setor: 'Fiscalização', modelo: 'CAPA', artigo: 'Art. 2º e 4º Res. 566/12', descricao: 'Autuação eletrônica em campo e instauração imediata do PAF NNN/ANO FISC.' },
+  { passo: 2, titulo: 'Prazo de Defesa (5 dias)', setor: 'Autuado / Protocolo', artigo: 'Art. 6º Res. 566/12', descricao: 'Contagem contínua de 5 dias (início e vencimento prorrogados a dia útil).' },
+  { passo: 3, titulo: 'Ficha de Instrução (Modelo B)', setor: 'Fiscalização', modelo: 'B', artigo: 'Art. 7º e 8º Res. 566/12', descricao: 'Verificação dos 7 quesitos, reincidência em 5 anos e bifurcação Art. 7º.' },
+  { passo: 4, titulo: 'Bifurcação: Ad Referendum (Mod. A) ou Relatoria Direta (Mod. C)', setor: 'Diretoria / Plenário', modelo: 'A', artigo: 'Art. 7º §1º Res. 566/12', descricao: 'Rito 1 (sem defesa/intempestiva) → Ad Referendum + simples ciência do Plenário; Rito 2 (tempestiva) → Diretoria Modelo C direto ao Relator.' },
+  { passo: 5, titulo: 'Despacho Diretoria / Designação Relator (Mod. C)', setor: 'Diretoria', modelo: 'C', artigo: 'Art. 9º Res. 566/12', descricao: 'Designação direta do Conselheiro Relator para "Meus Relatórios" (sem parecer prévio obrigatório do Jurídico).' },
+  { passo: 6, titulo: 'Diligência Digital (Loop) & Voto do Relator (Mod. D)', setor: 'Conselheiro / Setor Acionado', modelo: 'D', artigo: 'Art. 10 e 16 RI', descricao: 'Diligência interna opcional com retorno automático ao mesmo Relator, seguida do Voto Modelo D e aceite Art. 16 RI.' },
+  { passo: 7, titulo: 'Julgamento em Plenária & Certidão (Mod. E)', setor: 'Plenário / Secretaria', modelo: 'E', artigo: 'Art. 11 a 13 Res. 566/12', descricao: 'Votação (unanimidade/maioria), simples ciência de Ad Referendum ou suspensão Art. 32 XXX.' },
+  { passo: 8, titulo: 'Auto / Notificação de Multa PIX (15 dias)', setor: 'Fiscalização / Diretoria', artigo: 'Art. 13 e 14 Res. 566/12', descricao: 'Emissão do Auto de Multa com QR Code PIX e rastreamento digital; abertura de prazo de 15 dias.' },
+  { passo: 9, titulo: 'Juntada de AR & Ciência', setor: 'Fiscalização / Secretaria', artigo: 'Art. 14 Res. 566/12', descricao: 'Registro do AR e abertura do prazo de 15 dias para recurso ao CFF ou pagamento.' },
+  { passo: 10, titulo: 'Prazo Recursal CFF / Confissão (15 dias)', setor: 'Autuado / Protocolo', artigo: 'Art. 14 e 15 Res. 566/12', descricao: 'Aguardando recurso ao CFF com porte de remessa ou Termo de Confissão de Dívida.' },
+  { passo: 11, titulo: 'Triagem de Recurso (Modelo F)', setor: 'Fiscalização / Secretaria', modelo: 'F', artigo: 'Art. 14 §1º–§3º Res. 566/12', descricao: 'Classificação nas Situações 1 (com preparo), 2 (sem preparo) ou 3 (intempestivo).' },
+  { passo: 12, titulo: 'Remessa ao CFF (até 60 dias)', setor: 'Fiscalização / CFF', modelo: 'F', artigo: 'PAF 2019 Passo 12', descricao: 'Envio dos autos digitalizados ao Conselho Federal de Farmácia (Situação 1).' },
+  { passo: 13, titulo: 'Despacho à Tesouraria & Boleto (Mod. G)', setor: 'Fiscalização / Tesouraria', modelo: 'G', artigo: 'Art. 15 Res. 566/12', descricao: 'Emissão de guia/boleto de cobrança administrativa da multa.' },
+  { passo: 14, titulo: 'Controle de Quitação ou Inadimplência', setor: 'Tesouraria', modelo: 'G', artigo: 'Art. 15 e 17 Res. 566/12', descricao: 'Baixa por pagamento integral (arquivamento) ou certificação de não pagamento.' },
+  { passo: 15, titulo: 'Dívida Ativa / CDA (120d) & Arquivamento', setor: 'Jurídico / Arquivo', modelo: 'G', artigo: 'Lei 6.830/80 • LEF', descricao: 'Inscrição em Dívida Ativa (CDA), alerta de 120 dias para execução fiscal ou arquivamento definitivo.' }
+];
+
+export function resolvePassoAtualPAF(paf: ProcessoAdministrativoFiscal): number {
+  if (paf.passoAtual && paf.passoAtual >= 1 && paf.passoAtual <= 15) {
+    return paf.passoAtual;
+  }
+  switch (paf.faseAtual) {
+    case 'PRAZO_DEFESA': return 2;
+    case 'AGUARDANDO_INSTRUCAO': return 3;
+    case 'AGUARDANDO_AD_REFERENDUM': return 4;
+    case 'AGUARDANDO_PARECER_JURIDICO': return 4;
+    case 'AGUARDANDO_RELATOR_DIRETORIA': return 5;
+    case 'EM_DILIGENCIA_SETORIAL': return 6;
+    case 'AGUARDANDO_PLENARIA': return paf.modeloD?.votoConclusao || paf.votoRelatorTexto ? 7 : 6;
+    case 'AGUARDANDO_NOTIFICACAO_MULTA': return 8;
+    case 'AGUARDANDO_AR_NOTIFICACAO': return 9;
+    case 'PRAZO_RECURSO_CFF': return paf.modeloF ? 11 : 10;
+    case 'RECURSO_CFF_PROTOCOLADO': return paf.recursoCffDataRemessa ? 12 : 11;
+    case 'EM_COBRANCA_TESOURARIA': return paf.boletoDataEmissao ? 14 : 13;
+    case 'DIVIDA_ATIVA_JURIDICO':
+    case 'ARQUIVADO_DEFERIDO':
+    case 'ARQUIVADO_PAGO':
+      return 15;
+    default:
+      return 1;
+  }
+}
 
 export function normText(val?: string): string {
   return (val || '')
@@ -451,6 +521,10 @@ export function registrarMovimentacaoPAF(
     situacao: string;
     descricao: string;
     usuario: string;
+    etapaId?: PafEtapaId;
+    tipoMovimento?: 'AVANCO' | 'EDICAO' | 'DEVOLUCAO_ALTERACAO' | 'DILIGENCIA' | 'CIENCIA';
+    etapaDevolvidaAlvo?: PafEtapaId;
+    motivoDevolucao?: string;
   }
 ): MovimentacaoPAF {
   const movs = Array.isArray(paf.movimentacoes) ? paf.movimentacoes : [];
@@ -465,7 +539,11 @@ export function registrarMovimentacaoPAF(
     faseNova: params.faseNova,
     situacao: params.situacao,
     descricao: params.descricao,
-    usuario: params.usuario
+    usuario: params.usuario,
+    etapaId: params.etapaId,
+    tipoMovimento: params.tipoMovimento,
+    etapaDevolvidaAlvo: params.etapaDevolvidaAlvo,
+    motivoDevolucao: params.motivoDevolucao
   };
   paf.movimentacoes = [mov, ...movs];
   paf.faseAtual = params.faseNova;
@@ -484,3 +562,1336 @@ export function getResumoEmpresaPAF(empresa?: Empresa, paf?: ProcessoAdministrat
   }
   return 'Sem Responsável Técnico anotado no momento da autuação';
 }
+
+// ==============================================================================
+// CONTROLE DE COMPETÊNCIA POR SETOR, CONCLUSÃO DE ETAPAS, EDIÇÃO E DEVOLUÇÃO
+// ==============================================================================
+
+export const PAF_COMPETENCIA_LABELS: Record<PafCompetenciaSetor, string> = {
+  FISCALIZACAO: 'Fiscalização (DEFIS)',
+  DIRETORIA: 'Diretoria Executiva',
+  JURIDICO: 'Setor Jurídico / Procuradoria',
+  CONSELHEIRO: 'Conselheiro Relator',
+  SECRETARIA_PLENARIO: 'Secretaria / Plenário',
+  TESOURARIA: 'Tesouraria / Financeiro',
+  CADASTRO: 'Cadastro / Registro'
+};
+
+export interface PafEtapaMeta {
+  id: PafEtapaId;
+  ordem: number;
+  titulo: string;
+  modelo?: string;
+  competencias: PafCompetenciaSetor[];
+  setorResponsavelLabel: string;
+  fasePrincipal: FasePAF;
+  etapasPosterioresOutroSetor: PafEtapaId[];
+}
+
+export const PAF_ETAPAS_META: PafEtapaMeta[] = [
+  {
+    id: 'ETAPA_DEFESA',
+    ordem: 1,
+    titulo: '1. Protocolo de Defesa / Decurso de Prazo (5 dias)',
+    modelo: 'ANEXO I',
+    competencias: ['FISCALIZACAO', 'SECRETARIA_PLENARIO'],
+    setorResponsavelLabel: 'Fiscalização / Protocolo',
+    fasePrincipal: 'PRAZO_DEFESA',
+    etapasPosterioresOutroSetor: [
+      'ETAPA_AD_REFERENDUM',
+      'ETAPA_PARECER_JURIDICO',
+      'ETAPA_DIRETORIA_RELATOR',
+      'ETAPA_VOTO_RELATOR',
+      'ETAPA_PLENARIA',
+      'ETAPA_TESOURARIA',
+      'ETAPA_DIVIDA_ATIVA'
+    ]
+  },
+  {
+    id: 'ETAPA_INSTRUCAO',
+    ordem: 2,
+    titulo: '2. Instrução Digital do Processo (7 Quesitos & Reincidência)',
+    modelo: 'MODELO B',
+    competencias: ['FISCALIZACAO'],
+    setorResponsavelLabel: 'Departamento de Fiscalização (DEFIS)',
+    fasePrincipal: 'AGUARDANDO_INSTRUCAO',
+    etapasPosterioresOutroSetor: [
+      'ETAPA_AD_REFERENDUM',
+      'ETAPA_PARECER_JURIDICO',
+      'ETAPA_DIRETORIA_RELATOR',
+      'ETAPA_VOTO_RELATOR',
+      'ETAPA_PLENARIA',
+      'ETAPA_TESOURARIA',
+      'ETAPA_DIVIDA_ATIVA'
+    ]
+  },
+  {
+    id: 'ETAPA_AD_REFERENDUM',
+    ordem: 3,
+    titulo: '3A. Homologação "Ad Referendum" (Sem Defesa / Intempestiva)',
+    modelo: 'MODELO A',
+    competencias: ['DIRETORIA'],
+    setorResponsavelLabel: 'Diretoria Executiva',
+    fasePrincipal: 'AGUARDANDO_AD_REFERENDUM',
+    etapasPosterioresOutroSetor: [
+      'ETAPA_PLENARIA',
+      'ETAPA_NOTIFICACAO_MULTA',
+      'ETAPA_JUNTADA_AR',
+      'ETAPA_POS_AR_CFF',
+      'ETAPA_RESULTADO_CFF',
+      'ETAPA_TESOURARIA',
+      'ETAPA_DIVIDA_ATIVA'
+    ]
+  },
+  {
+    id: 'ETAPA_PARECER_JURIDICO',
+    ordem: 3,
+    titulo: '3B. Parecer Jurídico (Opcional / Fluxo Legado)',
+    modelo: 'ANEXO IV',
+    competencias: ['JURIDICO'],
+    setorResponsavelLabel: 'Setor Jurídico / Procuradoria',
+    fasePrincipal: 'AGUARDANDO_PARECER_JURIDICO',
+    etapasPosterioresOutroSetor: [
+      'ETAPA_DIRETORIA_RELATOR',
+      'ETAPA_VOTO_RELATOR',
+      'ETAPA_PLENARIA',
+      'ETAPA_NOTIFICACAO_MULTA',
+      'ETAPA_JUNTADA_AR',
+      'ETAPA_POS_AR_CFF',
+      'ETAPA_TESOURARIA',
+      'ETAPA_DIVIDA_ATIVA'
+    ]
+  },
+  {
+    id: 'ETAPA_DIRETORIA_RELATOR',
+    ordem: 4,
+    titulo: '4. Despacho da Diretoria & Designação Direta de Relator',
+    modelo: 'MODELO C',
+    competencias: ['DIRETORIA'],
+    setorResponsavelLabel: 'Diretoria Executiva',
+    fasePrincipal: 'AGUARDANDO_RELATOR_DIRETORIA',
+    etapasPosterioresOutroSetor: [
+      'ETAPA_DILIGENCIA_SETORIAL',
+      'ETAPA_VOTO_RELATOR',
+      'ETAPA_PLENARIA',
+      'ETAPA_NOTIFICACAO_MULTA',
+      'ETAPA_JUNTADA_AR',
+      'ETAPA_POS_AR_CFF',
+      'ETAPA_TESOURARIA',
+      'ETAPA_DIVIDA_ATIVA'
+    ]
+  },
+  {
+    id: 'ETAPA_DILIGENCIA_SETORIAL',
+    ordem: 5,
+    titulo: '4B. Diligência Digital Solicitada pelo Relator (Loop Fechado)',
+    modelo: 'DILIGÊNCIA',
+    competencias: ['FISCALIZACAO', 'JURIDICO', 'TESOURARIA', 'CADASTRO', 'SECRETARIA_PLENARIO'],
+    setorResponsavelLabel: 'Setor Acionado em Diligência',
+    fasePrincipal: 'EM_DILIGENCIA_SETORIAL',
+    etapasPosterioresOutroSetor: [
+      'ETAPA_PLENARIA',
+      'ETAPA_NOTIFICACAO_MULTA',
+      'ETAPA_JUNTADA_AR',
+      'ETAPA_POS_AR_CFF',
+      'ETAPA_TESOURARIA',
+      'ETAPA_DIVIDA_ATIVA'
+    ]
+  },
+  {
+    id: 'ETAPA_VOTO_RELATOR',
+    ordem: 5,
+    titulo: '5A. Relatoria e Folha de Voto do Conselheiro Relator',
+    modelo: 'MODELO D',
+    competencias: ['CONSELHEIRO'],
+    setorResponsavelLabel: 'Conselheiro Relator',
+    fasePrincipal: 'AGUARDANDO_PLENARIA',
+    etapasPosterioresOutroSetor: [
+      'ETAPA_PLENARIA',
+      'ETAPA_NOTIFICACAO_MULTA',
+      'ETAPA_JUNTADA_AR',
+      'ETAPA_POS_AR_CFF',
+      'ETAPA_TESOURARIA',
+      'ETAPA_DIVIDA_ATIVA'
+    ]
+  },
+  {
+    id: 'ETAPA_PLENARIA',
+    ordem: 6,
+    titulo: '5B. Julgamento em Sessão Plenária & Certidão de Ata',
+    modelo: 'MODELO E',
+    competencias: ['SECRETARIA_PLENARIO'],
+    setorResponsavelLabel: 'Secretaria / Plenário',
+    fasePrincipal: 'AGUARDANDO_PLENARIA',
+    etapasPosterioresOutroSetor: [
+      'ETAPA_NOTIFICACAO_MULTA',
+      'ETAPA_JUNTADA_AR',
+      'ETAPA_POS_AR_CFF',
+      'ETAPA_TESOURARIA',
+      'ETAPA_DIVIDA_ATIVA'
+    ]
+  },
+  {
+    id: 'ETAPA_NOTIFICACAO_MULTA',
+    ordem: 7,
+    titulo: '6. Emissão do Auto de Multa & Notificação Oficial (15 dias)',
+    modelo: 'NOTIF. MULTA',
+    competencias: ['FISCALIZACAO'],
+    setorResponsavelLabel: 'Departamento de Fiscalização (DEFIS)',
+    fasePrincipal: 'AGUARDANDO_NOTIFICACAO_MULTA',
+    etapasPosterioresOutroSetor: [
+      'ETAPA_JUNTADA_AR',
+      'ETAPA_POS_AR_CFF',
+      'ETAPA_RESULTADO_CFF',
+      'ETAPA_TESOURARIA',
+      'ETAPA_DIVIDA_ATIVA'
+    ]
+  },
+  {
+    id: 'ETAPA_JUNTADA_AR',
+    ordem: 8,
+    titulo: '7. Juntada de AR / Comprovante de Ciência (Abre Prazo CFF 15d)',
+    modelo: 'AR / CIÊNCIA',
+    competencias: ['FISCALIZACAO', 'SECRETARIA_PLENARIO'],
+    setorResponsavelLabel: 'Secretaria / Fiscalização',
+    fasePrincipal: 'AGUARDANDO_AR_NOTIFICACAO',
+    etapasPosterioresOutroSetor: [
+      'ETAPA_POS_AR_CFF',
+      'ETAPA_RESULTADO_CFF',
+      'ETAPA_TESOURARIA',
+      'ETAPA_DIVIDA_ATIVA'
+    ]
+  },
+  {
+    id: 'ETAPA_POS_AR_CFF',
+    ordem: 9,
+    titulo: '8. Triagem Pós-AR (Recurso CFF, Confissão de Dívida ou Sem Recurso)',
+    modelo: 'MODELO F / G',
+    competencias: ['FISCALIZACAO', 'JURIDICO'],
+    setorResponsavelLabel: 'Fiscalização / Jurídico',
+    fasePrincipal: 'PRAZO_RECURSO_CFF',
+    etapasPosterioresOutroSetor: [
+      'ETAPA_RESULTADO_CFF',
+      'ETAPA_TESOURARIA',
+      'ETAPA_DIVIDA_ATIVA'
+    ]
+  },
+  {
+    id: 'ETAPA_RESULTADO_CFF',
+    ordem: 10,
+    titulo: '9. Remessa & Decisão Final do Recurso ao CFF (60 dias)',
+    modelo: 'MODELO F',
+    competencias: ['FISCALIZACAO', 'SECRETARIA_PLENARIO'],
+    setorResponsavelLabel: 'Fiscalização / CFF',
+    fasePrincipal: 'RECURSO_CFF_PROTOCOLADO',
+    etapasPosterioresOutroSetor: [
+      'ETAPA_TESOURARIA',
+      'ETAPA_DIVIDA_ATIVA'
+    ]
+  },
+  {
+    id: 'ETAPA_TESOURARIA',
+    ordem: 11,
+    titulo: '10. Cobrança na Tesouraria, Boleto & Quitação / Inadimplência',
+    modelo: 'MODELO G',
+    competencias: ['TESOURARIA'],
+    setorResponsavelLabel: 'Tesouraria / Financeiro',
+    fasePrincipal: 'EM_COBRANCA_TESOURARIA',
+    etapasPosterioresOutroSetor: ['ETAPA_DIVIDA_ATIVA']
+  },
+  {
+    id: 'ETAPA_DIVIDA_ATIVA',
+    ordem: 12,
+    titulo: '11. Inscrição em Dívida Ativa (CDA) & Execução Fiscal',
+    modelo: 'MODELO G',
+    competencias: ['JURIDICO'],
+    setorResponsavelLabel: 'Setor Jurídico / Procuradoria',
+    fasePrincipal: 'DIVIDA_ATIVA_JURIDICO',
+    etapasPosterioresOutroSetor: []
+  }
+];
+
+export const PAF_ETAPAS_MAP: Record<PafEtapaId, PafEtapaMeta> = PAF_ETAPAS_META.reduce(
+  (acc, item) => {
+    acc[item.id] = item;
+    return acc;
+  },
+  {} as Record<PafEtapaId, PafEtapaMeta>
+);
+
+export type PafViewerContext = 'INTERNO' | 'PORTAL_DIRETORIA' | 'PORTAL_CONSELHEIRO';
+
+export interface UserPafAccess {
+  competencias: PafCompetenciaSetor[];
+  isFullAdminOverride: boolean;
+  setorLabel: string;
+  canDeletePaf: boolean;
+  mandatosVigentes: MandatoConselheiroDiretoria[];
+}
+
+export function resolveUserPafCompetencias(params: {
+  authUser: AuthUser | null | undefined;
+  currentRole?: UserRole | string;
+  viewerContext?: PafViewerContext;
+  funcionarios?: Funcionario[];
+  mandatosUsuario?: MandatoConselheiroDiretoria[];
+}): UserPafAccess {
+  const { authUser, currentRole, viewerContext = 'INTERNO', funcionarios = [], mandatosUsuario = [] } = params;
+  if (!authUser) {
+    return {
+      competencias: [],
+      isFullAdminOverride: false,
+      setorLabel: 'Usuário não autenticado',
+      canDeletePaf: false,
+      mandatosVigentes: []
+    };
+  }
+
+  // Contexto explícito do Portal da Diretoria: usuário atua estritamente como Diretor(a)
+  if (viewerContext === 'PORTAL_DIRETORIA') {
+    return {
+      competencias: ['DIRETORIA'],
+      isFullAdminOverride: false,
+      setorLabel: 'Diretoria Executiva (Portal Diretoria)',
+      canDeletePaf: false,
+      mandatosVigentes: mandatosUsuario
+    };
+  }
+
+  // Contexto explícito do Portal do Conselheiro: usuário atua estritamente como Conselheiro Relator
+  if (viewerContext === 'PORTAL_CONSELHEIRO') {
+    return {
+      competencias: ['CONSELHEIRO'],
+      isFullAdminOverride: false,
+      setorLabel: 'Conselheiro Relator (Portal Conselheiro)',
+      canDeletePaf: false,
+      mandatosVigentes: mandatosUsuario
+    };
+  }
+
+  const effectiveRole = (currentRole || authUser.role) as UserRole | string;
+
+  // Empresa PJ não tramita etapas internas do conselho
+  if (authUser.tipo === 'EMPRESA' || effectiveRole === 'PORTAL_EMPRESA') {
+    return {
+      competencias: [],
+      isFullAdminOverride: false,
+      setorLabel: 'Empresa Autuada (Somente Leitura)',
+      canDeletePaf: false,
+      mandatosVigentes: []
+    };
+  }
+
+  // Profissional PF (Portal do Inscrito): só tem competência conforme seus mandatos vigentes
+  if (authUser.tipo === 'PROFISSIONAL' || effectiveRole === 'PORTAL_PROFISSIONAL') {
+    const comps: PafCompetenciaSetor[] = [];
+    if (mandatosUsuario.some(m => m.tipoMandato === 'DIRETORIA' && m.acessoPortalDiretoria)) {
+      comps.push('DIRETORIA');
+    }
+    if (
+      mandatosUsuario.some(
+        m =>
+          (m.tipoMandato === 'CONSELHEIRO_REGIONAL' || m.tipoMandato === 'CONSELHEIRO_FEDERAL') &&
+          m.acessoPortalConselheiro
+      )
+    ) {
+      comps.push('CONSELHEIRO');
+    }
+    const labels = comps.map(c => PAF_COMPETENCIA_LABELS[c]);
+    return {
+      competencias: comps,
+      isFullAdminOverride: false,
+      setorLabel: labels.length > 0 ? labels.join(' + ') : 'Profissional Inscrito (Somente Leitura)',
+      canDeletePaf: false,
+      mandatosVigentes: mandatosUsuario
+    };
+  }
+
+  // Desenvolvedor Master (sem simulação de papel restrito)
+  if (effectiveRole === 'DEVELOPER' || (isMasterDeveloper(authUser) && (!currentRole || currentRole === 'DEVELOPER'))) {
+    return {
+      competencias: ['FISCALIZACAO', 'DIRETORIA', 'JURIDICO', 'CONSELHEIRO', 'SECRETARIA_PLENARIO', 'TESOURARIA', 'CADASTRO'],
+      isFullAdminOverride: true,
+      setorLabel: 'Desenvolvedor Master (Supervisão Plena)',
+      canDeletePaf: true,
+      mandatosVigentes: mandatosUsuario
+    };
+  }
+
+  // Papéis específicos (ou simulados pelo role switcher)
+  const extraMandatoComps: PafCompetenciaSetor[] = [];
+  if (
+    mandatosUsuario.some(
+      m =>
+        (m.tipoMandato === 'CONSELHEIRO_REGIONAL' || m.tipoMandato === 'CONSELHEIRO_FEDERAL') &&
+        m.acessoPortalConselheiro
+    )
+  ) {
+    extraMandatoComps.push('CONSELHEIRO');
+  }
+  if (mandatosUsuario.some(m => m.tipoMandato === 'DIRETORIA' && m.acessoPortalDiretoria)) {
+    extraMandatoComps.push('DIRETORIA');
+  }
+
+  if (effectiveRole === 'FISCAL') {
+    const comps = Array.from(new Set<PafCompetenciaSetor>(['FISCALIZACAO', ...extraMandatoComps]));
+    return {
+      competencias: comps,
+      isFullAdminOverride: false,
+      setorLabel: 'Fiscalização (DEFIS)',
+      canDeletePaf: false,
+      mandatosVigentes: mandatosUsuario
+    };
+  }
+
+  if (effectiveRole === 'JURIDICO') {
+    const comps = Array.from(new Set<PafCompetenciaSetor>(['JURIDICO', ...extraMandatoComps]));
+    return {
+      competencias: comps,
+      isFullAdminOverride: false,
+      setorLabel: 'Setor Jurídico / Procuradoria',
+      canDeletePaf: false,
+      mandatosVigentes: mandatosUsuario
+    };
+  }
+
+  if (effectiveRole === 'FINANCEIRO') {
+    const comps = Array.from(new Set<PafCompetenciaSetor>(['TESOURARIA', ...extraMandatoComps]));
+    return {
+      competencias: comps,
+      isFullAdminOverride: false,
+      setorLabel: 'Tesouraria / Financeiro',
+      canDeletePaf: false,
+      mandatosVigentes: mandatosUsuario
+    };
+  }
+
+  if (effectiveRole === 'DIRETORIA') {
+    const comps = Array.from(new Set<PafCompetenciaSetor>(['DIRETORIA', ...extraMandatoComps]));
+    return {
+      competencias: comps,
+      isFullAdminOverride: false,
+      setorLabel: 'Diretoria Executiva',
+      canDeletePaf: false,
+      mandatosVigentes: mandatosUsuario
+    };
+  }
+
+  // Papel ADMIN: verifica se é colaborador lotado em setor específico (ex: Protocolo/Secretaria, DEFIS, etc.) ou Super Admin TI
+  const cleanDoc = (authUser.documentoLimpo || authUser.documento || '').replace(/\D/g, '');
+  const func = funcionarios.find(
+    f => f.id === authUser.id || (cleanDoc && (f.cpf || '').replace(/\D/g, '') === cleanDoc)
+  );
+  const setorUpper = normText(func?.setorNome || authUser.cargoOuTitulo);
+  const cargoUpper = normText(func?.cargoNome || authUser.cargoOuTitulo);
+
+  if (setorUpper.includes('FISCAL') || setorUpper.includes('DEFIS') || cargoUpper.includes('FISCAL')) {
+    return {
+      competencias: Array.from(new Set<PafCompetenciaSetor>(['FISCALIZACAO', ...extraMandatoComps])),
+      isFullAdminOverride: false,
+      setorLabel: func?.setorNome || 'Fiscalização (DEFIS)',
+      canDeletePaf: false,
+      mandatosVigentes: mandatosUsuario
+    };
+  }
+  if (setorUpper.includes('JURID') || cargoUpper.includes('PROCURAD') || cargoUpper.includes('ADVOGAD')) {
+    return {
+      competencias: Array.from(new Set<PafCompetenciaSetor>(['JURIDICO', ...extraMandatoComps])),
+      isFullAdminOverride: false,
+      setorLabel: func?.setorNome || 'Setor Jurídico',
+      canDeletePaf: false,
+      mandatosVigentes: mandatosUsuario
+    };
+  }
+  if (setorUpper.includes('FINANC') || setorUpper.includes('TESOUR')) {
+    return {
+      competencias: Array.from(new Set<PafCompetenciaSetor>(['TESOURARIA', ...extraMandatoComps])),
+      isFullAdminOverride: false,
+      setorLabel: func?.setorNome || 'Tesouraria / Financeiro',
+      canDeletePaf: false,
+      mandatosVigentes: mandatosUsuario
+    };
+  }
+  if (
+    setorUpper.includes('CADASTR') ||
+    setorUpper.includes('ATENDIM') ||
+    cargoUpper.includes('CADASTR')
+  ) {
+    return {
+      competencias: Array.from(new Set<PafCompetenciaSetor>(['CADASTRO', ...extraMandatoComps])),
+      isFullAdminOverride: false,
+      setorLabel: func?.setorNome || 'Cadastro / Registro',
+      canDeletePaf: false,
+      mandatosVigentes: mandatosUsuario
+    };
+  }
+  if (
+    (setorUpper.includes('PROTOCOLO') || setorUpper.includes('SECRETARIA') || setorUpper.includes('PLENARI')) &&
+    !cargoUpper.includes('DIRETOR')
+  ) {
+    const secComps: PafCompetenciaSetor[] = setorUpper.includes('REGISTR')
+      ? ['SECRETARIA_PLENARIO', 'CADASTRO', ...extraMandatoComps]
+      : ['SECRETARIA_PLENARIO', ...extraMandatoComps];
+    return {
+      competencias: Array.from(new Set<PafCompetenciaSetor>(secComps)),
+      isFullAdminOverride: false,
+      setorLabel: func?.setorNome || 'Secretaria / Plenário',
+      canDeletePaf: false,
+      mandatosVigentes: mandatosUsuario
+    };
+  }
+  if (cargoUpper.includes('DIRETOR') && !cargoUpper.includes('ADMIN')) {
+    return {
+      competencias: Array.from(new Set<PafCompetenciaSetor>(['DIRETORIA', ...extraMandatoComps])),
+      isFullAdminOverride: false,
+      setorLabel: func?.setorNome || 'Diretoria Executiva',
+      canDeletePaf: false,
+      mandatosVigentes: mandatosUsuario
+    };
+  }
+
+  // Super Administrador do Sistema (TI / Administração Geral)
+  return {
+    competencias: ['FISCALIZACAO', 'DIRETORIA', 'JURIDICO', 'CONSELHEIRO', 'SECRETARIA_PLENARIO', 'TESOURARIA', 'CADASTRO'],
+    isFullAdminOverride: true,
+    setorLabel: 'Administração Geral (Supervisão Plena)',
+    canDeletePaf: true,
+    mandatosVigentes: mandatosUsuario
+  };
+}
+
+export function isUserAssignedRelator(
+  paf: ProcessoAdministrativoFiscal,
+  authUser: AuthUser | null | undefined,
+  mandatosVigentes: MandatoConselheiroDiretoria[] = []
+): boolean {
+  if (!authUser) return false;
+  const myCpf = (authUser.documentoLimpo || authUser.documento || '').replace(/\D/g, '');
+  const myInsc = (authUser.numeroInscricao || '').trim().toUpperCase();
+  const myName = normText(authUser.nome);
+  const myProfIds = mandatosVigentes.map(m => m.profissionalId).filter(Boolean);
+
+  const matchId = Boolean(
+    paf.conselheiroRelatorId &&
+      (paf.conselheiroRelatorId === authUser.id || myProfIds.includes(paf.conselheiroRelatorId))
+  );
+  const matchCpf = Boolean(
+    myCpf && paf.conselheiroRelatorCpf && paf.conselheiroRelatorCpf.replace(/\D/g, '') === myCpf
+  );
+  const matchInsc = Boolean(
+    myInsc && paf.conselheiroRelatorInscricao && paf.conselheiroRelatorInscricao.trim().toUpperCase() === myInsc
+  );
+  const matchName = Boolean(
+    myName && paf.conselheiroRelatorNome && normText(paf.conselheiroRelatorNome) === myName
+  );
+  return matchId || matchCpf || matchInsc || matchName;
+}
+
+export function getDiligenciaTargetCompetencia(setor?: PafDiligenciaSetorDestino | string): PafCompetenciaSetor {
+  switch ((setor || '').toUpperCase()) {
+    case 'JURIDICO':
+      return 'JURIDICO';
+    case 'TESOURARIA':
+      return 'TESOURARIA';
+    case 'CADASTRO':
+      return 'CADASTRO';
+    case 'SECRETARIA':
+    case 'SECRETARIA_PLENARIO':
+      return 'SECRETARIA_PLENARIO';
+    case 'FISCALIZACAO':
+    default:
+      return 'FISCALIZACAO';
+  }
+}
+
+export function getDiligenciaSetorLabel(setor?: PafDiligenciaSetorDestino | string): string {
+  switch ((setor || '').toUpperCase()) {
+    case 'JURIDICO':
+      return 'Setor Jurídico / Procuradoria';
+    case 'TESOURARIA':
+      return 'Tesouraria / Financeiro';
+    case 'CADASTRO':
+      return 'Cadastro / Registro';
+    case 'SECRETARIA':
+    case 'SECRETARIA_PLENARIO':
+      return 'Secretaria / Registro';
+    case 'FISCALIZACAO':
+    default:
+      return 'Departamento de Fiscalização (DEFIS)';
+  }
+}
+
+export function getActiveDiligenciaPaf(paf: ProcessoAdministrativoFiscal): PafDiligenciaRelator | undefined {
+  const list = Array.isArray(paf.diligenciasRelator) ? paf.diligenciasRelator : [];
+  if (paf.diligenciaAtivaId) {
+    const byId = list.find(d => d.id === paf.diligenciaAtivaId);
+    if (byId) return byId;
+  }
+  return list.find(d => d.status === 'EM_DILIGENCIA_SETORIAL');
+}
+
+export function canUserActOnEtapa(
+  paf: ProcessoAdministrativoFiscal,
+  etapaId: PafEtapaId,
+  access: UserPafAccess,
+  authUser?: AuthUser | null
+): boolean {
+  if (access.isFullAdminOverride) return true;
+  const meta = PAF_ETAPAS_MAP[etapaId];
+  if (!meta) return false;
+  const hasSetor = meta.competencias.some(c => access.competencias.includes(c));
+  if (!hasSetor) return false;
+
+  if (etapaId === 'ETAPA_DILIGENCIA_SETORIAL') {
+    const activeDilig = getActiveDiligenciaPaf(paf);
+    if (activeDilig) {
+      return access.competencias.includes(getDiligenciaTargetCompetencia(activeDilig.setorDestino));
+    }
+    return false;
+  }
+
+  // Para Voto do Conselheiro Relator (Modelo D), apenas o Conselheiro Relator designado pode votar/editar
+  if (etapaId === 'ETAPA_VOTO_RELATOR') {
+    return isUserAssignedRelator(paf, authUser, access.mandatosVigentes);
+  }
+  return true;
+}
+
+export function getCompetenciasDaFaseAtual(
+  faseAtual: FasePAF,
+  paf?: ProcessoAdministrativoFiscal
+): PafCompetenciaSetor[] {
+  switch (faseAtual) {
+    case 'PRAZO_DEFESA':
+      return ['FISCALIZACAO', 'SECRETARIA_PLENARIO'];
+    case 'AGUARDANDO_INSTRUCAO':
+      return ['FISCALIZACAO'];
+    case 'AGUARDANDO_AD_REFERENDUM':
+      return ['DIRETORIA'];
+    case 'AGUARDANDO_PARECER_JURIDICO':
+      return ['JURIDICO'];
+    case 'AGUARDANDO_RELATOR_DIRETORIA':
+      return ['DIRETORIA'];
+    case 'EM_DILIGENCIA_SETORIAL': {
+      if (paf) {
+        const activeDilig = getActiveDiligenciaPaf(paf);
+        if (activeDilig) return [getDiligenciaTargetCompetencia(activeDilig.setorDestino)];
+      }
+      return ['FISCALIZACAO', 'JURIDICO', 'TESOURARIA', 'CADASTRO', 'SECRETARIA_PLENARIO'];
+    }
+    case 'AGUARDANDO_PLENARIA':
+      return ['CONSELHEIRO', 'SECRETARIA_PLENARIO'];
+    case 'AGUARDANDO_NOTIFICACAO_MULTA':
+      return ['FISCALIZACAO'];
+    case 'AGUARDANDO_AR_NOTIFICACAO':
+      return ['FISCALIZACAO', 'SECRETARIA_PLENARIO'];
+    case 'PRAZO_RECURSO_CFF':
+      return ['FISCALIZACAO', 'JURIDICO'];
+    case 'RECURSO_CFF_PROTOCOLADO':
+      return ['FISCALIZACAO', 'SECRETARIA_PLENARIO'];
+    case 'EM_COBRANCA_TESOURARIA':
+      return ['TESOURARIA'];
+    case 'DIVIDA_ATIVA_JURIDICO':
+      return ['JURIDICO'];
+    default:
+      return [];
+  }
+}
+
+export function canUserReturnPreviousStage(
+  paf: ProcessoAdministrativoFiscal,
+  access: UserPafAccess,
+  authUser?: AuthUser | null
+): boolean {
+  if (access.isFullAdminOverride) return true;
+  const holderComps = getCompetenciasDaFaseAtual(paf.faseAtual, paf);
+  if (paf.faseAtual === 'AGUARDANDO_PLENARIA') {
+    if (access.competencias.includes('SECRETARIA_PLENARIO')) return true;
+    if (access.competencias.includes('CONSELHEIRO')) {
+      return isUserAssignedRelator(paf, authUser, access.mandatosVigentes);
+    }
+    return false;
+  }
+  return holderComps.some(c => access.competencias.includes(c));
+}
+
+export function getEtapaCompletionInfo(
+  paf: ProcessoAdministrativoFiscal,
+  etapaId: PafEtapaId
+): PafEtapaHistoricoStatus {
+  const stored = paf.etapasStatus?.[etapaId];
+
+  // Verifica devolução registrada em movimentações caso ainda não esteja no etapasStatus
+  const movsAsc = [...(paf.movimentacoes || [])].sort((a, b) => a.seq - b.seq);
+  const lastDevMov = [...movsAsc]
+    .reverse()
+    .find(m => m.tipoMovimento === 'DEVOLUCAO_ALTERACAO' && m.etapaDevolvidaAlvo === etapaId);
+
+  const findMovForFases = (fasesAnt: FasePAF[], fasesNov?: FasePAF[]) =>
+    [...movsAsc]
+      .reverse()
+      .find(
+        m =>
+          m.tipoMovimento !== 'DEVOLUCAO_ALTERACAO' &&
+          m.tipoMovimento !== 'CIENCIA' &&
+          ((fasesAnt.includes(m.faseAnterior as FasePAF) && (!fasesNov || fasesNov.includes(m.faseNova as FasePAF))) ||
+            m.etapaId === etapaId)
+      );
+
+  const buildFromMov = (
+    concluida: boolean,
+    fallbackPor?: string,
+    fallbackEm?: string,
+    fallbackDestino?: string,
+    movMatch?: MovimentacaoPAF
+  ): PafEtapaHistoricoStatus => {
+    const base: PafEtapaHistoricoStatus = stored
+      ? { ...stored, concluida: stored.concluida || concluida }
+      : {
+          concluida,
+          concluidaPor: movMatch?.usuario || fallbackPor,
+          concluidaEm: movMatch?.dataHora || fallbackEm,
+          setorOrigem: movMatch?.setorOrigem,
+          encaminhadoParaSetor: movMatch?.setorDestino || fallbackDestino,
+          faseDestino: movMatch?.faseNova as FasePAF | undefined,
+          movSeq: movMatch?.seq
+        };
+
+    // Se houve devolução mais recente do que o último avanço desta etapa, garante flag ativa
+    if (lastDevMov && (!base.movSeq || lastDevMov.seq > base.movSeq)) {
+      base.devolvidoParaAlteracao = true;
+      base.devolucaoMotivo = base.devolucaoMotivo || lastDevMov.motivoDevolucao || lastDevMov.descricao;
+      base.devolvidoPor = base.devolvidoPor || lastDevMov.usuario;
+      base.devolvidoPorSetor = base.devolvidoPorSetor || lastDevMov.setorOrigem;
+      base.devolvidoEm = base.devolvidoEm || lastDevMov.dataHora;
+    }
+    return base;
+  };
+
+  switch (etapaId) {
+    case 'ETAPA_DEFESA': {
+      const done = paf.classificacaoDefesa !== 'AGUARDANDO_PRAZO' && paf.faseAtual !== 'PRAZO_DEFESA';
+      const mov = findMovForFases(['PRAZO_DEFESA'], ['AGUARDANDO_INSTRUCAO']);
+      return buildFromMov(
+        done || Boolean(mov),
+        paf.defesaRepresentanteLegal || 'Protocolo / Fiscalização',
+        paf.defesaDataProtocolo ? ymdToBr(paf.defesaDataProtocolo) : undefined,
+        'Setor de Fiscalização (Instrução)',
+        mov
+      );
+    }
+    case 'ETAPA_INSTRUCAO': {
+      const done = Boolean(paf.modeloB || paf.dataInstrucao);
+      const mov = findMovForFases(['AGUARDANDO_INSTRUCAO']);
+      const dest =
+        paf.modeloB?.destinoEncaminhamento === 'DIRETORIA_RELATOR'
+          ? 'Diretoria Executiva (Designação Direta de Relator — Modelo C)'
+          : paf.modeloB?.destinoEncaminhamento === 'PARECER_JURIDICO'
+          ? 'Setor Jurídico (Parecer)'
+          : 'Diretoria Executiva (Ad Referendum — Modelo A)';
+      return buildFromMov(done, paf.modeloB?.emitidoPor || paf.instruidoPor, paf.dataInstrucao, dest, mov);
+    }
+    case 'ETAPA_AD_REFERENDUM': {
+      const done = Boolean(paf.modeloA);
+      const mov = findMovForFases(['AGUARDANDO_AD_REFERENDUM']);
+      const dest =
+        paf.modeloA?.despachoFinalDestino === 'ARQUIVADO'
+          ? 'Arquivo Digital (Deferido)'
+          : paf.modeloA?.cienciaPlenarioPendente
+          ? 'Fiscalização (Notificação de Multa) + Simples Ciência do Plenário'
+          : paf.modeloA?.cienciaPlenarioRegistradaEm
+          ? 'Fiscalização (Notificação de Multa) • Ciência Plenária Registrada'
+          : paf.faseAtual === 'AGUARDANDO_PLENARIA'
+          ? 'Plenário (Homologação Ad Referendum)'
+          : 'Setor de Fiscalização (Notificação de Multa)';
+      return buildFromMov(
+        done,
+        paf.modeloA?.assinadoPor || paf.modeloA?.emitidoPor || paf.modeloA?.presidenteNome,
+        paf.modeloA?.assinadoEm || paf.modeloA?.emitidoEm || ymdToBr(paf.modeloA?.dataAdReferendum),
+        dest,
+        mov
+      );
+    }
+    case 'ETAPA_PARECER_JURIDICO': {
+      const done = Boolean(paf.parecerJuridicoTexto || paf.parecerJuridicoData);
+      const mov = findMovForFases(['AGUARDANDO_PARECER_JURIDICO']);
+      return buildFromMov(
+        done,
+        paf.parecerJuridicoResponsavel,
+        paf.parecerJuridicoData,
+        'Diretoria Executiva (Designação de Relator — Modelo C)',
+        mov
+      );
+    }
+    case 'ETAPA_DIRETORIA_RELATOR': {
+      const done = Boolean(paf.modeloC?.dataDespachoDiretoria || paf.conselheiroRelatorNome);
+      const mov = findMovForFases(['AGUARDANDO_RELATOR_DIRETORIA']);
+      const dest =
+        paf.modeloC?.diretoriaDecisao === 'BAIXAR_DILIGENCIA'
+          ? 'Departamento de Fiscalização (Diligência)'
+          : `Conselheiro Relator (${paf.conselheiroRelatorNome || 'Meus Relatórios'})`;
+      return buildFromMov(
+        done,
+        paf.modeloC?.assinadoPor || paf.modeloC?.diretorAssinanteNome,
+        paf.modeloC?.assinadoEm || ymdToBr(paf.modeloC?.dataDespachoDiretoria),
+        dest,
+        mov
+      );
+    }
+    case 'ETAPA_DILIGENCIA_SETORIAL': {
+      const list = Array.isArray(paf.diligenciasRelator) ? paf.diligenciasRelator : [];
+      const responded = [...list].reverse().find(d => d.status === 'RESPONDIDA_DEVOLVIDA');
+      const done = Boolean(responded) && paf.faseAtual !== 'EM_DILIGENCIA_SETORIAL';
+      const mov = findMovForFases(['EM_DILIGENCIA_SETORIAL'], ['AGUARDANDO_PLENARIA']);
+      return buildFromMov(
+        done,
+        responded?.respondidoPor,
+        responded?.respondidoEm,
+        `Conselheiro Relator (${responded?.relatorNomeRetorno || paf.conselheiroRelatorNome || 'Retorno Automático'})`,
+        mov
+      );
+    }
+    case 'ETAPA_VOTO_RELATOR': {
+      const done = Boolean(paf.modeloD?.votoFundamentacao || paf.votoRelatorTexto);
+      const mov = [...movsAsc]
+        .reverse()
+        .find(
+          m =>
+            m.etapaId === 'ETAPA_VOTO_RELATOR' ||
+            (m.situacao || '').includes('Modelo D') ||
+            (m.situacao || '').includes('Voto')
+        );
+      return buildFromMov(
+        done,
+        paf.modeloD?.assinadoPor || paf.modeloD?.conselheiroRelatorNome || paf.conselheiroRelatorNome,
+        paf.modeloD?.assinadoEm || ymdToBr(paf.modeloD?.dataVoto),
+        'Plenário (Sessão de Julgamento)',
+        mov
+      );
+    }
+    case 'ETAPA_PLENARIA': {
+      const done = Boolean(paf.modeloE);
+      const mov = findMovForFases(['AGUARDANDO_PLENARIA'], ['AGUARDANDO_NOTIFICACAO_MULTA', 'ARQUIVADO_DEFERIDO']);
+      const dest =
+        paf.modeloE?.resultadoPlenario === 'DEFERIDO'
+          ? 'Arquivo Digital (Deferido em Plenária)'
+          : 'Departamento de Fiscalização (Emitir Multa)';
+      return buildFromMov(
+        done,
+        paf.modeloE?.emitidoPor || paf.modeloE?.presidenteNome,
+        paf.modeloE?.emitidoEm || ymdToBr(paf.modeloE?.dataReuniao),
+        dest,
+        mov
+      );
+    }
+    case 'ETAPA_NOTIFICACAO_MULTA': {
+      const done = Boolean(paf.numeroAutoMulta || paf.dataEmissaoAutoMulta);
+      const mov = findMovForFases(['AGUARDANDO_NOTIFICACAO_MULTA']);
+      return buildFromMov(
+        done,
+        mov?.usuario,
+        paf.notificacaoMultaEnviadaEm || paf.dataEmissaoAutoMulta,
+        'Secretaria / Fiscalização (Aguardando AR)',
+        mov
+      );
+    }
+    case 'ETAPA_JUNTADA_AR': {
+      const done = Boolean(paf.arDataJuntada || paf.arNumeroRegistro);
+      const mov = findMovForFases(['AGUARDANDO_AR_NOTIFICACAO']);
+      return buildFromMov(
+        done,
+        mov?.usuario,
+        ymdToBr(paf.arDataJuntada),
+        'Fiscalização / Prazo Recurso CFF (15d)',
+        mov
+      );
+    }
+    case 'ETAPA_POS_AR_CFF': {
+      const done = Boolean(
+        paf.modeloF ||
+          paf.confissaoDividaSolicitada ||
+          (paf.modeloG &&
+            ['SEM_RECURSO_15D', 'CONFISSAO_DIVIDA', 'RECURSO_SEM_PREPARO', 'RECURSO_INTEMPESTIVO'].includes(
+              paf.modeloG.origemCobranca || ''
+            ))
+      );
+      const mov = findMovForFases(['PRAZO_RECURSO_CFF']);
+      const dest =
+        paf.faseAtual === 'RECURSO_CFF_PROTOCOLADO'
+          ? 'CFF — Conselho Federal de Farmácia'
+          : 'Tesouraria / Financeiro (Modelo G)';
+      return buildFromMov(
+        done,
+        paf.modeloF?.emitidoPor || paf.confissaoDividaResponsavel || paf.modeloG?.fiscalResponsavel,
+        paf.modeloF?.emitidoEm || paf.confissaoDividaData || ymdToBr(paf.modeloG?.dataDespachoFiscalizacao),
+        dest,
+        mov
+      );
+    }
+    case 'ETAPA_RESULTADO_CFF': {
+      const done = Boolean(paf.recursoCffResultado && paf.recursoCffResultado !== 'PENDENTE');
+      const mov = findMovForFases(['RECURSO_CFF_PROTOCOLADO']);
+      const dest =
+        paf.recursoCffResultado === 'PROCEDENTE'
+          ? 'Arquivo Digital (Recurso CFF Procedente)'
+          : 'Tesouraria / Financeiro (Modelo G)';
+      return buildFromMov(done, mov?.usuario, paf.recursoCffDataRemessa, dest, mov);
+    }
+    case 'ETAPA_TESOURARIA': {
+      const done = Boolean(
+        paf.boletoPago || paf.modeloG?.situacaoPagamento === 'PAGA' || paf.faseAtual === 'DIVIDA_ATIVA_JURIDICO'
+      );
+      const mov = findMovForFases(['EM_COBRANCA_TESOURARIA']);
+      const dest =
+        paf.faseAtual === 'DIVIDA_ATIVA_JURIDICO'
+          ? 'Setor Jurídico (Dívida Ativa / CDA)'
+          : 'Arquivo Digital (Multa Quitada)';
+      return buildFromMov(
+        done,
+        paf.modeloG?.tesoureiroResponsavel || mov?.usuario,
+        ymdToBr(paf.modeloG?.dataPagamento || paf.boletoDataPagamento || paf.modeloG?.dataEncaminhamentoJuridico),
+        dest,
+        mov
+      );
+    }
+    case 'ETAPA_DIVIDA_ATIVA': {
+      const done = Boolean(paf.modeloG?.cdaNumero || paf.modeloG?.dataInscricaoDividaAtiva);
+      const mov = findMovForFases(['DIVIDA_ATIVA_JURIDICO']);
+      return buildFromMov(
+        done,
+        paf.modeloG?.procuradorResponsavel || mov?.usuario,
+        ymdToBr(paf.modeloG?.dataInscricaoDividaAtiva || paf.dataEncaminhamentoDividaAtiva),
+        'Cobrança Judicial / Execução Fiscal',
+        mov
+      );
+    }
+  }
+}
+
+export interface EtapaLockState {
+  concluida: boolean;
+  completionInfo: PafEtapaHistoricoStatus;
+  hasCompetency: boolean;
+  lockedBySubsequentSector: boolean;
+  lockedByOtherSectorName?: string;
+  isReturnedForEdit: boolean;
+  canEdit: boolean;
+  canActNow: boolean;
+}
+
+export function getEtapaLockState(
+  paf: ProcessoAdministrativoFiscal,
+  etapaId: PafEtapaId,
+  access: UserPafAccess,
+  authUser?: AuthUser | null
+): EtapaLockState {
+  const meta = PAF_ETAPAS_MAP[etapaId];
+  const completionInfo = getEtapaCompletionInfo(paf, etapaId);
+  const hasCompetency = canUserActOnEtapa(paf, etapaId, access, authUser);
+
+  const isReturnedForEdit = Boolean(
+    completionInfo.devolvidoParaAlteracao &&
+      (paf.faseAtual === meta.fasePrincipal ||
+        (etapaId === 'ETAPA_VOTO_RELATOR' && paf.faseAtual === 'AGUARDANDO_PLENARIA'))
+  );
+
+  // Verifica se alguma etapa posterior pertencente a OUTRO setor já foi concluída após esta etapa
+  let lockedBySubsequentSector = false;
+  let lockedByOtherSectorName: string | undefined;
+
+  if (completionInfo.concluida && !isReturnedForEdit) {
+    // 1. Checa sequência de movimentações se houver movSeq registrado
+    const mySeq = completionInfo.movSeq || 0;
+    for (const postId of meta.etapasPosterioresOutroSetor) {
+      const postInfo = getEtapaCompletionInfo(paf, postId);
+      if (postInfo.concluida) {
+        // Se ambos têm movSeq, só trava se a etapa posterior ocorreu depois (ou se é um legado sem seq)
+        if (!mySeq || !postInfo.movSeq || postInfo.movSeq > mySeq) {
+          lockedBySubsequentSector = true;
+          lockedByOtherSectorName = PAF_ETAPAS_MAP[postId].setorResponsavelLabel;
+          break;
+        }
+      }
+    }
+
+    // Caso especial: Diretoria baixou em diligência (Modelo C) para Fiscalização e Fiscalização já re-instruiu
+    if (
+      !lockedBySubsequentSector &&
+      etapaId === 'ETAPA_DIRETORIA_RELATOR' &&
+      paf.modeloC?.diretoriaDecisao === 'BAIXAR_DILIGENCIA'
+    ) {
+      const instInfo = getEtapaCompletionInfo(paf, 'ETAPA_INSTRUCAO');
+      if (instInfo.concluida && instInfo.movSeq && mySeq && instInfo.movSeq > mySeq) {
+        lockedBySubsequentSector = true;
+        lockedByOtherSectorName = 'Departamento de Fiscalização (DEFIS)';
+      }
+    }
+  }
+
+  const isCurrentStage =
+    etapaId === 'ETAPA_VOTO_RELATOR'
+      ? paf.faseAtual === 'AGUARDANDO_PLENARIA'
+      : paf.faseAtual === meta.fasePrincipal;
+
+  // Pode agir pela 1ª vez se é a etapa atual, não concluída (ou devolvida) e tem competência
+  const canActNow = hasCompetency && isCurrentStage && (!completionInfo.concluida || isReturnedForEdit);
+
+  // Pode editar etapa já concluída se tem competência E (não houve andamento de outro setor OU foi devolvida para alteração)
+  const canEdit =
+    hasCompetency &&
+    completionInfo.concluida &&
+    (!lockedBySubsequentSector || isReturnedForEdit);
+
+  return {
+    concluida: completionInfo.concluida,
+    completionInfo,
+    hasCompetency,
+    lockedBySubsequentSector,
+    lockedByOtherSectorName,
+    isReturnedForEdit,
+    canEdit,
+    canActNow
+  };
+}
+
+export function markEtapaConcluida(
+  paf: ProcessoAdministrativoFiscal,
+  params: {
+    etapaId: PafEtapaId;
+    usuario: string;
+    setorOrigem: string;
+    encaminhadoParaSetor: string;
+    encaminhadoParaCompetencia?: PafCompetenciaSetor;
+    faseDestino: FasePAF;
+    movSeq?: number;
+    isEditOnly?: boolean;
+  }
+) {
+  const current = paf.etapasStatus || {};
+  const prev = current[params.etapaId];
+  const nowStr = new Date().toLocaleString('pt-BR');
+
+  paf.etapasStatus = {
+    ...current,
+    [params.etapaId]: {
+      ...(prev || {}),
+      concluida: true,
+      concluidaPor: params.isEditOnly && prev?.concluidaPor ? prev.concluidaPor : params.usuario,
+      concluidaEm: params.isEditOnly && prev?.concluidaEm ? prev.concluidaEm : nowStr,
+      setorOrigem: params.setorOrigem,
+      encaminhadoParaSetor: params.encaminhadoParaSetor,
+      encaminhadoParaCompetencia: params.encaminhadoParaCompetencia,
+      faseDestino: params.faseDestino,
+      movSeq: params.movSeq ?? prev?.movSeq,
+      editadoPor: params.isEditOnly ? params.usuario : prev?.editadoPor,
+      editadoEm: params.isEditOnly ? nowStr : prev?.editadoEm,
+      devolvidoParaAlteracao: false
+    }
+  };
+}
+
+export function getEtapasAnterioresDevolviveis(paf: ProcessoAdministrativoFiscal): PafEtapaMeta[] {
+  return PAF_ETAPAS_META.filter(meta => {
+    const info = getEtapaCompletionInfo(paf, meta.id);
+    if (!info.concluida) return false;
+    // Não faz sentido devolver a própria fase atual (exceto Plenária devolver Voto do Relator)
+    if (meta.fasePrincipal === paf.faseAtual && meta.id !== 'ETAPA_VOTO_RELATOR') {
+      return false;
+    }
+    return true;
+  });
+}
+
+export function executarDevolucaoParaAlteracao(
+  paf: ProcessoAdministrativoFiscal,
+  params: {
+    etapaAlvo: PafEtapaId;
+    motivo: string;
+    usuario: string;
+    setorAtualLabel: string;
+  }
+): { ok: boolean; error?: string } {
+  const motivo = params.motivo.trim();
+  if (!motivo) {
+    return { ok: false, error: 'Informe a justificativa/motivo da devolução para alteração.' };
+  }
+  const metaAlvo = PAF_ETAPAS_MAP[params.etapaAlvo];
+  if (!metaAlvo) {
+    return { ok: false, error: 'Etapa de destino inválida.' };
+  }
+
+  const nowStr = new Date().toLocaleString('pt-BR');
+  const faseAnterior = paf.faseAtual;
+  const faseRestaurada = metaAlvo.fasePrincipal;
+
+  // Se estava arquivado, reabre para Em Trâmite
+  if (paf.statusGeral === 'ARQUIVADO' || faseAnterior === 'ARQUIVADO_DEFERIDO' || faseAnterior === 'ARQUIVADO_PAGO') {
+    paf.statusGeral = 'EM TRÂMITE';
+  }
+
+  const mov = registrarMovimentacaoPAF(paf, {
+    setorOrigem: params.setorAtualLabel,
+    setorDestino: `${metaAlvo.setorResponsavelLabel} (Devolução p/ Alteração)`,
+    faseNova: faseRestaurada,
+    situacao: `DEVOLVIDO P/ ALTERAÇÃO (${metaAlvo.modelo || metaAlvo.setorResponsavelLabel})`,
+    descricao: `PAF devolvido por ${params.usuario} (${params.setorAtualLabel}) à etapa "${metaAlvo.titulo}" para alteração. Motivo: ${motivo}`,
+    usuario: params.usuario,
+    etapaId: params.etapaAlvo,
+    tipoMovimento: 'DEVOLUCAO_ALTERACAO',
+    etapaDevolvidaAlvo: params.etapaAlvo,
+    motivoDevolucao: motivo
+  });
+
+  const currentStatus = paf.etapasStatus || {};
+  const prevTarget = currentStatus[params.etapaAlvo] || getEtapaCompletionInfo(paf, params.etapaAlvo);
+  paf.etapasStatus = {
+    ...currentStatus,
+    [params.etapaAlvo]: {
+      ...prevTarget,
+      concluida: prevTarget.concluida,
+      devolvidoParaAlteracao: true,
+      devolucaoMotivo: motivo,
+      devolvidoPor: params.usuario,
+      devolvidoPorSetor: params.setorAtualLabel,
+      devolvidoEm: nowStr
+    }
+  };
+
+  paf.devolucoesAlteracao = [
+    {
+      id: `dev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      etapaAlvo: params.etapaAlvo,
+      etapaTitulo: metaAlvo.titulo,
+      setorOrigem: params.setorAtualLabel,
+      setorDestino: metaAlvo.setorResponsavelLabel,
+      faseAnterior,
+      faseRestaurada,
+      motivo,
+      usuario: params.usuario,
+      dataHora: nowStr
+    },
+    ...(paf.devolucoesAlteracao || [])
+  ];
+
+  adicionarPecaPaginada(paf, {
+    codigoAnexo: 'DEVOLUÇÃO',
+    titulo: `Termo de Devolução para Alteração — ${metaAlvo.titulo}`,
+    conteudoResumo: `Devolvido por ${params.usuario} (${params.setorAtualLabel}) para ${metaAlvo.setorResponsavelLabel}. Motivo: ${motivo} (Mov. #${mov.seq}).`,
+    assinadoPor: params.usuario,
+    setorResponsavel: params.setorAtualLabel
+  });
+
+  return { ok: true };
+}
+
+// ==============================================================================
+// ETAPA 4: LOOP FECHADO DE DILIGÊNCIA DIGITAL & RETORNO AUTOMÁTICO AO RELATOR
+// ETAPA 5: CÓDIGO DE RASTREAMENTO DIGITAL & PAYLOAD PIX EMV DA NOTIFICAÇÃO
+// ==============================================================================
+
+export function criarDiligenciaRelatorPAF(
+  paf: ProcessoAdministrativoFiscal,
+  params: {
+    setorDestino: PafDiligenciaSetorDestino;
+    questionamento: string;
+    solicitadoPor: string;
+    solicitadoPorId?: string;
+    modeloBHtml?: string;
+  }
+): { diligencia: PafDiligenciaRelator; mov: MovimentacaoPAF } {
+  const nowStr = new Date().toLocaleString('pt-BR');
+  const diligencia: PafDiligenciaRelator = {
+    id: `dilig-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    pafId: paf.id,
+    setorDestino: params.setorDestino,
+    questionamento: params.questionamento.trim(),
+    solicitadoPor: params.solicitadoPor,
+    solicitadoPorId: params.solicitadoPorId,
+    solicitadoEm: nowStr,
+    relatorIdRetorno: paf.conselheiroRelatorId,
+    relatorNomeRetorno: paf.conselheiroRelatorNome,
+    relatorCpfRetorno: paf.conselheiroRelatorCpf,
+    relatorInscricaoRetorno: paf.conselheiroRelatorInscricao,
+    status: 'EM_DILIGENCIA_SETORIAL'
+  };
+
+  const setorLabel = getDiligenciaSetorLabel(params.setorDestino);
+  paf.diligenciasRelator = [diligencia, ...(paf.diligenciasRelator || [])];
+  paf.diligenciaAtivaId = diligencia.id;
+  paf.diligenciasDeterminadas = params.questionamento.trim();
+  paf.passoAtual = 6;
+  paf.modeloB = {
+    ...(paf.modeloB || {}),
+    diligenciaSolicitada: true,
+    diligenciaDestinoSetor: params.setorDestino,
+    diligenciaMotivo: params.questionamento.trim(),
+    diligenciaSolicitadaPor: params.solicitadoPor,
+    diligenciaData: toYmd(new Date())
+  };
+
+  adicionarPecaPaginada(paf, {
+    codigoAnexo: 'DILIGÊNCIA',
+    titulo: `Solicitação de Diligência Digital — ${setorLabel}`,
+    conteudoResumo: `Requisitada pelo(a) Relator(a) ${params.solicitadoPor} para ${setorLabel}: ${params.questionamento.trim()}`,
+    conteudoCompletoHtml: params.modeloBHtml,
+    assinadoPor: params.solicitadoPor,
+    setorResponsavel: 'Conselheiro Relator'
+  });
+
+  const mov = registrarMovimentacaoPAF(paf, {
+    setorOrigem: 'Conselheiro Relator',
+    setorDestino: setorLabel,
+    faseNova: 'EM_DILIGENCIA_SETORIAL',
+    situacao: `EM DILIGÊNCIA SETORIAL (${params.setorDestino})`,
+    descricao: `Diligência digital solicitada por ${params.solicitadoPor} ao setor ${setorLabel}: ${params.questionamento.trim()}`,
+    usuario: params.solicitadoPor,
+    etapaId: 'ETAPA_DILIGENCIA_SETORIAL',
+    tipoMovimento: 'DILIGENCIA'
+  });
+
+  return { diligencia, mov };
+}
+
+export function responderDiligenciaRelatorPAF(
+  paf: ProcessoAdministrativoFiscal,
+  params: {
+    diligenciaId?: string;
+    respostaTexto: string;
+    respondidoPor: string;
+    anexosResposta?: { nome: string; tamanho: number; tipo: string; url?: string }[];
+  }
+): { ok: boolean; error?: string; diligencia?: PafDiligenciaRelator; mov?: MovimentacaoPAF } {
+  const resposta = params.respostaTexto.trim();
+  if (!resposta) {
+    return { ok: false, error: 'Informe a resposta/esclarecimento técnico para devolver ao Conselheiro Relator.' };
+  }
+
+  const list = Array.isArray(paf.diligenciasRelator) ? [...paf.diligenciasRelator] : [];
+  const targetIdx = list.findIndex(d =>
+    params.diligenciaId ? d.id === params.diligenciaId : d.id === paf.diligenciaAtivaId || d.status === 'EM_DILIGENCIA_SETORIAL'
+  );
+  if (targetIdx < 0) {
+    return { ok: false, error: 'Nenhuma diligência ativa encontrada para resposta.' };
+  }
+
+  const current = list[targetIdx];
+  const nowStr = new Date().toLocaleString('pt-BR');
+  const updatedDilig: PafDiligenciaRelator = {
+    ...current,
+    status: 'RESPONDIDA_DEVOLVIDA',
+    respostaTexto: resposta,
+    respondidoPor: params.respondidoPor,
+    respondidoEm: nowStr,
+    anexosResposta: params.anexosResposta?.length ? params.anexosResposta : current.anexosResposta
+  };
+  list[targetIdx] = updatedDilig;
+
+  // Preserva integralmente o mesmo Conselheiro Relator
+  if (updatedDilig.relatorIdRetorno && !paf.conselheiroRelatorId) paf.conselheiroRelatorId = updatedDilig.relatorIdRetorno;
+  if (updatedDilig.relatorNomeRetorno && !paf.conselheiroRelatorNome) paf.conselheiroRelatorNome = updatedDilig.relatorNomeRetorno;
+  if (updatedDilig.relatorCpfRetorno && !paf.conselheiroRelatorCpf) paf.conselheiroRelatorCpf = updatedDilig.relatorCpfRetorno;
+  if (updatedDilig.relatorInscricaoRetorno && !paf.conselheiroRelatorInscricao) {
+    paf.conselheiroRelatorInscricao = updatedDilig.relatorInscricaoRetorno;
+  }
+
+  paf.diligenciasRelator = list;
+  paf.diligenciaAtivaId = undefined;
+  paf.passoAtual = 6;
+
+  const setorLabel = getDiligenciaSetorLabel(updatedDilig.setorDestino);
+  const relatorLabel = paf.conselheiroRelatorNome || updatedDilig.relatorNomeRetorno || 'Conselheiro Relator';
+
+  adicionarPecaPaginada(paf, {
+    codigoAnexo: 'RESP. DILIG.',
+    titulo: `Resposta de Diligência Digital — ${setorLabel}`,
+    conteudoResumo: `Questionamento: "${updatedDilig.questionamento}". Resposta (${params.respondidoPor}): ${resposta}. Devolvido automaticamente para ${relatorLabel}.`,
+    assinadoPor: params.respondidoPor,
+    setorResponsavel: setorLabel,
+    anexosArquivos: params.anexosResposta
+  });
+
+  const mov = registrarMovimentacaoPAF(paf, {
+    setorOrigem: setorLabel,
+    setorDestino: `Conselheiro Relator (${relatorLabel} — Devolução Automática)`,
+    faseNova: 'AGUARDANDO_PLENARIA',
+    situacao: 'DILIGÊNCIA RESPONDIDA (DEVOLVIDA AO RELATOR)',
+    descricao: `Diligência respondida por ${params.respondidoPor} (${setorLabel}) com status RESPONDIDA_DEVOLVIDA e retorno automático para a caixa de ${relatorLabel}.`,
+    usuario: params.respondidoPor,
+    etapaId: 'ETAPA_DILIGENCIA_SETORIAL',
+    tipoMovimento: 'DILIGENCIA'
+  });
+
+  markEtapaConcluida(paf, {
+    etapaId: 'ETAPA_DILIGENCIA_SETORIAL',
+    usuario: params.respondidoPor,
+    setorOrigem: setorLabel,
+    encaminhadoParaSetor: `Conselheiro Relator (${relatorLabel})`,
+    encaminhadoParaCompetencia: 'CONSELHEIRO',
+    faseDestino: 'AGUARDANDO_PLENARIA',
+    movSeq: mov.seq
+  });
+
+  return { ok: true, diligencia: updatedDilig, mov };
+}
+
+export function gerarCodigoRastreamentoNotificacaoPAF(paf: ProcessoAdministrativoFiscal): string {
+  if (paf.codigoRastreamentoNotificacao) return paf.codigoRastreamentoNotificacao;
+  const ano = paf.anoProcesso || new Date().getFullYear();
+  const seq = String(paf.sequencialNumero || 1).padStart(4, '0');
+  let hash = 2166136261;
+  const seed = `${paf.id || paf.numeroProcessoFisc}-${paf.empresaCnpj}-${paf.numeroAutoInfracao}`;
+  for (let i = 0; i < seed.length; i++) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const suffix = (hash >>> 0).toString(36).toUpperCase().slice(0, 4).padStart(4, '0');
+  return `RDT-CRF-${ano}-${seq}-${suffix}`;
+}
+
+function pixTlv(id: string, val: string): string {
+  const v = val.slice(0, 99);
+  return `${id}${String(v.length).padStart(2, '0')}${v}`;
+}
+
+function crc16Ccitt(payload: string): string {
+  let crc = 0xffff;
+  for (let i = 0; i < payload.length; i++) {
+    crc ^= payload.charCodeAt(i) << 8;
+    for (let j = 0; j < 8; j++) {
+      crc = crc & 0x8000 ? (crc << 1) ^ 0x1021 : crc << 1;
+      crc &= 0xffff;
+    }
+  }
+  return crc.toString(16).toUpperCase().padStart(4, '0');
+}
+
+export function gerarQrCodePixPayloadPAF(
+  paf: ProcessoAdministrativoFiscal,
+  council: Partial<CouncilConfig>
+): string {
+  if (paf.qrCodePixPayload) return paf.qrCodePixPayload;
+  const chavePix = (council.cnpj || '04215984000177').replace(/\D/g, '') || '04215984000177';
+  const nomeRecebedor = normText(council.sigla || 'CRFAM').slice(0, 25) || 'CRFAM';
+  const cidade = normText(council.cidadeSede || 'MANAUS').slice(0, 15) || 'MANAUS';
+  const valor = Number(paf.valorMulta || council.pafValorMulta1 || 880).toFixed(2);
+  const txid = (`PAF${paf.anoProcesso || 2026}${String(paf.sequencialNumero || 1).padStart(4, '0')}`)
+    .replace(/[^A-Z0-9]/gi, '')
+    .slice(0, 25);
+
+  const merchantAccountInfo = pixTlv('00', 'br.gov.bcb.pix') + pixTlv('01', chavePix);
+  const additionalData = pixTlv('05', txid || 'PAFSIGCON');
+  const body =
+    pixTlv('00', '01') +
+    pixTlv('26', merchantAccountInfo) +
+    pixTlv('52', '0000') +
+    pixTlv('53', '986') +
+    pixTlv('54', valor) +
+    pixTlv('58', 'BR') +
+    pixTlv('59', nomeRecebedor) +
+    pixTlv('60', cidade) +
+    pixTlv('62', additionalData) +
+    '6304';
+
+  return body + crc16Ccitt(body);
+}
+

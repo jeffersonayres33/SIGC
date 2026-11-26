@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import QRCode from 'qrcode';
 import {
   X,
   FileText,
@@ -23,46 +24,133 @@ import {
   BadgeAlert,
   Copy,
   Bell,
-  GitBranch
+  GitBranch,
+  Lock,
+  Edit3,
+  RotateCcw,
+  ShieldCheck,
+  QrCode,
+  MessageSquareMore
 } from 'lucide-react';
 import {
   ProcessoAdministrativoFiscal,
-  FasePAF
+  FasePAF,
+  PafModeloBData,
+  UserRole,
+  PafEtapaId,
+  PafDiligenciaSetorDestino
 } from '../../types';
 import { storageService } from '../../services/storageService';
 import { toastService } from '../../services/toastService';
 import {
   FASES_PAF_META,
+  MATRIZ_15_PASSOS_PAF,
+  PAF_ETAPAS_META,
+  PAF_ETAPAS_MAP,
+  PafViewerContext,
   analisarReincidencia5Anos,
   adicionarPecaPaginada,
   addDaysYmd,
   calcularDiasRestantesYmd,
   classificarDefesaPorData,
+  criarDiligenciaRelatorPAF,
+  executarDevolucaoParaAlteracao,
+  gerarCodigoRastreamentoNotificacaoPAF,
+  gerarQrCodePixPayloadPAF,
+  getActiveDiligenciaPaf,
+  getDiligenciaSetorLabel,
+  getEtapaCompletionInfo,
+  getEtapaLockState,
+  getEtapasAnterioresDevolviveis,
   getResumoEmpresaPAF,
+  markEtapaConcluida,
   parseAnyDateToYmd,
   proximoDiaUtilYmd,
   registrarMovimentacaoPAF,
+  resolvePassoAtualPAF,
+  resolveUserPafCompetencias,
+  responderDiligenciaRelatorPAF,
+  canUserReturnPreviousStage,
   toYmd,
   ymdToBr
 } from '../../utils/pafUtils';
 import {
   buildCabecalhoConselho,
-  buildHtmlAnexoIIInstrucao,
+  buildHtmlModeloA,
+  buildHtmlModeloB,
+  buildHtmlModeloC,
+  buildHtmlModeloD,
+  buildHtmlModeloE,
+  buildHtmlModeloF,
+  buildHtmlModeloG,
   buildHtmlNotificacaoMulta,
   escapeHtml,
   printDossieCompletoPaf,
+  printModeloAPaf,
+  printModeloBPaf,
+  printModeloCPaf,
+  printModeloDPaf,
+  printModeloEPaf,
+  printModeloFPaf,
+  printModeloGPaf,
+  printNotificacaoMultaPaf,
   printPecaIndividualPaf
 } from '../../utils/printPafDocumento';
+import { PafAssinaturaBox } from './PafAssinaturaBox';
+
+const PafQrCodeSvg: React.FC<{ payload: string; size?: number }> = ({ payload, size = 112 }) => {
+  const rects = useMemo(() => {
+    try {
+      const qr = QRCode.create(payload, { errorCorrectionLevel: 'M' });
+      const count = qr.modules.size;
+      const items: { x: number; y: number }[] = [];
+      for (let r = 0; r < count; r++) {
+        for (let c = 0; c < count; c++) {
+          if (qr.modules.get(r, c)) {
+            items.push({ x: c, y: r });
+          }
+        }
+      }
+      return { count, items };
+    } catch {
+      return { count: 21, items: [] as { x: number; y: number }[] };
+    }
+  }, [payload]);
+
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox={`-2 -2 ${rects.count + 4} ${rects.count + 4}`}
+      shapeRendering="crispEdges"
+      className="bg-white rounded-lg border border-slate-200 p-1 shrink-0"
+      aria-label="QR Code PIX da Multa PAF"
+    >
+      <rect x={-2} y={-2} width={rects.count + 4} height={rects.count + 4} fill="#ffffff" />
+      {rects.items.map((pt, idx) => (
+        <rect key={idx} x={pt.x} y={pt.y} width={1} height={1} fill="#0f172a" />
+      ))}
+    </svg>
+  );
+};
 
 interface ModalDetalhePafProps {
   paf: ProcessoAdministrativoFiscal | null;
   onClose: () => void;
   onDeleted?: () => void;
+  currentRole?: UserRole;
+  viewerContext?: PafViewerContext;
 }
 
 type ModalTab = 'tramitacao' | 'autos' | 'historico' | 'cadastro';
 
-export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPaf, onClose, onDeleted }) => {
+export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
+  paf: initialPaf,
+  onClose,
+  onDeleted,
+  currentRole,
+  viewerContext = 'INTERNO'
+}) => {
   const [tick, setTick] = useState(0);
   const [activeTab, setActiveTab] = useState<ModalTab>('tramitacao');
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -86,6 +174,27 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
   const cobrancas = useMemo(() => storageService.getCobrancas(), [tick]);
   const allPafs = useMemo(() => storageService.getPafs(), [tick]);
   const funcionarios = useMemo(() => storageService.getFuncionarios(), [tick]);
+  const conselheirosAtivos = useMemo(() => storageService.getConselheirosAtivos(), [tick]);
+  const diretoriaDocs = useMemo(() => storageService.getDiretoriaAtivaForDocs(), [tick]);
+
+  const mandatosUsuario = useMemo(() => {
+    if (!currentUser) return [];
+    return storageService
+      .getMandatosByProfissional(currentUser.id, currentUser.documentoLimpo || currentUser.documento, currentUser.numeroInscricao)
+      .filter(m => storageService.isMandatoVigente(m));
+  }, [currentUser, tick]);
+
+  const userAccess = useMemo(
+    () =>
+      resolveUserPafCompetencias({
+        authUser: currentUser,
+        currentRole,
+        viewerContext,
+        funcionarios,
+        mandatosUsuario
+      }),
+    [currentUser, currentRole, viewerContext, funcionarios, mandatosUsuario]
+  );
 
   const empresa = useMemo(
     () => (paf ? empresas.find(e => e.id === paf.empresaId) : undefined),
@@ -146,25 +255,47 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
   const [defesaDiligencias, setDefesaDiligencias] = useState('');
   const [defesaAnexos, setDefesaAnexos] = useState<{ nome: string; tamanho: number; tipo: string; url?: string }[]>([]);
 
-  // Etapa 3A: Ad Referendum (Diretoria)
+  // Etapa 2: Ficha de Instrução (Modelo B — 7 Quesitos)
+  const [modBQ1, setModBQ1] = useState<'SIM' | 'NAO' | 'NAO_APLICA'>('SIM');
+  const [modBQ2, setModBQ2] = useState<'SIM' | 'NAO'>('SIM');
+  const [modBQ5, setModBQ5] = useState<'SIM' | 'NAO' | 'NAO_APLICA'>('SIM');
+  const [modBQ7, setModBQ7] = useState<'SIM' | 'NAO' | 'PARCIAL'>('NAO');
+  const [modBResumo, setModBResumo] = useState('');
+
+  // Etapa 3A: Ad Referendum (Diretoria — Modelo A)
   const [adRefResultado, setAdRefResultado] = useState<'INDEFERIDO' | 'DEFERIDO'>('INDEFERIDO');
   const [adRefReuniao, setAdRefReuniao] = useState('');
   const [adRefData, setAdRefData] = useState(toYmd(new Date()));
   const [adRefObservacao, setAdRefObservacao] = useState('');
+  const [adRefAssinatura, setAdRefAssinatura] = useState<string | undefined>(undefined);
 
   // Etapa 3B: Jurídico (ANEXO IV)
   const [parecerSugestao, setParecerSugestao] = useState<'INDEFERIMENTO' | 'DEFERIMENTO' | 'DILIGENCIA'>('INDEFERIMENTO');
   const [parecerTexto, setParecerTexto] = useState('');
 
-  // Etapa 4: Diretoria -> Relator & Diligências (ANEXO V/VI)
+  // Etapa 4: Diretoria -> Relator & Diligências (Modelo C)
+  const [relatorId, setRelatorId] = useState('');
   const [relatorNome, setRelatorNome] = useState('');
   const [diligenciasTexto, setDiligenciasTexto] = useState('');
+  const [despachoDiretoriaTexto, setDespachoDiretoriaTexto] = useState('');
+  const [modeloCAssinatura, setModeloCAssinatura] = useState<string | undefined>(undefined);
 
-  // Etapa 5: Plenária (ANEXO IX / VIII)
+  // Etapa 5: Plenária (Modelo D & Modelo E)
   const [plenariaReuniao, setPlenariaReuniao] = useState('');
+  const [plenariaTipoReuniao, setPlenariaTipoReuniao] = useState<'ORDINARIA' | 'EXTRAORDINARIA'>('ORDINARIA');
   const [plenariaData, setPlenariaData] = useState(toYmd(new Date()));
   const [plenariaResultado, setPlenariaResultado] = useState<'INDEFERIDO' | 'DEFERIDO'>('INDEFERIDO');
+  const [plenariaTipoVotacao, setPlenariaTipoVotacao] = useState<'UNANIMIDADE' | 'MAIORIA'>('UNANIMIDADE');
+  const [plenariaPlacar, setPlenariaPlacar] = useState('');
+  const [declaracaoNaoImpedimento, setDeclaracaoNaoImpedimento] = useState(false);
+  const [motivoDeferimento, setMotivoDeferimento] = useState('');
   const [votoRelatorTexto, setVotoRelatorTexto] = useState('');
+  const [modeloDAssinatura, setModeloDAssinatura] = useState<string | undefined>(undefined);
+  const [modeloEPresAssinatura, setModeloEPresAssinatura] = useState<string | undefined>(undefined);
+  const [modeloESecAssinatura, setModeloESecAssinatura] = useState<string | undefined>(undefined);
+  const [suspensoArt32, setSuspensoArt32] = useState(false);
+  const [suspensaoMotivo, setSuspensaoMotivo] = useState('');
+  const [art32Assinatura, setArt32Assinatura] = useState<string | undefined>(undefined);
 
   // Etapa 6: Auto de Multa & Notificação
   const [valorMultaEdit, setValorMultaEdit] = useState<string>('');
@@ -178,14 +309,35 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
   const [arDataPostagem, setArDataPostagem] = useState(toYmd(new Date()));
   const [arDataJuntada, setArDataJuntada] = useState(toYmd(new Date()));
 
-  // Etapa 8: Recurso CFF / Confissão / Sem Recurso
+  // Etapa 8: Recurso CFF / Confissão / Sem Recurso (Modelo F / G)
   const [cffModo, setCffModo] = useState<'RECURSO' | 'CONFISSAO' | 'SEM_RECURSO'>('SEM_RECURSO');
   const [cffProtocolo, setCffProtocolo] = useState('');
   const [cffDataProtocolo, setCffDataProtocolo] = useState(toYmd(new Date()));
   const [cffPorteValor, setCffPorteValor] = useState<string>(String(council.pafValorPorteRemessaCff ?? 93.80));
   const [cffPortePago, setCffPortePago] = useState(true);
   const [cffDataRemessa, setCffDataRemessa] = useState(toYmd(new Date()));
+  const [cffOficioRemessa, setCffOficioRemessa] = useState('');
   const [cffResultadoJulgamento, setCffResultadoJulgamento] = useState<'PROCEDENTE' | 'IMPROCEDENTE'>('IMPROCEDENTE');
+
+  // Devolução para setor anterior & Edição inline de etapas concluídas
+  const [showDevolucaoPanel, setShowDevolucaoPanel] = useState(false);
+  const [devolucaoAlvo, setDevolucaoAlvo] = useState<PafEtapaId | ''>('');
+  const [devolucaoMotivo, setDevolucaoMotivo] = useState('');
+  const [editingEtapaId, setEditingEtapaId] = useState<PafEtapaId | null>(null);
+  const [editDraft, setEditDraft] = useState<Record<string, any>>({});
+
+  // Diligência Digital em Loop Fechado (Relator <-> Setores)
+  const [showDiligenciaRelatorBox, setShowDiligenciaRelatorBox] = useState(false);
+  const [diligenciaSetorDest, setDiligenciaSetorDest] = useState<PafDiligenciaSetorDestino>('FISCALIZACAO');
+  const [diligenciaQuestionamento, setDiligenciaQuestionamento] = useState('');
+  const [dilRespostaTexto, setDilRespostaTexto] = useState('');
+  const [dilRespostaAnexos, setDilRespostaAnexos] = useState<{ nome: string; tamanho: number; tipo: string; url?: string }[]>([]);
+
+  // Etapa 6: Dívida Ativa / Modelo G Interativo (Jurídico — 120d CDA)
+  const [cdaNumeroEdit, setCdaNumeroEdit] = useState('');
+  const [cdaDataEdit, setCdaDataEdit] = useState(toYmd(new Date()));
+  const [acaoExecucaoEdit, setAcaoExecucaoEdit] = useState('');
+  const [cdaObsJuridicoEdit, setCdaObsJuridicoEdit] = useState('');
 
   // Sync defaults when PAF changes
   useEffect(() => {
@@ -201,11 +353,104 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
     );
     setDefesaRtNome(paf.rtNome || '');
     setDefesaRtInscricao(paf.rtInscricao || '');
+    setRelatorId(paf.conselheiroRelatorId || '');
+    setRelatorNome(paf.conselheiroRelatorNome || '');
+    setVotoRelatorTexto(paf.modeloD?.votoFundamentacao || paf.votoRelatorTexto || '');
+    setDeclaracaoNaoImpedimento(Boolean(paf.modeloD?.declaracaoNaoImpedimento));
+    setMotivoDeferimento(paf.modeloD?.motivoDeferimento || '');
+    if (paf.modeloD?.votoConclusao) {
+      setPlenariaResultado(paf.modeloD.votoConclusao);
+    }
+    setModBQ1(paf.modeloB?.quesito1EstabelecimentoRegular || 'SIM');
+    setModBQ2(paf.modeloB?.quesito2Prazo5DiasRespeitado || 'SIM');
+    setModBQ5(paf.modeloB?.quesito5RepresentatividadeComprovada || 'SIM');
+    setModBQ7(paf.modeloB?.quesito7FatoRegularizadoPosteriormente || 'NAO');
+    setModBResumo(paf.modeloB?.resumoInstrucao || '');
+
+    // Pré-preenche se devolvido ou já existente
+    setDefesaProtocoloNumero(paf.defesaProtocoloNumero || '');
+    setDefesaDataProtocolo(paf.defesaDataProtocolo || toYmd(new Date()));
+    setDefesaRepresentante(paf.defesaRepresentanteLegal || '');
+    setDefesaProcuracao(Boolean(paf.defesaProcuracaoAnexada));
+    setDefesaMotivos(paf.defesaMotivosFatoDireito || '');
+    setDefesaDiligencias(paf.defesaPedidoDiligencias || '');
+    setAdRefObservacao(paf.modeloA?.observacoes || '');
+    setAdRefReuniao(paf.modeloA?.homologacaoPlenariaReuniao || '');
+    if (paf.modeloA?.dataAdReferendum) setAdRefData(paf.modeloA.dataAdReferendum);
+    setAdRefAssinatura(paf.modeloA?.assinaturaDataUrl);
+    setParecerTexto(paf.parecerJuridicoTexto || '');
+    if (
+      paf.parecerJuridicoSugestao === 'INDEFERIMENTO' ||
+      paf.parecerJuridicoSugestao === 'DEFERIMENTO' ||
+      paf.parecerJuridicoSugestao === 'DILIGENCIA'
+    ) {
+      setParecerSugestao(paf.parecerJuridicoSugestao);
+    }
+    setDespachoDiretoriaTexto(paf.modeloC?.despachoDiretoriaTexto || '');
+    setDiligenciasTexto(paf.diligenciasDeterminadas || '');
+    setModeloCAssinatura(paf.modeloC?.assinaturaDataUrl);
+    setModeloDAssinatura(paf.modeloD?.assinaturaDataUrl);
+    setModeloEPresAssinatura(paf.modeloE?.assinaturaPresidenteDataUrl || council.assinaturaPresidenteUrl || undefined);
+    setModeloESecAssinatura(paf.modeloE?.assinaturaSecretarioDataUrl || council.assinaturaSecretarioGeralUrl || undefined);
+    setArt32Assinatura(paf.suspensaoDiretoriaArt32?.assinaturaDataUrl);
+    setPlenariaReuniao(paf.modeloE?.numeroReuniaoPlenaria || '');
+    setPlenariaPlacar(paf.modeloE?.placarVotacao || '');
+    setArNumero(paf.arNumeroRegistro || '');
+    if (paf.arDataPostagem) setArDataPostagem(paf.arDataPostagem);
+    if (paf.arDataJuntada) setArDataJuntada(paf.arDataJuntada);
+    setEditingEtapaId(null);
+    setShowDevolucaoPanel(false);
+    setShowDiligenciaRelatorBox(false);
+    setDiligenciaQuestionamento('');
+    setDilRespostaTexto('');
+    setDilRespostaAnexos([]);
+    setCdaNumeroEdit(paf.modeloG?.cdaNumero || cobrancaVinculada?.numeroCDA || '');
+    setCdaDataEdit(paf.modeloG?.dataInscricaoDividaAtiva || cobrancaVinculada?.dataCDA || toYmd(new Date()));
+    setAcaoExecucaoEdit(paf.modeloG?.acaoExecucaoNumero || cobrancaVinculada?.numeroProcessoJudicial || '');
+    setCdaObsJuridicoEdit(paf.modeloG?.observacoesJuridico || '');
   }, [paf?.id, paf?.faseAtual]);
 
   if (!paf) return null;
 
   const meta = FASES_PAF_META[paf.faseAtual];
+
+  const lockDefesa = getEtapaLockState(paf, 'ETAPA_DEFESA', userAccess, currentUser);
+  const lockInstrucao = getEtapaLockState(paf, 'ETAPA_INSTRUCAO', userAccess, currentUser);
+  const lockAdRef = getEtapaLockState(paf, 'ETAPA_AD_REFERENDUM', userAccess, currentUser);
+  const lockJuridico = getEtapaLockState(paf, 'ETAPA_PARECER_JURIDICO', userAccess, currentUser);
+  const lockDirRelator = getEtapaLockState(paf, 'ETAPA_DIRETORIA_RELATOR', userAccess, currentUser);
+  const lockVotoRelator = getEtapaLockState(paf, 'ETAPA_VOTO_RELATOR', userAccess, currentUser);
+  const lockDiligencia = getEtapaLockState(paf, 'ETAPA_DILIGENCIA_SETORIAL', userAccess, currentUser);
+  const lockPlenaria = getEtapaLockState(paf, 'ETAPA_PLENARIA', userAccess, currentUser);
+  const lockMulta = getEtapaLockState(paf, 'ETAPA_NOTIFICACAO_MULTA', userAccess, currentUser);
+  const lockAr = getEtapaLockState(paf, 'ETAPA_JUNTADA_AR', userAccess, currentUser);
+  const lockPosAr = getEtapaLockState(paf, 'ETAPA_POS_AR_CFF', userAccess, currentUser);
+  const lockResCff = getEtapaLockState(paf, 'ETAPA_RESULTADO_CFF', userAccess, currentUser);
+  const lockTesouraria = getEtapaLockState(paf, 'ETAPA_TESOURARIA', userAccess, currentUser);
+  const lockDividaAtiva = getEtapaLockState(paf, 'ETAPA_DIVIDA_ATIVA', userAccess, currentUser);
+
+  const activeDiligencia = getActiveDiligenciaPaf(paf);
+  const lastAnsweredDiligencia = (paf.diligenciasRelator || []).find(d => d.status === 'RESPONDIDA_DEVOLVIDA');
+
+  const canConfirmarCiencia =
+    userAccess.isFullAdminOverride ||
+    userAccess.competencias.includes('FISCALIZACAO') ||
+    userAccess.competencias.includes('SECRETARIA_PLENARIO');
+
+  const canQuickForward =
+    viewerContext === 'INTERNO' &&
+    (userAccess.isFullAdminOverride ||
+      userAccess.competencias.includes('FISCALIZACAO') ||
+      (paf.faseAtual === 'AGUARDANDO_PARECER_JURIDICO' && userAccess.competencias.includes('JURIDICO')));
+
+  const canReturnPrev = canUserReturnPreviousStage(paf, userAccess, currentUser);
+  const etapasDevolviveis = canReturnPrev ? getEtapasAnterioresDevolviveis(paf) : [];
+
+  const denyEtapaAction = (etapaId: PafEtapaId) => {
+    const etapaMeta = PAF_ETAPAS_MAP[etapaId];
+    const msg = `Ação exclusiva do setor: ${etapaMeta.setorResponsavelLabel}. Você possui acesso somente leitura nesta etapa.`;
+    toastService.error('Competência Restrita', msg);
+  };
 
   const clonePaf = (): ProcessoAdministrativoFiscal => ({
     ...paf,
@@ -250,22 +495,31 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
   };
 
   const handleConfirmarCienciaDefesaOnline = () => {
+    if (!canConfirmarCiencia) {
+      toastService.error('Competência Restrita', 'Apenas Fiscalização ou Secretaria do Plenário pode confirmar ciência.');
+      return;
+    }
     const clone = clonePaf();
     clone.defesaPendenteAcao = false;
     clone.novoAutoPendenteAcao = false;
     registrarMovimentacaoPAF(clone, {
-      setorOrigem: 'Setor de Fiscalização / Atendimento',
+      setorOrigem: userAccess.setorLabel,
       setorDestino: meta.setorResponsavel,
       faseNova: clone.faseAtual,
       situacao: 'DEFESA ONLINE RECEBIDA E ANALISADA',
       descricao: `Funcionário ${usuarioNome} confirmou ciência/recebimento da Defesa Administrativa online (Prot. ${clone.defesaProtocoloNumero || 'N/I'}).`,
-      usuario: usuarioNome
+      usuario: usuarioNome,
+      tipoMovimento: 'CIENCIA'
     });
     storageService.savePaf(clone);
     toastService.success('Ciência Confirmada!', 'O alerta visual amarelo deste PAF foi concluído.');
   };
 
   const handleConfirmarCienciaNovoAuto = () => {
+    if (!canConfirmarCiencia) {
+      toastService.error('Competência Restrita', 'Apenas Fiscalização ou Secretaria do Plenário pode confirmar ciência.');
+      return;
+    }
     const clone = clonePaf();
     clone.novoAutoPendenteAcao = false;
     registrarMovimentacaoPAF(clone, {
@@ -274,13 +528,18 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
       faseNova: clone.faseAtual,
       situacao: 'NOVO AUTO CONFERIDO PELO SETOR',
       descricao: `Funcionário ${usuarioNome} confirmou ciência/conferência do novo PAF instaurado a partir do Auto de Infração ${clone.numeroAutoInfracao} (Termo ${clone.numeroTermo}).`,
-      usuario: usuarioNome
+      usuario: usuarioNome,
+      tipoMovimento: 'CIENCIA'
     });
     storageService.savePaf(clone);
     toastService.success('Conferência Registrada!', 'O alerta visual azul deste novo PAF foi concluído.');
   };
 
   const handleRegistrarDefesaAnexoI = () => {
+    if (!lockDefesa.canActNow) {
+      denyEtapaAction('ETAPA_DEFESA');
+      return;
+    }
     if (!defesaMotivos.trim()) {
       toastService.warning('Campo Obrigatório', 'Informe os motivos de fato e de direito apresentados na defesa.');
       return;
@@ -326,13 +585,25 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
       anexosArquivos: defesaAnexos
     });
 
-    registrarMovimentacaoPAF(clone, {
-      setorOrigem: 'Protocolo / Autuado',
+    const mov = registrarMovimentacaoPAF(clone, {
+      setorOrigem: userAccess.setorLabel,
       setorDestino: 'Setor de Fiscalização (Instrução)',
       faseNova: 'AGUARDANDO_INSTRUCAO',
       situacao: `DEFESA ${classif}`,
       descricao: `Defesa ANEXO I registrada (Prot. ${protNum} em ${ymdToBr(defesaDataProtocolo)}), classificada como ${classif}. Prazo de instrução (${clone.isInterior ? '30d Interior' : '15d Capital'}) até ${ymdToBr(clone.dataLimiteInstrucao)}.`,
-      usuario: usuarioNome
+      usuario: usuarioNome,
+      etapaId: 'ETAPA_DEFESA',
+      tipoMovimento: 'AVANCO'
+    });
+
+    markEtapaConcluida(clone, {
+      etapaId: 'ETAPA_DEFESA',
+      usuario: usuarioNome,
+      setorOrigem: userAccess.setorLabel,
+      encaminhadoParaSetor: 'Setor de Fiscalização (Instrução — Modelo B)',
+      encaminhadoParaCompetencia: 'FISCALIZACAO',
+      faseDestino: 'AGUARDANDO_INSTRUCAO',
+      movSeq: mov.seq
     });
 
     storageService.savePaf(clone);
@@ -340,6 +611,10 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
   };
 
   const handleEncerrarSemDefesa = () => {
+    if (!lockDefesa.canActNow) {
+      denyEtapaAction('ETAPA_DEFESA');
+      return;
+    }
     const clone = clonePaf();
     clone.classificacaoDefesa = 'SEM_DEFESA';
     clone.justificativaDefesa = 'SEM JUSTIFICATIVA';
@@ -354,20 +629,151 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
       setorResponsavel: 'Setor de Fiscalização'
     });
 
-    registrarMovimentacaoPAF(clone, {
-      setorOrigem: 'Fiscalização / Protocolo',
+    const mov = registrarMovimentacaoPAF(clone, {
+      setorOrigem: userAccess.setorLabel,
       setorDestino: 'Setor de Fiscalização (Instrução)',
       faseNova: 'AGUARDANDO_INSTRUCAO',
       situacao: 'SEM DEFESA (SEM JUSTIFICATIVA)',
       descricao: `Prazo de 5 dias encerrado sem manifestação da empresa autuada. Apto à instrução para Homologação "Ad Referendum".`,
-      usuario: usuarioNome
+      usuario: usuarioNome,
+      etapaId: 'ETAPA_DEFESA',
+      tipoMovimento: 'AVANCO'
+    });
+
+    markEtapaConcluida(clone, {
+      etapaId: 'ETAPA_DEFESA',
+      usuario: usuarioNome,
+      setorOrigem: userAccess.setorLabel,
+      encaminhadoParaSetor: 'Setor de Fiscalização (Instrução — Modelo B)',
+      encaminhadoParaCompetencia: 'FISCALIZACAO',
+      faseDestino: 'AGUARDANDO_INSTRUCAO',
+      movSeq: mov.seq
     });
 
     storageService.savePaf(clone);
     toastService.info('Prazo Encerrado Sem Defesa', 'PAF avançado para Instrução Digital.');
   };
 
+  const handleEncaminharRapido = (destino: 'DIRETORIA_AD_REF' | 'DIRETORIA_RELATOR' | 'PLENARIO') => {
+    if (!canQuickForward) {
+      toastService.error('Competência Restrita', 'Você não possui permissão para encaminhamento rápido nesta fase do PAF.');
+      return;
+    }
+    const clone = clonePaf();
+    clone.defesaPendenteAcao = false;
+    clone.novoAutoPendenteAcao = false;
+    const dataHojeYmd = toYmd(new Date());
+
+    const etapaAtualOrigem: PafEtapaId | undefined =
+      paf.faseAtual === 'AGUARDANDO_INSTRUCAO'
+        ? 'ETAPA_INSTRUCAO'
+        : paf.faseAtual === 'AGUARDANDO_PARECER_JURIDICO'
+        ? 'ETAPA_PARECER_JURIDICO'
+        : paf.faseAtual === 'PRAZO_DEFESA'
+        ? 'ETAPA_DEFESA'
+        : undefined;
+
+    if (destino === 'DIRETORIA_AD_REF') {
+      clone.passoAtual = 4;
+      clone.modeloC = {
+        ...(clone.modeloC || {}),
+        dataEnvioFiscalizacao: dataHojeYmd,
+        usuarioEnvioFiscalizacao: usuarioNome,
+        motivoEnvio: 'HOMOLOGACAO',
+        resumoFiscalizacao: `Encaminhado à Diretoria para Homologação Ad Referendum (Modelo A).`
+      };
+      const mov = registrarMovimentacaoPAF(clone, {
+        setorOrigem: userAccess.setorLabel,
+        setorDestino: 'Diretoria (Portal Diretoria — Ad Referendum)',
+        faseNova: 'AGUARDANDO_AD_REFERENDUM',
+        situacao: 'ENCAMINHADO À DIRETORIA',
+        descricao: `PAF encaminhado à Diretoria por ${usuarioNome} para apreciação Ad Referendum.`,
+        usuario: usuarioNome,
+        etapaId: etapaAtualOrigem,
+        tipoMovimento: 'AVANCO'
+      });
+      if (etapaAtualOrigem) {
+        markEtapaConcluida(clone, {
+          etapaId: etapaAtualOrigem,
+          usuario: usuarioNome,
+          setorOrigem: userAccess.setorLabel,
+          encaminhadoParaSetor: 'Diretoria Executiva (Ad Referendum — Modelo A)',
+          encaminhadoParaCompetencia: 'DIRETORIA',
+          faseDestino: 'AGUARDANDO_AD_REFERENDUM',
+          movSeq: mov.seq
+        });
+      }
+      storageService.savePaf(clone);
+      toastService.success('Encaminhado à Diretoria!', 'Disponível na fila da Diretoria para Homologação Ad Referendum.');
+      return;
+    }
+
+    if (destino === 'DIRETORIA_RELATOR') {
+      clone.passoAtual = 5;
+      clone.modeloC = {
+        ...(clone.modeloC || {}),
+        dataEnvioFiscalizacao: dataHojeYmd,
+        usuarioEnvioFiscalizacao: usuarioNome,
+        motivoEnvio: 'DESIGNACAO_RELATOR',
+        resumoFiscalizacao: `Encaminhado à Diretoria (Modelo C) para designação de Conselheiro Relator.`
+      };
+      const mov = registrarMovimentacaoPAF(clone, {
+        setorOrigem: userAccess.setorLabel,
+        setorDestino: 'Diretoria (Portal Diretoria — Designar Relator)',
+        faseNova: 'AGUARDANDO_RELATOR_DIRETORIA',
+        situacao: 'ENCAMINHADO À DIRETORIA (MODELO C)',
+        descricao: `PAF encaminhado à Diretoria por ${usuarioNome} para designação de Conselheiro Relator.`,
+        usuario: usuarioNome,
+        etapaId: etapaAtualOrigem,
+        tipoMovimento: 'AVANCO'
+      });
+      if (etapaAtualOrigem) {
+        markEtapaConcluida(clone, {
+          etapaId: etapaAtualOrigem,
+          usuario: usuarioNome,
+          setorOrigem: userAccess.setorLabel,
+          encaminhadoParaSetor: 'Diretoria Executiva (Designação de Relator — Modelo C)',
+          encaminhadoParaCompetencia: 'DIRETORIA',
+          faseDestino: 'AGUARDANDO_RELATOR_DIRETORIA',
+          movSeq: mov.seq
+        });
+      }
+      storageService.savePaf(clone);
+      toastService.success('Encaminhado à Diretoria!', 'Disponível no Portal da Diretoria para designação de Relator (Modelo C).');
+      return;
+    }
+
+    clone.passoAtual = 6;
+    const mov = registrarMovimentacaoPAF(clone, {
+      setorOrigem: userAccess.setorLabel,
+      setorDestino: 'Plenário (Conselheiros)',
+      faseNova: 'AGUARDANDO_PLENARIA',
+      situacao: 'ENCAMINHADO AO PLENÁRIO',
+      descricao: `PAF colocado em pauta do Plenário por ${usuarioNome}.`,
+      usuario: usuarioNome,
+      etapaId: etapaAtualOrigem,
+      tipoMovimento: 'AVANCO'
+    });
+    if (etapaAtualOrigem) {
+      markEtapaConcluida(clone, {
+        etapaId: etapaAtualOrigem,
+        usuario: usuarioNome,
+        setorOrigem: userAccess.setorLabel,
+        encaminhadoParaSetor: 'Plenário (Conselheiros / Secretaria)',
+        encaminhadoParaCompetencia: 'SECRETARIA_PLENARIO',
+        faseDestino: 'AGUARDANDO_PLENARIA',
+        movSeq: mov.seq
+      });
+    }
+    storageService.savePaf(clone);
+    toastService.success('Encaminhado ao Plenário!', 'Disponível no Portal do Conselheiro e em Pauta & Julgamento do Plenário.');
+  };
+
   const handleConcluirInstrucaoAnexoII = () => {
+    if (!lockInstrucao.canActNow) {
+      denyEtapaAction('ETAPA_INSTRUCAO');
+      return;
+    }
     if (!reincidencia) return;
     const clone = clonePaf();
     const isSemOuIntempestiva =
@@ -377,12 +783,38 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
 
     const proximaFase: FasePAF = isSemOuIntempestiva
       ? 'AGUARDANDO_AD_REFERENDUM'
-      : 'AGUARDANDO_PARECER_JURIDICO';
+      : 'AGUARDANDO_RELATOR_DIRETORIA';
 
     const destinoLabel = isSemOuIntempestiva
-      ? 'À Diretoria — Para Homologação "Ad Referendum" (Sem Defesa / Defesa Intempestiva - Seção 7.6 POP 002)'
-      : 'Ao Setor Jurídico — Para Análise e Emissão de Parecer Jurídico (Defesa Tempestiva - Seção 7.7 POP 002)';
+      ? 'À Diretoria — Para Homologação "Ad Referendum" (Modelo A — Sem Defesa / Defesa Intempestiva)'
+      : 'À Diretoria — Para Despacho (Modelo C) e Designação Direta de Conselheiro Relator (Rito 2 — Defesa Tempestiva)';
 
+    const natUpper = (clone.naturezaInfracao || '').toUpperCase();
+    const modeloBData: PafModeloBData = {
+      ...(clone.modeloB || {}),
+      autuacaoArt24SemRt: natUpper.includes('SEM RT') || natUpper.includes('SEM RESPONS'),
+      autuacaoArt24SemRegistro: natUpper.includes('ILEGAL') || natUpper.includes('INSCRI'),
+      autuacaoArt24AusenciaRt: natUpper.includes('AUSEN') || natUpper.includes('SUBSTIT') || natUpper.includes('CHI'),
+      quesito1EstabelecimentoRegular: modBQ1,
+      quesito2Prazo5DiasRespeitado: modBQ2,
+      quesito3DefesaApresentada: clone.classificacaoDefesa === 'SEM_DEFESA' ? 'NAO' : 'SIM',
+      quesito4DefesaTempestiva:
+        clone.classificacaoDefesa === 'TEMPESTIVA'
+          ? 'TEMPESTIVA'
+          : clone.classificacaoDefesa === 'INTEMPESTIVA'
+          ? 'INTEMPESTIVA'
+          : 'SEM_DEFESA',
+      quesito5RepresentatividadeComprovada: modBQ5,
+      quesito6ReincidenciaApurada: reincidencia.reincidenciaVerificada,
+      quesito7FatoRegularizadoPosteriormente: modBQ7,
+      resumoInstrucao: modBResumo.trim() || undefined,
+      destinoEncaminhamento: isSemOuIntempestiva ? 'AD_REFERENDUM_DIRETORIA' : 'DIRETORIA_RELATOR',
+      emitidoPor: usuarioNome,
+      emitidoEm: toYmd(new Date())
+    };
+
+    clone.modeloB = modeloBData;
+    clone.passoAtual = isSemOuIntempestiva ? 4 : 5;
     clone.dataInstrucao = new Date().toLocaleString('pt-BR');
     clone.instruidoPor = usuarioNome;
     clone.reincidenciaVerificada = reincidencia.reincidenciaVerificada;
@@ -392,12 +824,24 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
     clone.defesaPendenteAcao = false;
     clone.novoAutoPendenteAcao = false;
 
-    // Folha ANEXO II (Instrução)
+    if (!isSemOuIntempestiva) {
+      clone.modeloC = {
+        ...(clone.modeloC || {}),
+        dataEnvioFiscalizacao: toYmd(new Date()),
+        usuarioEnvioFiscalizacao: usuarioNome,
+        motivoEnvio: 'DESIGNACAO_RELATOR',
+        resumoFiscalizacao:
+          modBResumo.trim() ||
+          `Rito 2 — Defesa Tempestiva instruída via Modelo B e encaminhada diretamente à Diretoria para designação de Conselheiro Relator.`
+      };
+    }
+
+    // Modelo B — Ficha de Instrução
     adicionarPecaPaginada(clone, {
-      codigoAnexo: 'ANEXO II',
-      titulo: `ANEXO II — Folha de Instrução Digital (${isSemOuIntempestiva ? 'Via Ad Referendum' : 'Via Jurídico'})`,
+      codigoAnexo: 'MODELO B',
+      titulo: `MODELO B — Ficha de Instrução do Processo (${isSemOuIntempestiva ? 'Rito 1: Ad Referendum' : 'Rito 2: Direto ao Relator'})`,
       conteudoResumo: `Instrução concluída em ${clone.dataInstrucao}. Reincidência 5 anos: ${reincidencia.reincidenciaVerificada ? `${reincidencia.quantidadeMultas5Anos} multa(s) - ${reincidencia.grauMulta}ª Multa` : 'Primário (1ª Multa)'}. Encaminhamento: ${destinoLabel}.`,
-      conteudoCompletoHtml: buildHtmlAnexoIIInstrucao(clone, council, reincidencia, destinoLabel),
+      conteudoCompletoHtml: buildHtmlModeloB(clone, council, reincidencia),
       assinadoPor: usuarioNome,
       setorResponsavel: 'Setor de Fiscalização'
     });
@@ -413,82 +857,142 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
       setorResponsavel: 'Setor de Fiscalização'
     });
 
-    registrarMovimentacaoPAF(clone, {
+    const setorDest = isSemOuIntempestiva
+      ? 'Diretoria Executiva (Ad Referendum — Modelo A)'
+      : 'Diretoria Executiva (Designação de Relator — Modelo C)';
+    const mov = registrarMovimentacaoPAF(clone, {
       setorOrigem: 'Setor de Fiscalização',
-      setorDestino: isSemOuIntempestiva ? 'Diretoria / Secretaria (Ad Referendum)' : 'Setor Jurídico',
+      setorDestino: setorDest,
       faseNova: proximaFase,
-      situacao: isSemOuIntempestiva ? 'AGUARDANDO AD REFERENDUM' : 'AGUARDANDO PARECER JURÍDICO',
-      descricao: `Instrução Digital (ANEXO II) e Certidão de Reincidência juntadas aos autos. ${destinoLabel}`,
-      usuario: usuarioNome
+      situacao: isSemOuIntempestiva ? 'AGUARDANDO AD REFERENDUM (MOD. A)' : 'AGUARDANDO RELATOR (DIRETORIA — MOD. C)',
+      descricao: `Ficha de Instrução (MODELO B) e Certidão de Reincidência juntadas aos autos. ${destinoLabel}`,
+      usuario: usuarioNome,
+      etapaId: 'ETAPA_INSTRUCAO',
+      tipoMovimento: 'AVANCO'
+    });
+
+    markEtapaConcluida(clone, {
+      etapaId: 'ETAPA_INSTRUCAO',
+      usuario: usuarioNome,
+      setorOrigem: 'Setor de Fiscalização (DEFIS)',
+      encaminhadoParaSetor: setorDest,
+      encaminhadoParaCompetencia: 'DIRETORIA',
+      faseDestino: proximaFase,
+      movSeq: mov.seq
     });
 
     storageService.savePaf(clone);
-    toastService.success('Instrução Digital Concluída!', `Autos encaminhados para ${isSemOuIntempestiva ? 'Diretoria (Ad Referendum)' : 'Setor Jurídico'}.`);
+    toastService.success(
+      'Instrução Digital Concluída!',
+      `Modelo B juntado e autos encaminhados à Diretoria (${isSemOuIntempestiva ? 'Ad Referendum — Mod. A' : 'Designação Direta de Relator — Mod. C'}).`
+    );
   };
 
   const handleHomologarAdReferendum = () => {
+    if (!lockAdRef.canActNow) {
+      denyEtapaAction('ETAPA_AD_REFERENDUM');
+      return;
+    }
+    if (!adRefAssinatura) {
+      toastService.warning('Assinatura Obrigatória', 'Capture a assinatura digital da Diretoria antes de concluir o Modelo A (Ad Referendum).');
+      return;
+    }
     const clone = clonePaf();
     clone.tipoDecisao = 'AD_REFERENDUM';
     clone.resultadoJulgamento = adRefResultado;
     clone.dataPlenaria = ymdToBr(adRefData);
-    clone.numeroReuniaoPlenaria = adRefReuniao.trim() || `REU-DIR-${new Date().getFullYear()}`;
+    clone.numeroReuniaoPlenaria = adRefReuniao.trim() || `DIR-ADREF-${new Date().getFullYear()}`;
     clone.defesaPendenteAcao = false;
     clone.novoAutoPendenteAcao = false;
+
+    const presidenteDoc = diretoriaDocs.presidente || council.presidente || usuarioNome || 'Presidência CRF';
+    const nowStr = new Date().toLocaleString('pt-BR');
+    clone.modeloA = {
+      situacaoTipo: clone.classificacaoDefesa === 'INTEMPESTIVA' ? 'DEFESA_INTEMPESTIVA' : 'SEM_DEFESA',
+      valorMultaMinimo: clone.valorMulta ?? council.pafValorMulta1 ?? 880,
+      valorMultaMultiplicador: clone.grauMulta ?? 1,
+      presidenteNome: presidenteDoc,
+      dataAdReferendum: adRefData,
+      homologacaoPlenariaReuniao: adRefReuniao.trim() || undefined,
+      homologacaoPlenariaData: undefined,
+      cienciaPlenarioPendente: true,
+      despachoFinalDestino: adRefResultado === 'DEFERIDO' ? 'ARQUIVADO' : 'NOTIFICACAO_MULTA',
+      observacoes: adRefObservacao.trim() || undefined,
+      emitidoPor: usuarioNome,
+      emitidoEm: toYmd(new Date()),
+      assinaturaDataUrl: adRefAssinatura,
+      assinadoPor: usuarioNome,
+      assinadoEm: nowStr
+    };
 
     if (adRefResultado === 'DEFERIDO') {
       clone.justificativaDefesa = 'ACATADA';
       clone.dataArquivamento = new Date().toLocaleDateString('pt-BR');
-      clone.motivoArquivamento = `Deferido via Homologação Ad Referendum (${clone.numeroReuniaoPlenaria}).`;
+      clone.motivoArquivamento = `Deferido via Homologação Ad Referendum (${clone.numeroReuniaoPlenaria}). Pendente apenas Simples Ciência do Plenário.`;
       clone.statusGeral = 'ARQUIVADO';
+      clone.passoAtual = 15;
     } else {
       clone.justificativaDefesa = clone.classificacaoDefesa === 'INTEMPESTIVA' ? 'INTEMPESTIVA' : 'SEM JUSTIFICATIVA';
       clone.dataRetornoFiscalizacao = new Date().toLocaleDateString('pt-BR');
       clone.prazoNotificacaoMultaLimite = proximoDiaUtilYmd(
         addDaysYmd(toYmd(new Date()), Number(council.pafPrazoNotificacaoMultaDias ?? 15))
       );
+      clone.passoAtual = 8;
     }
 
     adicionarPecaPaginada(clone, {
-      codigoAnexo: 'ANEXO III / VII',
-      titulo: `ANEXO III & ANEXO VII — Homologação "Ad Referendum" (${adRefResultado})`,
-      conteudoResumo: `Decisão "Ad Referendum" da Diretoria e ciência da Plenária (${clone.numeroReuniaoPlenaria} em ${clone.dataPlenaria}): ${adRefResultado}. ${adRefObservacao || ''}`,
-      assinadoPor: `${council.presidente || 'Diretoria'} (Lançado por ${usuarioNome})`,
-      setorResponsavel: 'Diretoria / Plenária'
+      codigoAnexo: 'MODELO A',
+      titulo: `MODELO A — Homologação "Ad Referendum" com Certidão (${adRefResultado})`,
+      conteudoResumo: `Decisão "Ad Referendum" da Diretoria assinada digitalmente por ${usuarioNome} em ${clone.dataPlenaria}: ${adRefResultado}. Fiscalização liberada imediatamente; Simples Ciência pendente na próxima Ata do Plenário. ${adRefObservacao || ''}`,
+      conteudoCompletoHtml: buildHtmlModeloA(clone, council, diretoriaDocs),
+      assinadoPor: `${usuarioNome}`,
+      setorResponsavel: 'Diretoria Executiva'
     });
 
-    if (adRefResultado === 'DEFERIDO') {
-      registrarMovimentacaoPAF(clone, {
-        setorOrigem: 'Diretoria / Plenária',
-        setorDestino: 'Arquivo Digital (PAF)',
-        faseNova: 'ARQUIVADO_DEFERIDO',
-        situacao: 'ARQUIVADO — DEFERIDO AD REFERENDUM',
-        descricao: `Auto de Infração anulado/deferido em Homologação Ad Referendum (${clone.numeroReuniaoPlenaria}).`,
-        usuario: usuarioNome
-      });
-    } else {
-      adicionarPecaPaginada(clone, {
-        codigoAnexo: 'ANEXO VIII',
-        titulo: 'ANEXO VIII — Guia de Devolução à Fiscalização (Aplicação de Penalidade)',
-        conteudoResumo: `Processo devolvido à Fiscalização para emissão do Auto de Multa e Notificação no prazo máximo de ${council.pafPrazoNotificacaoMultaDias ?? 15} dias (até ${ymdToBr(clone.prazoNotificacaoMultaLimite)}).`,
-        assinadoPor: usuarioNome,
-        setorResponsavel: 'Secretaria / Plenária'
-      });
+    const faseDestino: FasePAF = adRefResultado === 'DEFERIDO' ? 'ARQUIVADO_DEFERIDO' : 'AGUARDANDO_NOTIFICACAO_MULTA';
+    const setorDest =
+      adRefResultado === 'DEFERIDO'
+        ? 'Arquivo Digital (Deferido Ad Referendum) • Simples Ciência Plenário'
+        : 'Setor de Fiscalização (Notificação de Multa 15d) + Simples Ciência Plenário';
 
-      registrarMovimentacaoPAF(clone, {
-        setorOrigem: 'Diretoria / Plenária',
-        setorDestino: 'Setor de Fiscalização (Emitir Multa 15d)',
-        faseNova: 'AGUARDANDO_NOTIFICACAO_MULTA',
-        situacao: 'INDEFERIDO AD REFERENDUM — EMITIR MULTA',
-        descricao: `Homologado Ad Referendum pelo INDEFERIMENTO (${clone.numeroReuniaoPlenaria}). Prazo de 15 dias até ${ymdToBr(clone.prazoNotificacaoMultaLimite)} para Notificação de Multa.`,
-        usuario: usuarioNome
-      });
-    }
+    const mov = registrarMovimentacaoPAF(clone, {
+      setorOrigem: 'Diretoria Executiva',
+      setorDestino: setorDest,
+      faseNova: faseDestino,
+      situacao: adRefResultado === 'DEFERIDO' ? 'ARQUIVADO — DEFERIDO AD REFERENDUM' : 'INDEFERIDO AD REFERENDUM — EMITIR MULTA',
+      descricao:
+        adRefResultado === 'DEFERIDO'
+          ? `Auto de Infração deferido/arquivado em Homologação Ad Referendum por ${usuarioNome}. Encaminhado à pauta apenas para Simples Ciência do Plenário.`
+          : `Homologado Ad Referendum pelo INDEFERIMENTO por ${usuarioNome}. Fiscalização liberada de imediato (15d até ${ymdToBr(clone.prazoNotificacaoMultaLimite)} para Notificação de Multa); registro de Simples Ciência pendente em Ata do Plenário.`,
+      usuario: usuarioNome,
+      etapaId: 'ETAPA_AD_REFERENDUM',
+      tipoMovimento: 'AVANCO'
+    });
+
+    markEtapaConcluida(clone, {
+      etapaId: 'ETAPA_AD_REFERENDUM',
+      usuario: usuarioNome,
+      setorOrigem: 'Diretoria Executiva',
+      encaminhadoParaSetor: setorDest,
+      encaminhadoParaCompetencia: adRefResultado === 'DEFERIDO' ? undefined : 'FISCALIZACAO',
+      faseDestino,
+      movSeq: mov.seq
+    });
 
     storageService.savePaf(clone);
-    toastService.success('Ad Referendum Registrado!', `Decisão: ${adRefResultado}.`);
+    toastService.success(
+      'Modelo A Assinado & Concluído!',
+      adRefResultado === 'DEFERIDO'
+        ? 'Arquivado e enviado para Simples Ciência do Plenário.'
+        : 'Fiscalização liberada para Notificação de Multa (15d); Simples Ciência pendente em Plenário.'
+    );
   };
 
   const handleEmitirParecerJuridico = () => {
+    if (!lockJuridico.canActNow) {
+      denyEtapaAction('ETAPA_PARECER_JURIDICO');
+      return;
+    }
     if (!parecerTexto.trim()) {
       toastService.warning('Parecer Vazio', 'Descreva a fundamentação do Parecer Jurídico.');
       return;
@@ -500,6 +1004,14 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
     clone.parecerJuridicoSugestao = parecerSugestao;
     clone.defesaPendenteAcao = false;
     clone.novoAutoPendenteAcao = false;
+    clone.passoAtual = 5;
+    clone.modeloC = {
+      ...(clone.modeloC || {}),
+      dataEnvioFiscalizacao: toYmd(new Date()),
+      usuarioEnvioFiscalizacao: usuarioNome,
+      motivoEnvio: parecerSugestao === 'DILIGENCIA' ? 'DILIGENCIA' : 'DESIGNACAO_RELATOR',
+      resumoFiscalizacao: `Parecer Jurídico opinando por ${parecerSugestao}.`
+    };
 
     adicionarPecaPaginada(clone, {
       codigoAnexo: 'ANEXO IV',
@@ -517,125 +1029,451 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
       setorResponsavel: 'Setor Jurídico'
     });
 
-    registrarMovimentacaoPAF(clone, {
+    const setorDest = 'Diretoria Executiva (Designação de Relator — Modelo C)';
+    const mov = registrarMovimentacaoPAF(clone, {
       setorOrigem: 'Setor Jurídico',
-      setorDestino: 'Diretoria / Secretaria (Designar Relator)',
+      setorDestino: setorDest,
       faseNova: 'AGUARDANDO_RELATOR_DIRETORIA',
       situacao: 'PARECER JURÍDICO EMITIDO',
-      descricao: `Parecer Jurídico (ANEXO IV) opinando por ${parecerSugestao}. Enviado à Diretoria para designação de Conselheiro Relator.`,
-      usuario: usuarioNome
+      descricao: `Parecer Jurídico (ANEXO IV) opinando por ${parecerSugestao}. Enviado à Diretoria para designação de Conselheiro Relator (Modelo C).`,
+      usuario: usuarioNome,
+      etapaId: 'ETAPA_PARECER_JURIDICO',
+      tipoMovimento: 'AVANCO'
+    });
+
+    markEtapaConcluida(clone, {
+      etapaId: 'ETAPA_PARECER_JURIDICO',
+      usuario: usuarioNome,
+      setorOrigem: 'Setor Jurídico / Procuradoria',
+      encaminhadoParaSetor: setorDest,
+      encaminhadoParaCompetencia: 'DIRETORIA',
+      faseDestino: 'AGUARDANDO_RELATOR_DIRETORIA',
+      movSeq: mov.seq
     });
 
     storageService.savePaf(clone);
-    toastService.success('Parecer Jurídico Juntado!', 'PAF encaminhado à Diretoria.');
+    toastService.success('Parecer Jurídico Concluído!', 'PAF encaminhado à Diretoria.');
   };
 
   const handleDesignarRelatorDiretoria = () => {
-    if (!relatorNome.trim()) {
-      toastService.warning('Informe o Relator', 'Informe o nome do Conselheiro Relator designado.');
+    if (!lockDirRelator.canActNow) {
+      denyEtapaAction('ETAPA_DIRETORIA_RELATOR');
+      return;
+    }
+    const selectedCons = conselheirosAtivos.find(c => c.profissionalId === relatorId || c.id === relatorId);
+    const resolvedNome = (selectedCons?.profissionalNome || relatorNome).trim();
+    if (!resolvedNome) {
+      toastService.warning('Informe o Relator', 'Selecione um Conselheiro ativo ou informe o nome do Conselheiro Relator designado.');
+      return;
+    }
+    if (!modeloCAssinatura) {
+      toastService.warning('Assinatura Obrigatória', 'Capture a assinatura digital da Diretoria antes de emitir o Modelo C.');
       return;
     }
     const clone = clonePaf();
     const nextVotoSeq = council.pafProximoNumeroVoto ?? 1;
-    const folhaVoto = `${String(nextVotoSeq).padStart(3, '0')}/${new Date().getFullYear()}`;
-    storageService.updateCouncilConfig({ pafProximoNumeroVoto: nextVotoSeq + 1 });
+    const folhaVoto = clone.folhaVotoNumero || `${String(nextVotoSeq).padStart(3, '0')}/${new Date().getFullYear()}`;
+    if (!clone.folhaVotoNumero) {
+      storageService.updateCouncilConfig({ pafProximoNumeroVoto: nextVotoSeq + 1 });
+    }
 
-    clone.conselheiroRelatorNome = relatorNome.trim();
+    const nowStr = new Date().toLocaleString('pt-BR');
+    clone.conselheiroRelatorId = selectedCons?.profissionalId || clone.conselheiroRelatorId;
+    clone.conselheiroRelatorCpf = selectedCons?.profissionalCpf || clone.conselheiroRelatorCpf;
+    clone.conselheiroRelatorInscricao = selectedCons?.profissionalInscricao || clone.conselheiroRelatorInscricao;
+    clone.conselheiroRelatorNome = resolvedNome;
     clone.conselheiroRelatorDataDesignacao = new Date().toLocaleDateString('pt-BR');
     clone.folhaVotoNumero = folhaVoto;
     clone.diligenciasDeterminadas = diligenciasTexto.trim() || undefined;
     clone.defesaPendenteAcao = false;
     clone.novoAutoPendenteAcao = false;
+    clone.passoAtual = 6;
+
+    const todayYmd = toYmd(new Date());
+    const hasDiligencia = Boolean(diligenciasTexto.trim());
+    clone.modeloC = {
+      ...(clone.modeloC || {}),
+      dataEnvioFiscalizacao: clone.modeloC?.dataEnvioFiscalizacao || todayYmd,
+      usuarioEnvioFiscalizacao: clone.modeloC?.usuarioEnvioFiscalizacao || usuarioNome,
+      motivoEnvio: hasDiligencia ? 'DILIGENCIA' : 'DESIGNACAO_RELATOR',
+      diretoriaDecisao: hasDiligencia ? 'BAIXAR_DILIGENCIA' : 'DESIGNAR_RELATOR',
+      conselheiroRelatorId: clone.conselheiroRelatorId,
+      conselheiroRelatorNome: resolvedNome,
+      diretorAssinanteNome: usuarioNome || diretoriaDocs.presidente,
+      diretorAssinanteCargo: 'Diretoria Executiva',
+      dataDespachoDiretoria: todayYmd,
+      despachoDiretoriaTexto:
+        despachoDiretoriaTexto.trim() ||
+        (hasDiligencia
+          ? `Diligências: ${diligenciasTexto.trim()}`
+          : `Designado Conselheiro Relator ${resolvedNome} para relatoria e voto (Modelo D).`),
+      assinaturaDataUrl: modeloCAssinatura,
+      assinadoPor: usuarioNome,
+      assinadoEm: nowStr
+    };
 
     adicionarPecaPaginada(clone, {
-      codigoAnexo: 'ANEXO V / VI',
-      titulo: `ANEXO V & ANEXO VI — Designação de Relator (${clone.conselheiroRelatorNome}) e Folha de Voto nº ${folhaVoto}`,
-      conteudoResumo: `Conselheiro Relator designado em ${clone.conselheiroRelatorDataDesignacao}: ${clone.conselheiroRelatorNome}. Folha de Voto nº ${folhaVoto}. ${clone.diligenciasDeterminadas ? `Diligências: ${clone.diligenciasDeterminadas}` : 'Sem diligências adicionais.'}`,
+      codigoAnexo: 'MODELO C',
+      titulo: `MODELO C — Folha de Despacho e Designação de Relator (${resolvedNome}) — Voto nº ${folhaVoto}`,
+      conteudoResumo: `Conselheiro Relator designado em ${clone.conselheiroRelatorDataDesignacao}: ${resolvedNome}${clone.conselheiroRelatorInscricao ? ` (${clone.conselheiroRelatorInscricao})` : ''}. Folha de Voto nº ${folhaVoto}. Assinado digitalmente por ${usuarioNome}. ${clone.diligenciasDeterminadas ? `Diligências: ${clone.diligenciasDeterminadas}` : ''}`,
+      conteudoCompletoHtml: buildHtmlModeloC(clone, council, diretoriaDocs),
       assinadoPor: usuarioNome,
-      setorResponsavel: 'Diretoria / Secretaria'
+      setorResponsavel: 'Diretoria Executiva'
     });
 
-    registrarMovimentacaoPAF(clone, {
-      setorOrigem: 'Diretoria / Secretaria',
-      setorDestino: 'Plenária (Conselheiro Relator)',
-      faseNova: 'AGUARDANDO_PLENARIA',
-      situacao: 'EM PAUTA DE PLENÁRIA',
-      descricao: `Conselheiro Relator ${clone.conselheiroRelatorNome} designado (Folha de Voto ${folhaVoto}). Processo em pauta para julgamento em Plenária.`,
-      usuario: usuarioNome
+    const setorDest = hasDiligencia
+      ? 'Departamento de Fiscalização (Diligência)'
+      : `Conselheiro Relator (${resolvedNome}) / Plenário`;
+    const faseDest: FasePAF = hasDiligencia ? 'AGUARDANDO_INSTRUCAO' : 'AGUARDANDO_PLENARIA';
+
+    const mov = registrarMovimentacaoPAF(clone, {
+      setorOrigem: 'Diretoria Executiva',
+      setorDestino: setorDest,
+      faseNova: faseDest,
+      situacao: hasDiligencia ? 'BAIXADO EM DILIGÊNCIA (MODELO C)' : 'RELATOR DESIGNADO — EM PAUTA DE PLENÁRIA',
+      descricao: hasDiligencia
+        ? `Diretoria baixou os autos em diligência para Fiscalização (Modelo C assinado por ${usuarioNome}): ${diligenciasTexto.trim()}`
+        : `Conselheiro Relator ${resolvedNome} designado (Modelo C / Folha de Voto ${folhaVoto}) com assinatura digital de ${usuarioNome}. Etapa da Diretoria concluída.`,
+      usuario: usuarioNome,
+      etapaId: 'ETAPA_DIRETORIA_RELATOR',
+      tipoMovimento: 'AVANCO'
+    });
+
+    markEtapaConcluida(clone, {
+      etapaId: 'ETAPA_DIRETORIA_RELATOR',
+      usuario: usuarioNome,
+      setorOrigem: 'Diretoria Executiva',
+      encaminhadoParaSetor: setorDest,
+      encaminhadoParaCompetencia: hasDiligencia ? 'FISCALIZACAO' : 'CONSELHEIRO',
+      faseDestino: faseDest,
+      movSeq: mov.seq
     });
 
     storageService.savePaf(clone);
-    toastService.success('Relator Designado!', 'PAF colocado em pauta para Julgamento em Plenária.');
+    toastService.success('Despacho Modelo C Assinado & Concluído!', `Encaminhado para: ${setorDest}.`);
   };
 
-  const handleRegistrarDecisaoPlenaria = () => {
+  const handleSalvarVotoRelatorModeloD = () => {
+    if (!lockVotoRelator.canActNow) {
+      denyEtapaAction('ETAPA_VOTO_RELATOR');
+      return;
+    }
+    if (!declaracaoNaoImpedimento) {
+      toastService.warning('Declaração Art. 16 Obrigatória', 'Confirme a Declaração de Não Impedimento/Suspeição (Art. 16 § único do Regimento Interno).');
+      return;
+    }
     if (!votoRelatorTexto.trim()) {
-      toastService.warning('Voto do Relator', 'Informe a fundamentação do voto e decisão da Plenária.');
+      toastService.warning('Voto do Relator', 'Informe a fundamentação do voto (Modelo D).');
+      return;
+    }
+    if (plenariaResultado === 'DEFERIDO' && !motivoDeferimento.trim()) {
+      toastService.warning('Motivo do Deferimento', 'Conforme Art. 11/12 da Res. CFF 566/2012, informe o motivo do deferimento.');
+      return;
+    }
+    if (!modeloDAssinatura) {
+      toastService.warning('Assinatura Obrigatória', 'Capture a assinatura digital do Conselheiro Relator antes de protocolar o Modelo D.');
+      return;
+    }
+
+    const clone = clonePaf();
+    const nowStr = new Date().toLocaleString('pt-BR');
+    const relatorAssinante = clone.conselheiroRelatorNome || usuarioNome;
+    clone.votoRelatorTexto = votoRelatorTexto.trim();
+    clone.passoAtual = 7;
+
+    clone.modeloD = {
+      ...(clone.modeloD || {}),
+      tipoFolha: clone.modeloD?.tipoFolha || 'DEFESA_ADMINISTRATIVA',
+      numeroVoto: clone.folhaVotoNumero,
+      baseArt24Lei3820: clone.modeloD?.baseArt24Lei3820 ?? true,
+      baseResCff566: clone.modeloD?.baseResCff566 ?? true,
+      baseResCff700: clone.modeloD?.baseResCff700 ?? false,
+      baseJurisprudenciaSumula: clone.modeloD?.baseJurisprudenciaSumula ?? false,
+      relatorioFatos:
+        clone.modeloD?.relatorioFatos ||
+        `Auto de Infração ${clone.numeroAutoInfracao} (${clone.naturezaInfracao}). Defesa: ${clone.classificacaoDefesa}.`,
+      votoFundamentacao: votoRelatorTexto.trim(),
+      votoConclusao: plenariaResultado,
+      motivoDeferimento: plenariaResultado === 'DEFERIDO' ? motivoDeferimento.trim() : undefined,
+      declaracaoNaoImpedimento: true,
+      conselheiroRelatorId: clone.conselheiroRelatorId,
+      conselheiroRelatorNome: relatorAssinante,
+      conselheiroRelatorInscricao: clone.conselheiroRelatorInscricao,
+      dataVoto: clone.modeloD?.dataVoto || toYmd(new Date()),
+      assinaturaDataUrl: modeloDAssinatura,
+      assinadoPor: relatorAssinante,
+      assinadoEm: nowStr
+    };
+
+    adicionarPecaPaginada(clone, {
+      codigoAnexo: 'MODELO D',
+      titulo: `MODELO D — Folha de Voto nº ${clone.folhaVotoNumero || 'S/N'} (${plenariaResultado})`,
+      conteudoResumo: `Relator: ${relatorAssinante} (Declaração Art. 16 RI confirmada e assinado digitalmente). Conclusão: ${plenariaResultado}.`,
+      conteudoCompletoHtml: buildHtmlModeloD(clone, council),
+      assinadoPor: relatorAssinante,
+      setorResponsavel: 'Conselheiro Relator'
+    });
+
+    const mov = registrarMovimentacaoPAF(clone, {
+      setorOrigem: `Conselheiro Relator (${relatorAssinante})`,
+      setorDestino: 'Plenário / Secretaria (Sessão de Julgamento)',
+      faseNova: 'AGUARDANDO_PLENARIA',
+      situacao: `VOTO RELATOR PROTOCOLADO (${plenariaResultado})`,
+      descricao: `Folha de Voto (Modelo D) assinada digitalmente por ${relatorAssinante} concluindo pelo ${plenariaResultado}. Encaminhado ao Plenário para julgamento.`,
+      usuario: usuarioNome,
+      etapaId: 'ETAPA_VOTO_RELATOR',
+      tipoMovimento: 'AVANCO'
+    });
+
+    markEtapaConcluida(clone, {
+      etapaId: 'ETAPA_VOTO_RELATOR',
+      usuario: relatorAssinante,
+      setorOrigem: `Conselheiro Relator (${relatorAssinante})`,
+      encaminhadoParaSetor: 'Plenário / Secretaria (Sessão de Julgamento — Modelo E)',
+      encaminhadoParaCompetencia: 'SECRETARIA_PLENARIO',
+      faseDestino: 'AGUARDANDO_PLENARIA',
+      movSeq: mov.seq
+    });
+
+    storageService.savePaf(clone);
+    toastService.success('Folha de Voto (Modelo D) Assinada!', 'Voto enviado ao Plenário. Sua etapa de relatoria foi concluída.');
+  };
+
+  const handleSolicitarDiligenciaRelatorModal = () => {
+    if (!lockVotoRelator.canActNow) {
+      denyEtapaAction('ETAPA_VOTO_RELATOR');
+      return;
+    }
+    if (!diligenciaQuestionamento.trim()) {
+      toastService.warning('Questionamento Obrigatório', 'Descreva o questionamento ou a solicitação de diligência ao setor destino.');
       return;
     }
     const clone = clonePaf();
+    criarDiligenciaRelatorPAF(clone, {
+      setorDestino: diligenciaSetorDest,
+      questionamento: diligenciaQuestionamento.trim(),
+      solicitadoPor: clone.conselheiroRelatorNome || usuarioNome,
+      solicitadoPorId: clone.conselheiroRelatorId || currentUser?.id
+    });
+    storageService.savePaf(clone);
+    setShowDiligenciaRelatorBox(false);
+    setDiligenciaQuestionamento('');
+    toastService.success(
+      'Diligência Digital Solicitada!',
+      `Autos encaminhados para ${getDiligenciaSetorLabel(diligenciaSetorDest)}. Retornará automaticamente ao Relator após a resposta.`
+    );
+  };
+
+  const handleUploadDiligenciaAnexo = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files) return;
+    Array.from(files).forEach((file: File) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        setDilRespostaAnexos(prev => [
+          ...prev,
+          {
+            nome: file.name,
+            tamanho: file.size,
+            tipo: file.type || 'application/octet-stream',
+            url: typeof reader.result === 'string' ? reader.result : undefined
+          }
+        ]);
+      };
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const handleResponderDiligenciaSetorial = () => {
+    if (!lockDiligencia.canActNow) {
+      denyEtapaAction('ETAPA_DILIGENCIA_SETORIAL');
+      return;
+    }
+    const clone = clonePaf();
+    const res = responderDiligenciaRelatorPAF(clone, {
+      diligenciaId: activeDiligencia?.id,
+      respostaTexto: dilRespostaTexto,
+      respondidoPor: usuarioNome,
+      anexosResposta: dilRespostaAnexos
+    });
+    if (!res.ok) {
+      toastService.warning('Resposta Obrigatória', res.error || 'Informe o esclarecimento técnico.');
+      return;
+    }
+    storageService.savePaf(clone);
+    setDilRespostaTexto('');
+    setDilRespostaAnexos([]);
+    toastService.success(
+      'Diligência Respondida & Devolvida!',
+      `O PAF retornou automaticamente para a caixa do Conselheiro Relator ${clone.conselheiroRelatorNome || ''}.`
+    );
+  };
+
+  const handleRegistrarDecisaoPlenaria = () => {
+    if (!lockPlenaria.canActNow) {
+      denyEtapaAction('ETAPA_PLENARIA');
+      return;
+    }
+    const votoJaExiste = Boolean(paf.modeloD?.votoFundamentacao);
+    if (!votoJaExiste && !declaracaoNaoImpedimento) {
+      toastService.warning('Declaração Art. 16 Obrigatória', 'Confirme a Declaração de Não Impedimento/Suspeição (Art. 16 § único do Regimento Interno) antes de registrar o julgamento.');
+      return;
+    }
+    if (!votoRelatorTexto.trim() && !paf.modeloD?.votoFundamentacao) {
+      toastService.warning('Voto do Relator', 'Informe a fundamentação do voto e decisão da Plenária.');
+      return;
+    }
+    if (plenariaResultado === 'DEFERIDO' && !motivoDeferimento.trim() && !paf.modeloD?.motivoDeferimento) {
+      toastService.warning('Motivo do Deferimento', 'Conforme Art. 11/12 da Res. CFF 566/2012, informe o motivo do deferimento/arquivamento.');
+      return;
+    }
+    if (suspensoArt32 && !art32Assinatura) {
+      toastService.warning('Assinatura Art. 32 Obrigatória', 'Capture a assinatura digital da Diretoria para registrar a suspensão Art. 32, XXX.');
+      return;
+    }
+
+    const clone = clonePaf();
+    const nowStr = new Date().toLocaleString('pt-BR');
+    const votoTextoFinal = (votoRelatorTexto || clone.modeloD?.votoFundamentacao || '').trim();
+    const motivoDefFinal = (motivoDeferimento || clone.modeloD?.motivoDeferimento || '').trim();
+
     clone.tipoDecisao = 'DECISAO_PLENARIA';
     clone.resultadoJulgamento = plenariaResultado;
     clone.dataPlenaria = ymdToBr(plenariaData);
     clone.numeroReuniaoPlenaria = plenariaReuniao.trim() || `PLEN-${new Date().getFullYear()}`;
-    clone.votoRelatorTexto = votoRelatorTexto.trim();
+    clone.votoRelatorTexto = votoTextoFinal;
+    clone.suspensaoDiretoriaArt32 = suspensoArt32
+      ? {
+          suspenso: true,
+          motivo: suspensaoMotivo.trim() || 'Art. 32 XXX RI',
+          dataSuspensao: toYmd(new Date()),
+          autoridade: usuarioNome,
+          assinaturaDataUrl: art32Assinatura,
+          assinadoPor: usuarioNome,
+          assinadoEm: nowStr
+        }
+      : undefined;
     clone.defesaPendenteAcao = false;
     clone.novoAutoPendenteAcao = false;
+
+    if (!clone.modeloD?.votoFundamentacao) {
+      clone.modeloD = {
+        ...(clone.modeloD || {}),
+        tipoFolha: clone.modeloD?.tipoFolha || 'DEFESA_ADMINISTRATIVA',
+        numeroVoto: clone.folhaVotoNumero,
+        baseArt24Lei3820: clone.modeloD?.baseArt24Lei3820 ?? true,
+        baseResCff566: clone.modeloD?.baseResCff566 ?? true,
+        baseResCff700: clone.modeloD?.baseResCff700 ?? false,
+        baseJurisprudenciaSumula: clone.modeloD?.baseJurisprudenciaSumula ?? false,
+        relatorioFatos: clone.modeloD?.relatorioFatos || `Auto de Infração ${clone.numeroAutoInfracao} (${clone.naturezaInfracao}). Defesa: ${clone.classificacaoDefesa}.`,
+        votoFundamentacao: votoTextoFinal,
+        votoConclusao: plenariaResultado,
+        motivoDeferimento: plenariaResultado === 'DEFERIDO' ? motivoDefFinal : undefined,
+        declaracaoNaoImpedimento: true,
+        conselheiroRelatorId: clone.conselheiroRelatorId,
+        conselheiroRelatorNome: clone.conselheiroRelatorNome || usuarioNome,
+        conselheiroRelatorInscricao: clone.conselheiroRelatorInscricao,
+        dataVoto: clone.modeloD?.dataVoto || toYmd(new Date()),
+        assinaturaDataUrl: modeloDAssinatura || clone.modeloD?.assinaturaDataUrl
+      };
+    }
+
+    clone.modeloE = {
+      numeroReuniaoPlenaria: clone.numeroReuniaoPlenaria,
+      tipoReuniao: plenariaTipoReuniao,
+      dataReuniao: plenariaData,
+      tipoApreciacao: 'JULGAMENTO_RECURSO_DEFESA',
+      resultadoPlenario: plenariaResultado,
+      tipoVotacao: plenariaTipoVotacao,
+      placarVotacao: plenariaPlacar.trim() || undefined,
+      votoVencedorResumo: votoTextoFinal,
+      suspensoDiretoriaArt32: suspensoArt32,
+      suspensaoMotivo: suspensoArt32 ? (suspensaoMotivo.trim() || 'Art. 32, inc. XXX do RI') : undefined,
+      secretarioGeralNome: diretoriaDocs.secretarioGeral || council.secretarioGeral,
+      presidenteNome: diretoriaDocs.presidente || council.presidente,
+      assinaturaPresidenteDataUrl: modeloEPresAssinatura,
+      assinaturaSecretarioDataUrl: modeloESecAssinatura,
+      emitidoPor: usuarioNome,
+      emitidoEm: toYmd(new Date())
+    };
 
     if (plenariaResultado === 'DEFERIDO') {
       clone.justificativaDefesa = 'ACATADA';
       clone.dataArquivamento = new Date().toLocaleDateString('pt-BR');
       clone.motivoArquivamento = `Defesa ACATADA (Deferida) na Reunião Plenária ${clone.numeroReuniaoPlenaria} em ${clone.dataPlenaria}.`;
       clone.statusGeral = 'ARQUIVADO';
+      clone.passoAtual = 15;
     } else {
       clone.justificativaDefesa = 'NÃO ACATADA';
       clone.dataRetornoFiscalizacao = new Date().toLocaleDateString('pt-BR');
       clone.prazoNotificacaoMultaLimite = proximoDiaUtilYmd(
         addDaysYmd(toYmd(new Date()), Number(council.pafPrazoNotificacaoMultaDias ?? 15))
       );
+      clone.passoAtual = 8;
+    }
+
+    if (!votoJaExiste) {
+      adicionarPecaPaginada(clone, {
+        codigoAnexo: 'MODELO D',
+        titulo: `MODELO D — Folha de Voto nº ${clone.folhaVotoNumero || 'S/N'} (${plenariaResultado})`,
+        conteudoResumo: `Relator: ${clone.conselheiroRelatorNome || usuarioNome} (Declaração Art. 16 RI confirmada). Conclusão: ${plenariaResultado}.`,
+        conteudoCompletoHtml: buildHtmlModeloD(clone, council),
+        assinadoPor: `${clone.conselheiroRelatorNome || usuarioNome}`,
+        setorResponsavel: 'Plenária / Conselheiro Relator'
+      });
     }
 
     adicionarPecaPaginada(clone, {
-      codigoAnexo: 'ANEXO IX / VOTO',
-      titulo: `Voto do Relator e ANEXO IX — Decisão Plenária (${plenariaResultado})`,
-      conteudoResumo: `Reunião Plenária ${clone.numeroReuniaoPlenaria} (${clone.dataPlenaria}). Relator: ${clone.conselheiroRelatorNome || 'Plenário'}. Decisão: ${plenariaResultado} (${clone.justificativaDefesa}). Voto: ${clone.votoRelatorTexto}`,
-      assinadoPor: `${clone.conselheiroRelatorNome || 'Plenário'} / ${usuarioNome}`,
+      codigoAnexo: 'MODELO E',
+      titulo: `MODELO E — Certidão de Ata de Plenária (${clone.numeroReuniaoPlenaria} — ${plenariaResultado})`,
+      conteudoResumo: `Reunião ${plenariaTipoReuniao} ${clone.numeroReuniaoPlenaria} (${clone.dataPlenaria}). Deliberação por ${plenariaTipoVotacao}: ${plenariaResultado}.`,
+      conteudoCompletoHtml: buildHtmlModeloE(clone, council, diretoriaDocs),
+      assinadoPor: `${diretoriaDocs.secretarioGeral || usuarioNome} / ${diretoriaDocs.presidente || ''}`,
       setorResponsavel: 'Plenária / Secretaria'
     });
 
-    if (plenariaResultado === 'DEFERIDO') {
-      registrarMovimentacaoPAF(clone, {
-        setorOrigem: 'Plenária',
-        setorDestino: 'Arquivo Digital (PAF)',
-        faseNova: 'ARQUIVADO_DEFERIDO',
-        situacao: 'ARQUIVADO — DEFESA ACATADA (DEFERIDO)',
-        descricao: `Plenária acatou a defesa e arquivou o PAF (${clone.numeroReuniaoPlenaria}).`,
-        usuario: usuarioNome
-      });
-    } else {
-      adicionarPecaPaginada(clone, {
-        codigoAnexo: 'ANEXO VIII',
-        titulo: 'ANEXO VIII — Guia de Devolução à Fiscalização (Aplicação de Penalidade)',
-        conteudoResumo: `Defesa NÃO ACATADA em Plenária (${clone.numeroReuniaoPlenaria}). Retornado à Fiscalização para emissão de Auto e Notificação de Multa até ${ymdToBr(clone.prazoNotificacaoMultaLimite)}.`,
-        assinadoPor: usuarioNome,
-        setorResponsavel: 'Secretaria / Plenária'
-      });
+    const faseDestino: FasePAF = plenariaResultado === 'DEFERIDO' ? 'ARQUIVADO_DEFERIDO' : 'AGUARDANDO_NOTIFICACAO_MULTA';
+    const setorDest =
+      plenariaResultado === 'DEFERIDO'
+        ? 'Arquivo Digital (Deferido em Plenária)'
+        : 'Setor de Fiscalização (Emitir Multa 15d)';
 
-      registrarMovimentacaoPAF(clone, {
-        setorOrigem: 'Plenária / Secretaria',
-        setorDestino: 'Setor de Fiscalização (Emitir Multa 15d)',
-        faseNova: 'AGUARDANDO_NOTIFICACAO_MULTA',
-        situacao: 'INDEFERIDO EM PLENÁRIA — EMITIR MULTA',
-        descricao: `Decisão Plenária INDEFERIDA (${clone.numeroReuniaoPlenaria}). Prazo de 15 dias até ${ymdToBr(clone.prazoNotificacaoMultaLimite)} para Notificação de Multa.`,
-        usuario: usuarioNome
-      });
-    }
+    const mov = registrarMovimentacaoPAF(clone, {
+      setorOrigem: 'Plenária / Secretaria',
+      setorDestino: setorDest,
+      faseNova: faseDestino,
+      situacao:
+        plenariaResultado === 'DEFERIDO'
+          ? 'ARQUIVADO — DEFESA ACATADA (DEFERIDO)'
+          : 'INDEFERIDO EM PLENÁRIA — EMITIR MULTA',
+      descricao:
+        plenariaResultado === 'DEFERIDO'
+          ? `Plenária acatou a defesa (${plenariaTipoVotacao}) e arquivou o PAF (${clone.numeroReuniaoPlenaria}).`
+          : `Decisão Plenária INDEFERIDA (${clone.numeroReuniaoPlenaria}, ${plenariaTipoVotacao}). Prazo de 15 dias até ${ymdToBr(clone.prazoNotificacaoMultaLimite)} para Notificação de Multa.`,
+      usuario: usuarioNome,
+      etapaId: 'ETAPA_PLENARIA',
+      tipoMovimento: 'AVANCO'
+    });
+
+    markEtapaConcluida(clone, {
+      etapaId: 'ETAPA_PLENARIA',
+      usuario: usuarioNome,
+      setorOrigem: 'Plenária / Secretaria',
+      encaminhadoParaSetor: setorDest,
+      encaminhadoParaCompetencia: plenariaResultado === 'DEFERIDO' ? undefined : 'FISCALIZACAO',
+      faseDestino,
+      movSeq: mov.seq
+    });
 
     storageService.savePaf(clone);
-    toastService.success('Decisão Plenária Registrada!', `Julgamento: ${plenariaResultado}.`);
+    toastService.success('Decisão Plenária (Modelo E) Registrada!', `Julgamento: ${plenariaResultado} (${plenariaTipoVotacao}).`);
   };
 
   const handleGerarAutoMultaENotificacao = () => {
+    if (!lockMulta.canActNow) {
+      denyEtapaAction('ETAPA_NOTIFICACAO_MULTA');
+      return;
+    }
     const valNum = Number(String(valorMultaEdit).replace(',', '.'));
     if (isNaN(valNum) || valNum <= 0) {
       toastService.warning('Valor Inválido', 'Informe um valor de multa válido.');
@@ -662,13 +1500,25 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
       setorResponsavel: 'Setor de Fiscalização'
     });
 
-    registrarMovimentacaoPAF(updated, {
+    const mov = registrarMovimentacaoPAF(updated, {
       setorOrigem: 'Setor de Fiscalização',
-      setorDestino: 'Secretaria / Correios (Aguardando AR)',
+      setorDestino: 'Secretaria / Fiscalização (Aguardando AR)',
       faseNova: 'AGUARDANDO_AR_NOTIFICACAO',
       situacao: 'NOTIFICAÇÃO DE MULTA EMITIDA',
       descricao: `Auto de Multa ${updated.numeroAutoMulta} gerado (R$ ${valNum.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} — ${updated.grauMulta}ª Multa). Observação: "${updated.observacaoPadraoSiscon}". Aguardando retorno/juntada do AR.`,
-      usuario: usuarioNome
+      usuario: usuarioNome,
+      etapaId: 'ETAPA_NOTIFICACAO_MULTA',
+      tipoMovimento: 'AVANCO'
+    });
+
+    markEtapaConcluida(updated, {
+      etapaId: 'ETAPA_NOTIFICACAO_MULTA',
+      usuario: usuarioNome,
+      setorOrigem: 'Setor de Fiscalização (DEFIS)',
+      encaminhadoParaSetor: 'Secretaria / Fiscalização (Juntada de AR)',
+      encaminhadoParaCompetencia: 'SECRETARIA_PLENARIO',
+      faseDestino: 'AGUARDANDO_AR_NOTIFICACAO',
+      movSeq: mov.seq
     });
 
     storageService.savePaf(updated);
@@ -676,6 +1526,10 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
   };
 
   const handleRegistrarJuntadaAR = () => {
+    if (!lockAr.canActNow) {
+      denyEtapaAction('ETAPA_JUNTADA_AR');
+      return;
+    }
     if (!arNumero.trim()) {
       toastService.warning('Número do AR', 'Informe o código de rastreio / registro postal ou comprovante de ciência eletrônica.');
       return;
@@ -698,13 +1552,25 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
       setorResponsavel: 'Secretaria / Fiscalização'
     });
 
-    registrarMovimentacaoPAF(clone, {
-      setorOrigem: 'Secretaria / Fiscalização',
+    const mov = registrarMovimentacaoPAF(clone, {
+      setorOrigem: userAccess.setorLabel,
       setorDestino: 'Fiscalização / Prazo Recurso CFF (15d)',
       faseNova: 'PRAZO_RECURSO_CFF',
       situacao: 'PRAZO RECURSO CFF (15 DIAS)',
       descricao: `AR ${clone.arNumeroRegistro} juntado em ${ymdToBr(arDataJuntada)}. Prazo de 15 dias corridos para recurso ao CFF ou confissão de dívida até ${ymdToBr(prazoRecursoLimite)}.`,
-      usuario: usuarioNome
+      usuario: usuarioNome,
+      etapaId: 'ETAPA_JUNTADA_AR',
+      tipoMovimento: 'AVANCO'
+    });
+
+    markEtapaConcluida(clone, {
+      etapaId: 'ETAPA_JUNTADA_AR',
+      usuario: usuarioNome,
+      setorOrigem: userAccess.setorLabel,
+      encaminhadoParaSetor: 'Fiscalização / Jurídico (Prazo Recurso CFF 15d)',
+      encaminhadoParaCompetencia: 'FISCALIZACAO',
+      faseDestino: 'PRAZO_RECURSO_CFF',
+      movSeq: mov.seq
     });
 
     storageService.savePaf(clone);
@@ -712,13 +1578,19 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
   };
 
   const handleProcessarPosAR = () => {
+    if (!lockPosAr.canActNow) {
+      denyEtapaAction('ETAPA_POS_AR_CFF');
+      return;
+    }
     const clone = clonePaf();
     clone.novoAutoPendenteAcao = false;
+    const todayYmd = toYmd(new Date());
 
     if (cffModo === 'CONFISSAO') {
       clone.confissaoDividaSolicitada = true;
       clone.confissaoDividaData = new Date().toLocaleDateString('pt-BR');
       clone.confissaoDividaResponsavel = usuarioNome;
+      clone.passoAtual = 13;
 
       const lanc = storageService.gerarLancamentoMultaPaf(clone.id, { diasVencimento: 10, isConfissaoDivida: true });
       if (lanc) {
@@ -727,28 +1599,53 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
         clone.boletoDataVencimento = lanc.dataVencimento;
         clone.boletoValor = lanc.valorTotal;
       }
-      clone.dataLimiteDividaAtiva = addDaysYmd(toYmd(new Date()), Number(council.pafPrazoDividaAtivaDias ?? 120));
+      clone.dataLimiteDividaAtiva = addDaysYmd(todayYmd, Number(council.pafPrazoDividaAtivaDias ?? 120));
       clone.statusGeral = 'AGUARDANDO PAGAMENTO';
+      clone.modeloG = {
+        ...(clone.modeloG || {}),
+        origemCobranca: 'CONFISSAO_DIVIDA',
+        dataDespachoFiscalizacao: todayYmd,
+        fiscalResponsavel: usuarioNome,
+        valorMultaCobrar: Number(clone.boletoValor || clone.valorMulta || 0),
+        dataRecebimentoTesouraria: todayYmd,
+        tesoureiroResponsavel: diretoriaDocs.tesoureiro || council.tesoureiro,
+        boletoNumero: lanc?.id,
+        boletoVencimento: clone.boletoDataVencimento,
+        situacaoPagamento: 'AGUARDANDO_VENCIMENTO'
+      };
 
       adicionarPecaPaginada(clone, {
-        codigoAnexo: 'CONFISSAO_DIVIDA',
-        titulo: 'Termo de Confissão de Dívida e Emissão Antecipada de Guia (Seção 8.2)',
-        conteudoResumo: `Estabelecimento optou pelo pagamento antecipado dentro do prazo recursal de 15 dias. Termo lavrado pelo Setor Jurídico/Fiscalização e boleto emitido (Vencimento: ${clone.boletoDataVencimento || 'N/I'}, R$ ${Number(clone.boletoValor || clone.valorMulta || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}).`,
+        codigoAnexo: 'MODELO G / CONFISSÃO',
+        titulo: 'Termo de Confissão de Dívida & MODELO G (Despacho à Tesouraria)',
+        conteudoResumo: `Estabelecimento optou pelo pagamento antecipado dentro do prazo recursal de 15 dias. Boleto emitido (Vencimento: ${clone.boletoDataVencimento || 'N/I'}, R$ ${Number(clone.boletoValor || clone.valorMulta || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}).`,
+        conteudoCompletoHtml: buildHtmlModeloG(clone, council, diretoriaDocs),
         assinadoPor: usuarioNome,
         setorResponsavel: 'Setor Jurídico / Tesouraria'
       });
 
-      registrarMovimentacaoPAF(clone, {
-        setorOrigem: 'Setor Jurídico / Fiscalização',
+      const mov = registrarMovimentacaoPAF(clone, {
+        setorOrigem: userAccess.setorLabel,
         setorDestino: 'Tesouraria / Financeiro',
         faseNova: 'EM_COBRANCA_TESOURARIA',
         situacao: 'AGUARDANDO PAGAMENTO (CONFISSÃO)',
-        descricao: `Confissão de dívida registrada. Boleto emitido no Financeiro com vencimento em ${clone.boletoDataVencimento}.`,
-        usuario: usuarioNome
+        descricao: `Confissão de dívida registrada e Despacho Modelo G gerado. Boleto emitido no Financeiro com vencimento em ${clone.boletoDataVencimento}.`,
+        usuario: usuarioNome,
+        etapaId: 'ETAPA_POS_AR_CFF',
+        tipoMovimento: 'AVANCO'
+      });
+
+      markEtapaConcluida(clone, {
+        etapaId: 'ETAPA_POS_AR_CFF',
+        usuario: usuarioNome,
+        setorOrigem: userAccess.setorLabel,
+        encaminhadoParaSetor: 'Tesouraria / Financeiro (Modelo G — Cobrança)',
+        encaminhadoParaCompetencia: 'TESOURARIA',
+        faseDestino: 'EM_COBRANCA_TESOURARIA',
+        movSeq: mov.seq
       });
 
       storageService.savePaf(clone);
-      toastService.success('Confissão de Dívida & Boleto Gerados!', 'Lançamento financeiro disponível na Tesouraria.');
+      toastService.success('Confissão de Dívida & Modelo G Gerados!', 'Lançamento financeiro disponível na Tesouraria.');
       return;
     }
 
@@ -760,39 +1657,70 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
         clone.boletoDataVencimento = lanc.dataVencimento;
         clone.boletoValor = lanc.valorTotal;
       }
-      clone.dataLimiteDividaAtiva = addDaysYmd(toYmd(new Date()), Number(council.pafPrazoDividaAtivaDias ?? 120));
+      clone.dataLimiteDividaAtiva = addDaysYmd(todayYmd, Number(council.pafPrazoDividaAtivaDias ?? 120));
       clone.statusGeral = 'AGUARDANDO PAGAMENTO';
+      clone.passoAtual = 13;
+      clone.modeloG = {
+        ...(clone.modeloG || {}),
+        origemCobranca: 'SEM_RECURSO_15D',
+        dataDespachoFiscalizacao: todayYmd,
+        fiscalResponsavel: usuarioNome,
+        valorMultaCobrar: Number(clone.boletoValor || clone.valorMulta || 0),
+        dataRecebimentoTesouraria: todayYmd,
+        tesoureiroResponsavel: diretoriaDocs.tesoureiro || council.tesoureiro,
+        boletoNumero: lanc?.id,
+        boletoVencimento: clone.boletoDataVencimento,
+        situacaoPagamento: 'AGUARDANDO_VENCIMENTO'
+      };
 
       adicionarPecaPaginada(clone, {
-        codigoAnexo: 'CERT_SEM_REC_CFF',
-        titulo: 'Certidão de Não Interposição de Recurso ao CFF e Remessa à Tesouraria',
+        codigoAnexo: 'MODELO G',
+        titulo: 'MODELO G — Certidão de Não Interposição de Recurso ao CFF & Despacho à Tesouraria',
         conteudoResumo: `Transcorrido o prazo de 15 dias pós-AR (até ${ymdToBr(clone.prazoRecursoCffLimite)}) sem interposição de recurso ao CFF. Emitido boleto na Tesouraria (R$ ${Number(clone.boletoValor || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}, vencimento ${clone.boletoDataVencimento}).`,
+        conteudoCompletoHtml: buildHtmlModeloG(clone, council, diretoriaDocs),
         assinadoPor: usuarioNome,
         setorResponsavel: 'Fiscalização / Tesouraria'
       });
 
-      registrarMovimentacaoPAF(clone, {
-        setorOrigem: 'Setor de Fiscalização',
+      const mov = registrarMovimentacaoPAF(clone, {
+        setorOrigem: userAccess.setorLabel,
         setorDestino: 'Tesouraria / Financeiro',
         faseNova: 'EM_COBRANCA_TESOURARIA',
-        situacao: 'EM COBRANÇA — BOLETO EMITIDO',
-        descricao: `Sem recurso ao CFF. Boleto gerado na Tesouraria (R$ ${Number(clone.boletoValor || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}). Prazo máx. Dívida Ativa: ${ymdToBr(clone.dataLimiteDividaAtiva)}.`,
-        usuario: usuarioNome
+        situacao: 'EM COBRANÇA — MODELO G / BOLETO EMITIDO',
+        descricao: `Sem recurso ao CFF. Despacho Modelo G e boleto gerados na Tesouraria (R$ ${Number(clone.boletoValor || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}). Prazo máx. Dívida Ativa: ${ymdToBr(clone.dataLimiteDividaAtiva)}.`,
+        usuario: usuarioNome,
+        etapaId: 'ETAPA_POS_AR_CFF',
+        tipoMovimento: 'AVANCO'
+      });
+
+      markEtapaConcluida(clone, {
+        etapaId: 'ETAPA_POS_AR_CFF',
+        usuario: usuarioNome,
+        setorOrigem: userAccess.setorLabel,
+        encaminhadoParaSetor: 'Tesouraria / Financeiro (Modelo G — Cobrança)',
+        encaminhadoParaCompetencia: 'TESOURARIA',
+        faseDestino: 'EM_COBRANCA_TESOURARIA',
+        movSeq: mov.seq
       });
 
       storageService.savePaf(clone);
-      toastService.success('Enviado à Tesouraria!', 'Boleto de Multa gerado no módulo Financeiro.');
+      toastService.success('Modelo G Gerado e Enviado à Tesouraria!', 'Boleto de Multa gerado no módulo Financeiro.');
       return;
     }
 
-    // MODO: RECURSO AO CFF (ANEXO X)
+    // MODO: RECURSO AO CFF (MODELO F — Res. 566/2012 & PAF 2019 60 dias)
     const protCff = cffProtocolo.trim() || `CFF-${new Date().getFullYear()}/${String(Math.floor(100 + Math.random() * 899))}`;
     const porteNum = Number(String(cffPorteValor).replace(',', '.')) || Number(council.pafValorPorteRemessaCff ?? 93.80);
-    const limite = clone.prazoRecursoCffLimite || toYmd(new Date());
+    const limite = clone.prazoRecursoCffLimite || todayYmd;
     const tempestivo = parseAnyDateToYmd(cffDataProtocolo) <= parseAnyDateToYmd(limite);
-    const prazoRemessaLimite = proximoDiaUtilYmd(
-      addDaysYmd(cffDataProtocolo, Number(council.pafPrazoRemessaCffDias ?? 30))
-    );
+    const diasRemessaCff = Number(council.pafPrazoRemessaCffDias ?? 60);
+    const prazoRemessaLimite = proximoDiaUtilYmd(addDaysYmd(cffDataProtocolo, diasRemessaCff));
+
+    const situacaoTriagem = !tempestivo
+      ? 'SITUACAO_3_INTEMPESTIVO'
+      : cffPortePago
+      ? 'SITUACAO_1_TEMPESTIVO_COM_PREPARO'
+      : 'SITUACAO_2_TEMPESTIVO_SEM_PREPARO';
 
     clone.recursoCffProtocolado = true;
     clone.recursoCffNumeroProtocolo = protCff;
@@ -802,28 +1730,53 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
     clone.recursoCffPorteRemessaPago = cffPortePago;
     clone.recursoCffPrazoRemessaLimite = prazoRemessaLimite;
     clone.recursoCffResultado = 'PENDENTE';
+    clone.modeloF = {
+      situacaoTriagem,
+      dataCienciaAr: clone.arDataJuntada,
+      dataProtocoloRecurso: cffDataProtocolo,
+      numeroProtocoloRecurso: protCff,
+      preparoPago: cffPortePago,
+      valorPreparo: porteNum,
+      prazoRemessaCffDias: diasRemessaCff,
+      prazoRemessaCffLimite: prazoRemessaLimite,
+      emitidoPor: usuarioNome,
+      emitidoEm: todayYmd
+    };
 
     const aptoRemessa = tempestivo && cffPortePago;
 
     adicionarPecaPaginada(clone, {
-      codigoAnexo: 'ANEXO X',
-      titulo: `ANEXO X — Certidão de Tempestividade e Porte de Remessa ao CFF (${aptoRemessa ? 'APTO' : 'INADMISSÍVEL'})`,
+      codigoAnexo: 'MODELO F',
+      titulo: `MODELO F — Certidão de Recurso Administrativo (${aptoRemessa ? 'Situação 1 — Remessa CFF 60d' : !tempestivo ? 'Situação 3 — Intempestivo' : 'Situação 2 — Sem Preparo'})`,
       conteudoResumo: `Recurso ao CFF Prot. ${protCff} em ${ymdToBr(cffDataProtocolo)} (Limite: ${ymdToBr(limite)}). Tempestividade: ${tempestivo ? 'TEMPESTIVO' : 'INTEMPESTIVO'}. Porte de Remessa (R$ ${porteNum.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}): ${cffPortePago ? 'PAGO' : 'NÃO PAGO'}.`,
+      conteudoCompletoHtml: buildHtmlModeloF(clone, council),
       assinadoPor: usuarioNome,
       setorResponsavel: 'Fiscalização'
     });
 
     if (aptoRemessa) {
-      registrarMovimentacaoPAF(clone, {
-        setorOrigem: 'Fiscalização',
+      clone.passoAtual = 11;
+      const mov = registrarMovimentacaoPAF(clone, {
+        setorOrigem: userAccess.setorLabel,
         setorDestino: 'CFF — Conselho Federal de Farmácia',
         faseNova: 'RECURSO_CFF_PROTOCOLADO',
         situacao: 'EM GRAU DE RECURSO NO CFF',
-        descricao: `Recurso tempestivo com Porte de Remessa quitado. Prazo de 30 dias para remessa digital até ${ymdToBr(prazoRemessaLimite)}.`,
-        usuario: usuarioNome
+        descricao: `Recurso tempestivo com Porte de Remessa quitado (Modelo F — Situação 1). Prazo de ${diasRemessaCff} dias para remessa digital até ${ymdToBr(prazoRemessaLimite)}.`,
+        usuario: usuarioNome,
+        etapaId: 'ETAPA_POS_AR_CFF',
+        tipoMovimento: 'AVANCO'
+      });
+      markEtapaConcluida(clone, {
+        etapaId: 'ETAPA_POS_AR_CFF',
+        usuario: usuarioNome,
+        setorOrigem: userAccess.setorLabel,
+        encaminhadoParaSetor: 'CFF — Conselho Federal de Farmácia (Remessa 60d)',
+        encaminhadoParaCompetencia: 'FISCALIZACAO',
+        faseDestino: 'RECURSO_CFF_PROTOCOLADO',
+        movSeq: mov.seq
       });
       storageService.savePaf(clone);
-      toastService.success('ANEXO X Gerado!', 'Recurso apto à remessa e julgamento no CFF.');
+      toastService.success('Modelo F (Situação 1) Gerado!', `Recurso apto à remessa ao CFF em até ${diasRemessaCff} dias.`);
     } else {
       const lanc = storageService.gerarLancamentoMultaPaf(clone.id, { diasVencimento: 30 });
       if (lanc) {
@@ -832,32 +1785,69 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
         clone.boletoDataVencimento = lanc.dataVencimento;
         clone.boletoValor = lanc.valorTotal;
       }
-      clone.dataLimiteDividaAtiva = addDaysYmd(toYmd(new Date()), Number(council.pafPrazoDividaAtivaDias ?? 120));
+      clone.dataLimiteDividaAtiva = addDaysYmd(todayYmd, Number(council.pafPrazoDividaAtivaDias ?? 120));
       clone.statusGeral = 'AGUARDANDO PAGAMENTO';
+      clone.passoAtual = 13;
+      clone.modeloG = {
+        ...(clone.modeloG || {}),
+        origemCobranca: !tempestivo ? 'RECURSO_INTEMPESTIVO' : 'RECURSO_SEM_PREPARO',
+        dataDespachoFiscalizacao: todayYmd,
+        fiscalResponsavel: usuarioNome,
+        valorMultaCobrar: Number(clone.boletoValor || clone.valorMulta || 0),
+        dataRecebimentoTesouraria: todayYmd,
+        tesoureiroResponsavel: diretoriaDocs.tesoureiro || council.tesoureiro,
+        boletoNumero: lanc?.id,
+        boletoVencimento: clone.boletoDataVencimento,
+        situacaoPagamento: 'AGUARDANDO_VENCIMENTO'
+      };
 
-      registrarMovimentacaoPAF(clone, {
-        setorOrigem: 'Fiscalização',
+      const mov = registrarMovimentacaoPAF(clone, {
+        setorOrigem: userAccess.setorLabel,
         setorDestino: 'Tesouraria / Financeiro',
         faseNova: 'EM_COBRANCA_TESOURARIA',
-        situacao: 'RECURSO INADMITIDO — COBRANÇA',
-        descricao: `Recurso não recebido por ${!tempestivo ? 'intempestividade' : 'falta de pagamento do porte de remessa'}. Boleto gerado na Tesouraria.`,
-        usuario: usuarioNome
+        situacao: 'RECURSO INADMITIDO — MODELO F/G COBRANÇA',
+        descricao: `Recurso não recebido (${!tempestivo ? 'Situação 3: intempestivo' : 'Situação 2: sem pagamento do porte de remessa'}). Despacho Modelo G e boleto gerados na Tesouraria.`,
+        usuario: usuarioNome,
+        etapaId: 'ETAPA_POS_AR_CFF',
+        tipoMovimento: 'AVANCO'
+      });
+      markEtapaConcluida(clone, {
+        etapaId: 'ETAPA_POS_AR_CFF',
+        usuario: usuarioNome,
+        setorOrigem: userAccess.setorLabel,
+        encaminhadoParaSetor: 'Tesouraria / Financeiro (Modelo G — Cobrança)',
+        encaminhadoParaCompetencia: 'TESOURARIA',
+        faseDestino: 'EM_COBRANCA_TESOURARIA',
+        movSeq: mov.seq
       });
       storageService.savePaf(clone);
-      toastService.warning('Recurso Inadmitido (POP 002)', 'Enviado à Tesouraria para geração de boleto.');
+      toastService.warning('Recurso Inadmitido (Modelo F)', 'Enviado à Tesouraria (Modelo G) para cobrança.');
     }
   };
 
   const handleRegistrarResultadoCff = () => {
+    if (!lockResCff.canActNow) {
+      denyEtapaAction('ETAPA_RESULTADO_CFF');
+      return;
+    }
     const clone = clonePaf();
     clone.novoAutoPendenteAcao = false;
     clone.recursoCffDataRemessa = ymdToBr(cffDataRemessa);
     clone.recursoCffResultado = cffResultadoJulgamento;
+    const todayYmd = toYmd(new Date());
+    if (clone.modeloF) {
+      clone.modeloF = {
+        ...clone.modeloF,
+        dataRemessaCff: cffDataRemessa,
+        oficioRemessaNumero: cffOficioRemessa.trim() || clone.modeloF.oficioRemessaNumero
+      };
+    }
 
     if (cffResultadoJulgamento === 'PROCEDENTE') {
       clone.dataArquivamento = new Date().toLocaleDateString('pt-BR');
       clone.motivoArquivamento = `Recurso ao CFF julgado PROCEDENTE (Prot. ${clone.recursoCffNumeroProtocolo}).`;
       clone.statusGeral = 'ARQUIVADO';
+      clone.passoAtual = 15;
 
       adicionarPecaPaginada(clone, {
         codigoAnexo: 'ACORDAO_CFF',
@@ -867,13 +1857,24 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
         setorResponsavel: 'CFF / Arquivo Digital'
       });
 
-      registrarMovimentacaoPAF(clone, {
-        setorOrigem: 'CFF — Conselho Federal',
+      const mov = registrarMovimentacaoPAF(clone, {
+        setorOrigem: 'CFF / Fiscalização',
         setorDestino: 'Arquivo Digital (PAF)',
         faseNova: 'ARQUIVADO_DEFERIDO',
         situacao: 'ARQUIVADO — CFF PROCEDENTE',
         descricao: `Decisão final do CFF favorável ao autuado. PAF encerrado.`,
-        usuario: usuarioNome
+        usuario: usuarioNome,
+        etapaId: 'ETAPA_RESULTADO_CFF',
+        tipoMovimento: 'AVANCO'
+      });
+
+      markEtapaConcluida(clone, {
+        etapaId: 'ETAPA_RESULTADO_CFF',
+        usuario: usuarioNome,
+        setorOrigem: userAccess.setorLabel,
+        encaminhadoParaSetor: 'Arquivo Digital (CFF Procedente)',
+        faseDestino: 'ARQUIVADO_DEFERIDO',
+        movSeq: mov.seq
       });
 
       storageService.savePaf(clone);
@@ -886,54 +1887,543 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
         clone.boletoDataVencimento = lanc.dataVencimento;
         clone.boletoValor = lanc.valorTotal;
       }
-      clone.dataLimiteDividaAtiva = addDaysYmd(toYmd(new Date()), Number(council.pafPrazoDividaAtivaDias ?? 120));
+      clone.dataLimiteDividaAtiva = addDaysYmd(todayYmd, Number(council.pafPrazoDividaAtivaDias ?? 120));
       clone.statusGeral = 'AGUARDANDO PAGAMENTO';
+      clone.passoAtual = 13;
+      clone.modeloG = {
+        ...(clone.modeloG || {}),
+        origemCobranca: 'CFF_IMPROCEDENTE',
+        dataDespachoFiscalizacao: todayYmd,
+        fiscalResponsavel: usuarioNome,
+        valorMultaCobrar: Number(clone.boletoValor || clone.valorMulta || 0),
+        dataRecebimentoTesouraria: todayYmd,
+        tesoureiroResponsavel: diretoriaDocs.tesoureiro || council.tesoureiro,
+        boletoNumero: lanc?.id,
+        boletoVencimento: clone.boletoDataVencimento,
+        situacaoPagamento: 'AGUARDANDO_VENCIMENTO'
+      };
 
       adicionarPecaPaginada(clone, {
-        codigoAnexo: 'ACORDAO_CFF',
-        titulo: 'Decisão Final do CFF — Recurso IMPROCEDENTE (Remessa à Tesouraria)',
+        codigoAnexo: 'MODELO G / CFF',
+        titulo: 'Decisão CFF IMPROCEDENTE & MODELO G (Remessa à Tesouraria)',
         conteudoResumo: `O CFF manteve a penalidade (Improcedente). Emitido boleto na Tesouraria (R$ ${Number(clone.boletoValor || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}, vencimento ${clone.boletoDataVencimento}).`,
+        conteudoCompletoHtml: buildHtmlModeloG(clone, council, diretoriaDocs),
         assinadoPor: usuarioNome,
         setorResponsavel: 'CFF / Tesouraria'
       });
 
-      registrarMovimentacaoPAF(clone, {
-        setorOrigem: 'CFF — Conselho Federal',
+      const mov = registrarMovimentacaoPAF(clone, {
+        setorOrigem: 'CFF / Fiscalização',
         setorDestino: 'Tesouraria / Financeiro',
         faseNova: 'EM_COBRANCA_TESOURARIA',
         situacao: 'CFF IMPROCEDENTE — BOLETO EMITIDO',
-        descricao: `Recurso improvido pelo CFF. Boleto gerado na Tesouraria.`,
-        usuario: usuarioNome
+        descricao: `Recurso improvido pelo CFF. Despacho Modelo G e boleto gerados na Tesouraria.`,
+        usuario: usuarioNome,
+        etapaId: 'ETAPA_RESULTADO_CFF',
+        tipoMovimento: 'AVANCO'
+      });
+
+      markEtapaConcluida(clone, {
+        etapaId: 'ETAPA_RESULTADO_CFF',
+        usuario: usuarioNome,
+        setorOrigem: userAccess.setorLabel,
+        encaminhadoParaSetor: 'Tesouraria / Financeiro (Modelo G — Cobrança)',
+        encaminhadoParaCompetencia: 'TESOURARIA',
+        faseDestino: 'EM_COBRANCA_TESOURARIA',
+        movSeq: mov.seq
       });
 
       storageService.savePaf(clone);
-      toastService.info('Recurso Improcedente', 'Boleto de multa gerado na Tesouraria.');
+      toastService.info('Recurso Improcedente', 'Modelo G e boleto de multa gerados na Tesouraria.');
     }
   };
 
   const handleConfirmarPagamentoBoleto = () => {
+    if (!lockTesouraria.canActNow) {
+      denyEtapaAction('ETAPA_TESOURARIA');
+      return;
+    }
+    const todayYmd = toYmd(new Date());
     if (!lancamentoVinculado) {
       const lanc = storageService.gerarLancamentoMultaPaf(paf.id, { diasVencimento: 30 });
       if (lanc) {
         const clone = clonePaf();
         clone.lancamentoFinanceiroId = lanc.id;
+        clone.passoAtual = 15;
+        clone.modeloG = {
+          ...(clone.modeloG || {}),
+          situacaoPagamento: 'PAGA',
+          dataPagamento: todayYmd,
+          valorPago: lanc.valorTotal
+        };
         storageService.savePaf(clone);
         storageService.baixarLancamento(lanc.id, 'Quitação Direta PAF');
       }
     } else {
+      const clone = clonePaf();
+      clone.passoAtual = 15;
+      clone.modeloG = {
+        ...(clone.modeloG || {}),
+        situacaoPagamento: 'PAGA',
+        dataPagamento: todayYmd,
+        valorPago: lancamentoVinculado.valorTotal
+      };
+      storageService.savePaf(clone);
       storageService.baixarLancamento(lancamentoVinculado.id, 'Baixa / Quitação no PAF');
     }
     toastService.success('Multa Quitada!', 'Boleto baixado e PAF arquivado automaticamente.');
   };
 
   const handleEnviarDividaAtiva = () => {
+    if (!lockTesouraria.canActNow) {
+      denyEtapaAction('ETAPA_TESOURARIA');
+      return;
+    }
     const cob = storageService.encaminharPafDividaAtiva(paf.id, usuarioNome);
     if (cob) {
+      const fresh = storageService.getPafById(paf.id);
+      if (fresh) {
+        const todayYmd = toYmd(new Date());
+        fresh.passoAtual = 15;
+        fresh.modeloG = {
+          ...(fresh.modeloG || {}),
+          situacaoPagamento: 'NAO_PAGA',
+          dataEncaminhamentoJuridico: todayYmd,
+          procuradorResponsavel: usuarioNome,
+          cdaNumero: cob.numeroCDA || fresh.modeloG?.cdaNumero,
+          dataInscricaoDividaAtiva: cob.dataCDA || todayYmd
+        };
+        storageService.savePaf(fresh);
+      }
       toastService.success('Encaminhado à Dívida Ativa!', `Processo de Cobrança criado para lavratura de CDA no módulo Jurídico.`);
     }
   };
 
+  const handleSalvarModeloGDividaAtiva = () => {
+    if (!lockDividaAtiva.hasCompetency && !userAccess.isFullAdminOverride) {
+      denyEtapaAction('ETAPA_DIVIDA_ATIVA');
+      return;
+    }
+    if (!cdaNumeroEdit.trim() && !acaoExecucaoEdit.trim()) {
+      toastService.warning('Dados da CDA', 'Informe o Número da CDA ou o Número da Ação de Execução Fiscal.');
+      return;
+    }
+    const clone = clonePaf();
+    const todayYmd = toYmd(new Date());
+    clone.passoAtual = 15;
+    clone.modeloG = {
+      ...(clone.modeloG || {}),
+      situacaoPagamento: 'NAO_PAGA',
+      dataEncaminhamentoJuridico: clone.modeloG?.dataEncaminhamentoJuridico || todayYmd,
+      procuradorResponsavel: usuarioNome,
+      cdaNumero: cdaNumeroEdit.trim() || clone.modeloG?.cdaNumero,
+      dataInscricaoDividaAtiva: cdaDataEdit || clone.modeloG?.dataInscricaoDividaAtiva || todayYmd,
+      acaoExecucaoNumero: acaoExecucaoEdit.trim() || undefined,
+      observacoesJuridico: cdaObsJuridicoEdit.trim() || undefined
+    };
+
+    adicionarPecaPaginada(clone, {
+      codigoAnexo: 'MODELO G / CDA',
+      titulo: `MODELO G — Atualização Jurídica / CDA ${clone.modeloG.cdaNumero || 'S/N'}`,
+      conteudoResumo: `CDA nº ${clone.modeloG.cdaNumero || '---'} inscrita em ${ymdToBr(clone.modeloG.dataInscricaoDividaAtiva) || '---'}. Execução Fiscal: ${clone.modeloG.acaoExecucaoNumero || 'Pendente de ajuizamento'}.`,
+      conteudoCompletoHtml: buildHtmlModeloG(clone, council, diretoriaDocs),
+      assinadoPor: usuarioNome,
+      setorResponsavel: 'Setor Jurídico / Procuradoria'
+    });
+
+    const mov = registrarMovimentacaoPAF(clone, {
+      setorOrigem: 'Setor Jurídico / Procuradoria',
+      setorDestino: clone.modeloG.acaoExecucaoNumero ? 'Execução Fiscal Ajuizada' : 'Setor Jurídico (CDA Lavrada)',
+      faseNova: 'DIVIDA_ATIVA_JURIDICO',
+      situacao: clone.modeloG.acaoExecucaoNumero ? 'EXECUÇÃO FISCAL AJUIZADA' : 'CDA INSCRITA EM DÍVIDA ATIVA',
+      descricao: `Modelo G atualizado por ${usuarioNome}. CDA: ${clone.modeloG.cdaNumero || 'N/I'}${clone.modeloG.acaoExecucaoNumero ? ` • Execução Fiscal nº ${clone.modeloG.acaoExecucaoNumero}` : ''}.`,
+      usuario: usuarioNome,
+      etapaId: 'ETAPA_DIVIDA_ATIVA',
+      tipoMovimento: 'AVANCO'
+    });
+
+    markEtapaConcluida(clone, {
+      etapaId: 'ETAPA_DIVIDA_ATIVA',
+      usuario: usuarioNome,
+      setorOrigem: 'Setor Jurídico / Procuradoria',
+      encaminhadoParaSetor: clone.modeloG.acaoExecucaoNumero ? `Execução Fiscal (${clone.modeloG.acaoExecucaoNumero})` : 'Cobrança Judicial / Execução Fiscal',
+      encaminhadoParaCompetencia: 'JURIDICO',
+      faseDestino: 'DIVIDA_ATIVA_JURIDICO',
+      movSeq: mov.seq
+    });
+
+    if (cobrancaVinculada) {
+      storageService.saveCobranca({
+        ...cobrancaVinculada,
+        numeroCDA: clone.modeloG.cdaNumero || cobrancaVinculada.numeroCDA,
+        dataCDA: clone.modeloG.dataInscricaoDividaAtiva || cobrancaVinculada.dataCDA,
+        numeroProcessoJudicial: clone.modeloG.acaoExecucaoNumero || cobrancaVinculada.numeroProcessoJudicial,
+        faseCobranca: clone.modeloG.acaoExecucaoNumero ? 'Execução Fiscal' : 'CDA Emitida'
+      });
+    }
+
+    storageService.savePaf(clone);
+    toastService.success(
+      'Modelo G / Dívida Ativa Salvo!',
+      clone.modeloG.acaoExecucaoNumero
+        ? 'Execução Fiscal registrada e alerta de 120 dias concluído.'
+        : 'Dados da CDA salvos e sincronizados com o módulo Jurídico.'
+    );
+  };
+
+  const handleDevolverEtapaAnterior = () => {
+    if (!canReturnPrev) {
+      toastService.error('Competência Restrita', 'Apenas o setor que está atualmente com o PAF pode devolvê-lo para alteração.');
+      return;
+    }
+    if (!devolucaoAlvo) {
+      toastService.warning('Selecione a Etapa', 'Escolha qual etapa anterior deverá ser devolvida para alteração.');
+      return;
+    }
+    const clone = clonePaf();
+    const res = executarDevolucaoParaAlteracao(clone, {
+      etapaAlvo: devolucaoAlvo,
+      motivo: devolucaoMotivo,
+      usuario: usuarioNome,
+      setorAtualLabel: userAccess.setorLabel
+    });
+    if (!res.ok) {
+      toastService.warning('Motivo Obrigatório', res.error || 'Informe a justificativa da devolução.');
+      return;
+    }
+    storageService.savePaf(clone);
+    setShowDevolucaoPanel(false);
+    setDevolucaoAlvo('');
+    setDevolucaoMotivo('');
+    toastService.success('Devolvido para Alteração!', 'O setor responsável pela etapa selecionada já pode editar os dados.');
+  };
+
+  const openEditEtapa = (etapaId: PafEtapaId) => {
+    const lock = getEtapaLockState(paf, etapaId, userAccess, currentUser);
+    if (!lock.canEdit) {
+      toastService.error(
+        'Edição Bloqueada',
+        lock.lockedBySubsequentSector
+          ? `Outro setor (${lock.lockedByOtherSectorName}) já deu andamento ao PAF. Solicite a devolução para alterar.`
+          : 'Você não possui competência para editar esta etapa.'
+      );
+      return;
+    }
+    setEditingEtapaId(etapaId);
+    if (etapaId === 'ETAPA_DEFESA') {
+      setEditDraft({
+        protocoloNumero: paf.defesaProtocoloNumero || '',
+        dataProtocolo: paf.defesaDataProtocolo || toYmd(new Date()),
+        representante: paf.defesaRepresentanteLegal || '',
+        motivos: paf.defesaMotivosFatoDireito || '',
+        diligencias: paf.defesaPedidoDiligencias || ''
+      });
+    } else if (etapaId === 'ETAPA_INSTRUCAO') {
+      setEditDraft({
+        q1: paf.modeloB?.quesito1EstabelecimentoRegular || 'SIM',
+        q2: paf.modeloB?.quesito2Prazo5DiasRespeitado || 'SIM',
+        q5: paf.modeloB?.quesito5RepresentatividadeComprovada || 'SIM',
+        q7: paf.modeloB?.quesito7FatoRegularizadoPosteriormente || 'NAO',
+        resumo: paf.modeloB?.resumoInstrucao || ''
+      });
+    } else if (etapaId === 'ETAPA_AD_REFERENDUM') {
+      setEditDraft({
+        resultado: paf.modeloA?.despachoFinalDestino === 'ARQUIVADO' ? 'DEFERIDO' : 'INDEFERIDO',
+        reuniao: paf.modeloA?.homologacaoPlenariaReuniao || paf.numeroReuniaoPlenaria || '',
+        data: paf.modeloA?.dataAdReferendum || toYmd(new Date()),
+        observacoes: paf.modeloA?.observacoes || '',
+        assinatura: paf.modeloA?.assinaturaDataUrl
+      });
+    } else if (etapaId === 'ETAPA_PARECER_JURIDICO') {
+      setEditDraft({
+        sugestao: paf.parecerJuridicoSugestao || 'INDEFERIMENTO',
+        texto: paf.parecerJuridicoTexto || ''
+      });
+    } else if (etapaId === 'ETAPA_DIRETORIA_RELATOR') {
+      setEditDraft({
+        relatorId: paf.conselheiroRelatorId || '',
+        relatorNome: paf.conselheiroRelatorNome || '',
+        diligencias: paf.diligenciasDeterminadas || '',
+        despachoTexto: paf.modeloC?.despachoDiretoriaTexto || '',
+        assinatura: paf.modeloC?.assinaturaDataUrl
+      });
+    } else if (etapaId === 'ETAPA_VOTO_RELATOR') {
+      setEditDraft({
+        votoTexto: paf.modeloD?.votoFundamentacao || paf.votoRelatorTexto || '',
+        conclusao: paf.modeloD?.votoConclusao || 'INDEFERIDO',
+        motivoDeferimento: paf.modeloD?.motivoDeferimento || '',
+        naoImpedimento: Boolean(paf.modeloD?.declaracaoNaoImpedimento),
+        assinatura: paf.modeloD?.assinaturaDataUrl
+      });
+    } else if (etapaId === 'ETAPA_PLENARIA') {
+      setEditDraft({
+        reuniao: paf.modeloE?.numeroReuniaoPlenaria || paf.numeroReuniaoPlenaria || '',
+        tipoReuniao: paf.modeloE?.tipoReuniao || 'ORDINARIA',
+        data: paf.modeloE?.dataReuniao || toYmd(new Date()),
+        resultado: paf.modeloE?.resultadoPlenario || 'INDEFERIDO',
+        tipoVotacao: paf.modeloE?.tipoVotacao || 'UNANIMIDADE',
+        placar: paf.modeloE?.placarVotacao || '',
+        assinaturaPres: paf.modeloE?.assinaturaPresidenteDataUrl || council.assinaturaPresidenteUrl,
+        assinaturaSec: paf.modeloE?.assinaturaSecretarioDataUrl || council.assinaturaSecretarioGeralUrl
+      });
+    } else if (etapaId === 'ETAPA_NOTIFICACAO_MULTA') {
+      setEditDraft({
+        observacaoPadrao: paf.observacaoPadraoSiscon || '',
+        complemento: paf.complementoAutoMulta || '',
+        via: paf.notificacaoMultaVia || 'AMBOS'
+      });
+    } else if (etapaId === 'ETAPA_JUNTADA_AR') {
+      setEditDraft({
+        arNumero: paf.arNumeroRegistro || '',
+        arDataPostagem: paf.arDataPostagem || toYmd(new Date()),
+        arDataJuntada: paf.arDataJuntada || toYmd(new Date())
+      });
+    }
+  };
+
+  const handleSaveEditedEtapa = (etapaId: PafEtapaId) => {
+    const lock = getEtapaLockState(paf, etapaId, userAccess, currentUser);
+    if (!lock.canEdit) {
+      toastService.error('Edição Bloqueada', 'Outro setor já deu andamento ao PAF.');
+      return;
+    }
+    const clone = clonePaf();
+    const completion = getEtapaCompletionInfo(clone, etapaId);
+    const nowStr = new Date().toLocaleString('pt-BR');
+    const keepFase = clone.faseAtual;
+
+    if (etapaId === 'ETAPA_DEFESA') {
+      if (!String(editDraft.motivos || '').trim()) {
+        toastService.warning('Campo Obrigatório', 'Informe os motivos de fato e de direito.');
+        return;
+      }
+      clone.defesaProtocoloNumero = String(editDraft.protocoloNumero || clone.defesaProtocoloNumero || '');
+      clone.defesaDataProtocolo = String(editDraft.dataProtocolo || clone.defesaDataProtocolo || '');
+      clone.defesaRepresentanteLegal = String(editDraft.representante || clone.defesaRepresentanteLegal || '');
+      clone.defesaMotivosFatoDireito = String(editDraft.motivos || '').trim();
+      clone.defesaPedidoDiligencias = String(editDraft.diligencias || '').trim() || undefined;
+      if (clone.defesaDataProtocolo) {
+        clone.classificacaoDefesa = classificarDefesaPorData(clone.defesaDataProtocolo, clone.dataFimPrazoDefesa);
+      }
+    } else if (etapaId === 'ETAPA_INSTRUCAO') {
+      clone.modeloB = {
+        ...(clone.modeloB || {
+          autuacaoArt24SemRt: false,
+          autuacaoArt24SemRegistro: false,
+          autuacaoArt24AusenciaRt: false,
+          quesito1EstabelecimentoRegular: 'SIM',
+          quesito2Prazo5DiasRespeitado: 'SIM',
+          quesito3DefesaApresentada: 'SIM',
+          quesito4DefesaTempestiva: 'TEMPESTIVA',
+          quesito5RepresentatividadeComprovada: 'SIM',
+          quesito6ReincidenciaApurada: false,
+          quesito7FatoRegularizadoPosteriormente: 'NAO',
+          destinoEncaminhamento: 'PARECER_JURIDICO'
+        }),
+        quesito1EstabelecimentoRegular: editDraft.q1 || 'SIM',
+        quesito2Prazo5DiasRespeitado: editDraft.q2 || 'SIM',
+        quesito5RepresentatividadeComprovada: editDraft.q5 || 'SIM',
+        quesito7FatoRegularizadoPosteriormente: editDraft.q7 || 'NAO',
+        resumoInstrucao: String(editDraft.resumo || '').trim() || undefined
+      };
+      if (reincidencia) {
+        adicionarPecaPaginada(clone, {
+          codigoAnexo: 'MODELO B',
+          titulo: 'MODELO B (Retificado) — Ficha de Instrução',
+          conteudoResumo: `Retificado por ${usuarioNome} em ${nowStr}.`,
+          conteudoCompletoHtml: buildHtmlModeloB(clone, council, reincidencia),
+          assinadoPor: usuarioNome,
+          setorResponsavel: 'Setor de Fiscalização'
+        });
+      }
+    } else if (etapaId === 'ETAPA_AD_REFERENDUM') {
+      if (!editDraft.assinatura) {
+        toastService.warning('Assinatura Obrigatória', 'Capture a assinatura digital da Diretoria.');
+        return;
+      }
+      clone.numeroReuniaoPlenaria = String(editDraft.reuniao || clone.numeroReuniaoPlenaria || '');
+      clone.dataPlenaria = ymdToBr(String(editDraft.data || toYmd(new Date())));
+      clone.modeloA = {
+        ...(clone.modeloA || {
+          situacaoTipo: 'SEM_DEFESA',
+          valorMultaMinimo: clone.valorMulta ?? 880,
+          valorMultaMultiplicador: clone.grauMulta ?? 1,
+          presidenteNome: usuarioNome,
+          dataAdReferendum: String(editDraft.data || toYmd(new Date())),
+          despachoFinalDestino: 'NOTIFICACAO_MULTA'
+        }),
+        homologacaoPlenariaReuniao: clone.numeroReuniaoPlenaria,
+        dataAdReferendum: String(editDraft.data || toYmd(new Date())),
+        observacoes: String(editDraft.observacoes || '').trim() || undefined,
+        assinaturaDataUrl: editDraft.assinatura,
+        assinadoPor: usuarioNome,
+        assinadoEm: nowStr
+      };
+      adicionarPecaPaginada(clone, {
+        codigoAnexo: 'MODELO A',
+        titulo: 'MODELO A (Retificado) — Ad Referendum',
+        conteudoResumo: `Retificado e assinado digitalmente por ${usuarioNome}.`,
+        conteudoCompletoHtml: buildHtmlModeloA(clone, council, diretoriaDocs),
+        assinadoPor: usuarioNome,
+        setorResponsavel: 'Diretoria Executiva'
+      });
+    } else if (etapaId === 'ETAPA_PARECER_JURIDICO') {
+      if (!String(editDraft.texto || '').trim()) {
+        toastService.warning('Parecer Vazio', 'Informe a fundamentação do parecer jurídico.');
+        return;
+      }
+      clone.parecerJuridicoSugestao = editDraft.sugestao || 'INDEFERIMENTO';
+      clone.parecerJuridicoTexto = String(editDraft.texto || '').trim();
+      clone.parecerJuridicoData = nowStr;
+      clone.parecerJuridicoResponsavel = usuarioNome;
+      adicionarPecaPaginada(clone, {
+        codigoAnexo: 'ANEXO IV',
+        titulo: `ANEXO IV (Retificado) — Parecer Jurídico (${clone.parecerJuridicoSugestao})`,
+        conteudoResumo: `Retificado por ${usuarioNome} em ${nowStr}.`,
+        assinadoPor: usuarioNome,
+        setorResponsavel: 'Setor Jurídico'
+      });
+    } else if (etapaId === 'ETAPA_DIRETORIA_RELATOR') {
+      if (!editDraft.assinatura) {
+        toastService.warning('Assinatura Obrigatória', 'Capture a assinatura digital da Diretoria.');
+        return;
+      }
+      const selectedCons = conselheirosAtivos.find(c => c.profissionalId === editDraft.relatorId || c.id === editDraft.relatorId);
+      const resNome = (selectedCons?.profissionalNome || editDraft.relatorNome || clone.conselheiroRelatorNome || '').trim();
+      clone.conselheiroRelatorId = selectedCons?.profissionalId || clone.conselheiroRelatorId;
+      clone.conselheiroRelatorCpf = selectedCons?.profissionalCpf || clone.conselheiroRelatorCpf;
+      clone.conselheiroRelatorInscricao = selectedCons?.profissionalInscricao || clone.conselheiroRelatorInscricao;
+      clone.conselheiroRelatorNome = resNome;
+      clone.diligenciasDeterminadas = String(editDraft.diligencias || '').trim() || undefined;
+      clone.modeloC = {
+        ...(clone.modeloC || {}),
+        conselheiroRelatorId: clone.conselheiroRelatorId,
+        conselheiroRelatorNome: resNome,
+        despachoDiretoriaTexto: String(editDraft.despachoTexto || '').trim() || clone.modeloC?.despachoDiretoriaTexto,
+        assinaturaDataUrl: editDraft.assinatura,
+        assinadoPor: usuarioNome,
+        assinadoEm: nowStr
+      };
+      adicionarPecaPaginada(clone, {
+        codigoAnexo: 'MODELO C',
+        titulo: `MODELO C (Retificado) — Despacho da Diretoria (${resNome})`,
+        conteudoResumo: `Retificado e assinado por ${usuarioNome} em ${nowStr}.`,
+        conteudoCompletoHtml: buildHtmlModeloC(clone, council, diretoriaDocs),
+        assinadoPor: usuarioNome,
+        setorResponsavel: 'Diretoria Executiva'
+      });
+    } else if (etapaId === 'ETAPA_VOTO_RELATOR') {
+      if (!editDraft.naoImpedimento) {
+        toastService.warning('Declaração Art. 16 Obrigatória', 'Confirme a Declaração de Não Impedimento.');
+        return;
+      }
+      if (!editDraft.assinatura) {
+        toastService.warning('Assinatura Obrigatória', 'Capture a assinatura digital do Conselheiro Relator.');
+        return;
+      }
+      clone.votoRelatorTexto = String(editDraft.votoTexto || '').trim();
+      clone.modeloD = {
+        ...(clone.modeloD || {
+          tipoFolha: 'DEFESA_ADMINISTRATIVA',
+          baseArt24Lei3820: true,
+          baseResCff566: true,
+          baseResCff700: false,
+          baseJurisprudenciaSumula: false,
+          declaracaoNaoImpedimento: true
+        }),
+        votoFundamentacao: clone.votoRelatorTexto,
+        votoConclusao: editDraft.conclusao || 'INDEFERIDO',
+        motivoDeferimento: editDraft.conclusao === 'DEFERIDO' ? String(editDraft.motivoDeferimento || '').trim() : undefined,
+        declaracaoNaoImpedimento: true,
+        assinaturaDataUrl: editDraft.assinatura,
+        assinadoPor: clone.conselheiroRelatorNome || usuarioNome,
+        assinadoEm: nowStr
+      };
+      adicionarPecaPaginada(clone, {
+        codigoAnexo: 'MODELO D',
+        titulo: `MODELO D (Retificado) — Folha de Voto`,
+        conteudoResumo: `Voto retificado por ${usuarioNome} em ${nowStr}. Conclusão: ${clone.modeloD.votoConclusao}.`,
+        conteudoCompletoHtml: buildHtmlModeloD(clone, council),
+        assinadoPor: clone.conselheiroRelatorNome || usuarioNome,
+        setorResponsavel: 'Conselheiro Relator'
+      });
+    } else if (etapaId === 'ETAPA_PLENARIA') {
+      clone.numeroReuniaoPlenaria = String(editDraft.reuniao || clone.numeroReuniaoPlenaria || '');
+      clone.dataPlenaria = ymdToBr(String(editDraft.data || toYmd(new Date())));
+      clone.resultadoJulgamento = editDraft.resultado || clone.resultadoJulgamento;
+      clone.modeloE = {
+        ...(clone.modeloE || {
+          numeroReuniaoPlenaria: clone.numeroReuniaoPlenaria,
+          tipoReuniao: 'ORDINARIA',
+          dataReuniao: String(editDraft.data || toYmd(new Date())),
+          tipoApreciacao: 'JULGAMENTO_RECURSO_DEFESA',
+          resultadoPlenario: 'INDEFERIDO',
+          tipoVotacao: 'UNANIMIDADE'
+        }),
+        numeroReuniaoPlenaria: clone.numeroReuniaoPlenaria,
+        tipoReuniao: editDraft.tipoReuniao || 'ORDINARIA',
+        dataReuniao: String(editDraft.data || toYmd(new Date())),
+        resultadoPlenario: editDraft.resultado || 'INDEFERIDO',
+        tipoVotacao: editDraft.tipoVotacao || 'UNANIMIDADE',
+        placarVotacao: String(editDraft.placar || '').trim() || undefined,
+        assinaturaPresidenteDataUrl: editDraft.assinaturaPres,
+        assinaturaSecretarioDataUrl: editDraft.assinaturaSec
+      };
+      adicionarPecaPaginada(clone, {
+        codigoAnexo: 'MODELO E',
+        titulo: `MODELO E (Retificado) — Certidão de Ata de Plenária`,
+        conteudoResumo: `Ata retificada por ${usuarioNome} em ${nowStr}.`,
+        conteudoCompletoHtml: buildHtmlModeloE(clone, council, diretoriaDocs),
+        assinadoPor: usuarioNome,
+        setorResponsavel: 'Plenária / Secretaria'
+      });
+    } else if (etapaId === 'ETAPA_NOTIFICACAO_MULTA') {
+      clone.observacaoPadraoSiscon = String(editDraft.observacaoPadrao || '').trim();
+      clone.complementoAutoMulta = String(editDraft.complemento || '').trim() || undefined;
+      clone.notificacaoMultaVia = editDraft.via || clone.notificacaoMultaVia;
+    } else if (etapaId === 'ETAPA_JUNTADA_AR') {
+      clone.arNumeroRegistro = String(editDraft.arNumero || '').trim();
+      clone.arDataPostagem = String(editDraft.arDataPostagem || clone.arDataPostagem || '');
+      clone.arDataJuntada = String(editDraft.arDataJuntada || clone.arDataJuntada || '');
+      if (clone.arDataJuntada) {
+        const diasRecurso = Number(council.pafPrazoRecursoCffDias ?? 15);
+        clone.prazoRecursoCffLimite = proximoDiaUtilYmd(addDaysYmd(clone.arDataJuntada, diasRecurso));
+      }
+    }
+
+    const etapaMeta = PAF_ETAPAS_MAP[etapaId];
+    const mov = registrarMovimentacaoPAF(clone, {
+      setorOrigem: userAccess.setorLabel,
+      setorDestino: completion.encaminhadoParaSetor || userAccess.setorLabel,
+      faseNova: keepFase,
+      situacao: `ETAPA EDITADA (${etapaMeta.modelo || etapaMeta.titulo})`,
+      descricao: `Etapa "${etapaMeta.titulo}" alterada por ${usuarioNome} (${userAccess.setorLabel}).`,
+      usuario: usuarioNome,
+      etapaId,
+      tipoMovimento: 'EDICAO'
+    });
+
+    markEtapaConcluida(clone, {
+      etapaId,
+      usuario: usuarioNome,
+      setorOrigem: etapaMeta.setorResponsavelLabel,
+      encaminhadoParaSetor: completion.encaminhadoParaSetor || 'Próximo Setor',
+      encaminhadoParaCompetencia: completion.encaminhadoParaCompetencia,
+      faseDestino: completion.faseDestino || keepFase,
+      movSeq: mov.seq,
+      isEditOnly: true
+    });
+
+    storageService.savePaf(clone);
+    setEditingEtapaId(null);
+    toastService.success('Etapa Atualizada!', `Alterações em "${etapaMeta.titulo}" salvas com sucesso.`);
+  };
+
   const handleDelete = () => {
+    if (!userAccess.canDeletePaf) {
+      toastService.error('Permissão Negada', 'Apenas a Administração Geral pode excluir um PAF.');
+      return;
+    }
     storageService.deletePaf(paf.id);
     toastService.success('PAF Excluído', `O processo ${paf.numeroProcessoFisc} foi removido.`);
     onDeleted?.();
@@ -966,10 +2456,92 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
       const d = calcularDiasRestantesYmd(paf.dataLimiteDividaAtiva);
       return d !== null ? { label: `Limite Dívida Ativa: ${ymdToBr(paf.dataLimiteDividaAtiva)}`, dias: d } : null;
     }
+    if (paf.faseAtual === 'DIVIDA_ATIVA_JURIDICO' && paf.dataLimiteDividaAtiva && !paf.modeloG?.acaoExecucaoNumero) {
+      const d = calcularDiasRestantesYmd(paf.dataLimiteDividaAtiva);
+      return d !== null ? { label: `Execução CDA 120d: ${ymdToBr(paf.dataLimiteDividaAtiva)}`, dias: d } : null;
+    }
     return null;
   };
 
   const prazoInfo = getPrazoBadge();
+  const concludedEtapas = PAF_ETAPAS_META.filter(et => getEtapaCompletionInfo(paf, et.id).concluida);
+
+  const renderStageAccessBanner = (
+    etapaId: PafEtapaId,
+    lock: ReturnType<typeof getEtapaLockState>
+  ) => {
+    const etapaMeta = PAF_ETAPAS_MAP[etapaId];
+    if (lock.isReturnedForEdit && lock.canActNow) {
+      return (
+        <div className="rounded-xl border-2 border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 flex items-start gap-2.5">
+          <RotateCcw className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+          <div className="space-y-0.5">
+            <div className="font-extrabold uppercase tracking-wide text-[11px]">
+              Etapa Devolvida para Alteração — Edição Liberada
+            </div>
+            <p className="text-[11px] text-amber-900">
+              Devolvida por <strong>{lock.completionInfo.devolvidoPor || 'Setor'}</strong> (
+              {lock.completionInfo.devolvidoPorSetor || 'Setor Posterior'}) em{' '}
+              {lock.completionInfo.devolvidoEm || '---'}.{' '}
+              {lock.completionInfo.devolucaoMotivo && (
+                <>Motivo: <strong>"{lock.completionInfo.devolucaoMotivo}"</strong></>
+              )}
+            </p>
+          </div>
+        </div>
+      );
+    }
+
+    if (lock.canActNow) return null;
+
+    if (lock.lockedBySubsequentSector) {
+      return (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-950 flex items-start gap-2.5">
+          <Lock className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
+          <div>
+            <div className="font-extrabold text-[11px] uppercase tracking-wide">
+              Etapa Bloqueada — Outro Setor Já Deu Andamento
+            </div>
+            <p className="text-[11px] text-rose-800 mt-0.5">
+              O setor <strong>{lock.lockedByOtherSectorName}</strong> já tramitou etapas posteriores. Não é possível avançar ou alterar esta etapa, a menos que o setor atual devolva o PAF para alteração.
+            </p>
+          </div>
+        </div>
+      );
+    }
+
+    if (lock.concluida) {
+      return (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-950 flex items-start gap-2.5">
+          <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+          <div>
+            <div className="font-extrabold text-[11px] uppercase tracking-wide">
+              Etapa Concluída e Encaminhada
+            </div>
+            <p className="text-[11px] text-emerald-900 mt-0.5">
+              Concluída por <strong>{lock.completionInfo.concluidaPor || 'Responsável'}</strong> em{' '}
+              <strong>{lock.completionInfo.concluidaEm || '---'}</strong> → Encaminhada para:{' '}
+              <strong>{lock.completionInfo.encaminhadoParaSetor || 'Próximo Setor'}</strong>. Sua atuação nesta fase já foi finalizada.
+            </p>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="rounded-xl border border-slate-300 bg-slate-100 p-3 text-xs text-slate-800 flex items-start gap-2.5">
+        <Lock className="w-4 h-4 text-slate-600 shrink-0 mt-0.5" />
+        <div>
+          <div className="font-extrabold text-[11px] uppercase tracking-wide">
+            Modo Somente Leitura — Competência de Outro Setor
+          </div>
+          <p className="text-[11px] text-slate-600 mt-0.5">
+            Esta etapa é de competência exclusiva de <strong>{etapaMeta.setorResponsavelLabel}</strong>. Seu acesso atual ({userAccess.setorLabel}) permite apenas visualização.
+          </p>
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-1.5 sm:p-4 bg-slate-950/75 backdrop-blur-xs">
@@ -1020,33 +2592,35 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
               <Printer className="w-3.5 h-3.5 shrink-0" />
               <span>Imprimir Dossiê ({paf.pecasProcessuais?.length || 0} fls)</span>
             </button>
-            {!confirmDelete ? (
-              <button
-                type="button"
-                onClick={() => setConfirmDelete(true)}
-                className="p-1.5 sm:p-2 rounded-lg bg-white/10 hover:bg-rose-600 text-slate-200 hover:text-white transition-colors cursor-pointer"
-                title="Excluir PAF"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-            ) : (
-              <div className="flex items-center gap-1 bg-rose-900/90 px-2 py-1 rounded-lg border border-rose-400">
-                <span className="text-[11px] font-bold text-white">Confirmar?</span>
+            {userAccess.canDeletePaf && (
+              !confirmDelete ? (
                 <button
                   type="button"
-                  onClick={handleDelete}
-                  className="px-2 py-0.5 bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold rounded cursor-pointer"
+                  onClick={() => setConfirmDelete(true)}
+                  className="p-1.5 sm:p-2 rounded-lg bg-white/10 hover:bg-rose-600 text-slate-200 hover:text-white transition-colors cursor-pointer"
+                  title="Excluir PAF"
                 >
-                  Sim
+                  <Trash2 className="w-4 h-4" />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmDelete(false)}
-                  className="px-2 py-0.5 bg-slate-700 hover:bg-slate-600 text-white text-[11px] rounded cursor-pointer"
-                >
-                  Não
-                </button>
-              </div>
+              ) : (
+                <div className="flex items-center gap-1 bg-rose-900/90 px-2 py-1 rounded-lg border border-rose-400">
+                  <span className="text-[11px] font-bold text-white">Confirmar?</span>
+                  <button
+                    type="button"
+                    onClick={handleDelete}
+                    className="px-2 py-0.5 bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold rounded cursor-pointer"
+                  >
+                    Sim
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(false)}
+                    className="px-2 py-0.5 bg-slate-700 hover:bg-slate-600 text-white text-[11px] rounded cursor-pointer"
+                  >
+                    Não
+                  </button>
+                </div>
+              )
             )}
             <button
               type="button"
@@ -1071,6 +2645,11 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
               <span className="hidden sm:inline text-slate-400">•</span>
               <span className="text-slate-600">
                 Setor Responsável: <strong className="text-slate-900">{meta.setorResponsavel}</strong>
+              </span>
+              <span className="hidden sm:inline text-slate-400">•</span>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-900 font-bold text-[11px]">
+                <ShieldCheck className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                <span>Sua Competência: {userAccess.setorLabel}</span>
               </span>
             </div>
 
@@ -1187,14 +2766,20 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
                           )}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={handleConfirmarCienciaNovoAuto}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-extrabold shadow-xs shrink-0 cursor-pointer"
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        Confirmar Ciência / Concluir Alerta Azul
-                      </button>
+                      {canConfirmarCiencia ? (
+                        <button
+                          type="button"
+                          onClick={handleConfirmarCienciaNovoAuto}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-extrabold shadow-xs shrink-0 cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Confirmar Ciência / Concluir Alerta Azul
+                        </button>
+                      ) : (
+                        <span className="px-2.5 py-1 rounded-lg bg-blue-100 border border-blue-300 text-blue-900 text-[11px] font-bold shrink-0">
+                          Aguardando ciência (Fiscalização/Secretaria)
+                        </span>
+                      )}
                     </div>
                   </div>
                 )}
@@ -1224,14 +2809,20 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
                           </p>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={handleConfirmarCienciaDefesaOnline}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-lg text-xs font-extrabold shadow-xs shrink-0 cursor-pointer"
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        Confirmar Ciência / Concluir Alerta
-                      </button>
+                      {canConfirmarCiencia ? (
+                        <button
+                          type="button"
+                          onClick={handleConfirmarCienciaDefesaOnline}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-lg text-xs font-extrabold shadow-xs shrink-0 cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Confirmar Ciência / Concluir Alerta
+                        </button>
+                      ) : (
+                        <span className="px-2.5 py-1 rounded-lg bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-bold shrink-0">
+                          Aguardando ciência (Fiscalização/Secretaria)
+                        </span>
+                      )}
                     </div>
                     {paf.defesaMotivosFatoDireito && (
                       <div className="bg-white/90 border border-amber-200 rounded-lg p-3 text-[11px] text-slate-800 space-y-1">
@@ -1252,31 +2843,52 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
                   </div>
                 )}
 
-                {/* Linha do Tempo Visual Resumida POP 002 */}
-                <div className="bg-white rounded-xl border border-slate-200 p-3.5 sm:p-4">
-                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 mb-2.5 sm:mb-3">
-                    Fluxo Digital POP 002 — Progresso do Processo
+                {/* Matriz Mestre 15 Passos do PAF 2019 (Resolução CFF 566/2012) + Modelos Oficiais A–G */}
+                <div className="bg-white rounded-xl border border-slate-200 p-3.5 sm:p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-700">
+                        Matriz Mestre de Tramitação — 15 Passos (PAF 2019 / Res. CFF nº 566/2012)
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        Passo Atual: <strong className="text-indigo-700 tabular-nums">{resolvePassoAtualPAF(paf)}/15</strong> —{' '}
+                        {MATRIZ_15_PASSOS_PAF.find(s => s.passo === resolvePassoAtualPAF(paf))?.titulo}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {canQuickForward && !['AGUARDANDO_AD_REFERENDUM', 'AGUARDANDO_RELATOR_DIRETORIA', 'AGUARDANDO_PLENARIA', 'ARQUIVADO_DEFERIDO', 'ARQUIVADO_PAGO'].includes(paf.faseAtual) && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleEncaminharRapido('DIRETORIA_RELATOR')}
+                            className="px-2.5 py-1 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-800 text-[10px] font-bold cursor-pointer"
+                            title="Enviar este PAF para a fila da Diretoria (Portal da Diretoria)"
+                          >
+                            Encaminhar Diretoria
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleEncaminharRapido('PLENARIO')}
+                            className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 text-[10px] font-bold cursor-pointer"
+                            title="Colocar este PAF em pauta no Plenário (Conselheiros)"
+                          >
+                            Encaminhar Plenário
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
-                  <div className="grid grid-cols-2 xs:grid-cols-3 sm:grid-cols-5 lg:grid-cols-10 gap-1.5 text-[10px]">
-                    {[
-                      { step: 1, title: '1. Defesa (5d)' },
-                      { step: 2, title: '2. Instrução' },
-                      { step: 3, title: '3. Jur./Ad Ref.' },
-                      { step: 4, title: '4. Relator' },
-                      { step: 5, title: '5. Plenária' },
-                      { step: 6, title: '6. Multa (15d)' },
-                      { step: 7, title: '7. AR Notif.' },
-                      { step: 8, title: '8. CFF (15d)' },
-                      { step: 9, title: '9. Tesouraria' },
-                      { step: 10, title: '10. Fim/DA' }
-                    ].map(s => {
-                      const currentStep = meta.stepOrder;
-                      const done = currentStep > s.step;
-                      const active = currentStep === s.step;
+
+                  <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-15 gap-1 text-[10px]">
+                    {MATRIZ_15_PASSOS_PAF.map(s => {
+                      const currentStep = resolvePassoAtualPAF(paf);
+                      const done = currentStep > s.passo;
+                      const active = currentStep === s.passo;
                       return (
                         <div
-                          key={s.step}
-                          className={`px-2 py-1.5 rounded-lg border text-center font-bold transition-colors ${
+                          key={s.passo}
+                          title={`Passo ${s.passo}: ${s.titulo} (${s.setor}) — ${s.descricao}`}
+                          className={`px-1.5 py-1.5 rounded-lg border text-center font-bold transition-colors leading-tight ${
                             active
                               ? 'bg-indigo-600 text-white border-indigo-700 shadow-xs'
                               : done
@@ -1284,27 +2896,85 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
                               : 'bg-slate-50 text-slate-500 border-slate-200'
                           }`}
                         >
-                          {s.title}
+                          <div className="tabular-nums">{s.passo}</div>
+                          <div className="text-[9px] truncate font-semibold">{s.modelo ? `Mod.${s.modelo}` : s.setor.split('/')[0].trim()}</div>
                         </div>
                       );
                     })}
+                  </div>
+
+                  {/* Barra de Impressão Rápida — Modelos Oficiais CRF/AM (A a G) */}
+                  <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
+                    <span className="text-[10px] font-extrabold uppercase text-slate-500 mr-1">Documentos Oficiais:</span>
+                    <button
+                      type="button"
+                      onClick={() => printModeloAPaf(paf, council, diretoriaDocs)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[10px] font-bold cursor-pointer"
+                    >
+                      <Printer className="w-3 h-3" /> Mod. A (Ad Ref.)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => reincidencia && printModeloBPaf(paf, council, reincidencia)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-900 text-[10px] font-bold cursor-pointer"
+                    >
+                      <Printer className="w-3 h-3" /> Mod. B (Instrução)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => printModeloCPaf(paf, council, diretoriaDocs)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-[10px] font-bold cursor-pointer"
+                    >
+                      <Printer className="w-3 h-3" /> Mod. C (Despacho)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => printModeloDPaf(paf, council)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-900 text-[10px] font-bold cursor-pointer"
+                    >
+                      <Printer className="w-3 h-3" /> Mod. D (Voto)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => printModeloEPaf(paf, council, diretoriaDocs)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[10px] font-bold cursor-pointer"
+                    >
+                      <Printer className="w-3 h-3" /> Mod. E (Ata Plen.)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => printModeloFPaf(paf, council)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-900 text-[10px] font-bold cursor-pointer"
+                    >
+                      <Printer className="w-3 h-3" /> Mod. F (Rec. CFF)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => printModeloGPaf(paf, council, diretoriaDocs)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-900 text-[10px] font-bold cursor-pointer"
+                    >
+                      <Printer className="w-3 h-3" /> Mod. G (Cob./DA)
+                    </button>
                   </div>
                 </div>
 
               {/* ETAPA 1: PRAZO DE DEFESA (5 DIAS) */}
               {paf.faseAtual === 'PRAZO_DEFESA' && (
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-                  <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-5 space-y-4 shadow-xs">
-                    <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                      <div>
-                        <h3 className="font-bold text-sm text-slate-900">
-                          Protocolar Defesa Administrativa (ANEXO I Digital)
-                        </h3>
-                        <p className="text-xs text-slate-500">
-                          Prazo de 5 dias contínuos: <strong>{ymdToBr(paf.dataInicioPrazoDefesa)}</strong> até <strong>{ymdToBr(paf.dataFimPrazoDefesa)}</strong> (classificação Tempestiva/Intempestiva automática).
-                        </p>
+                <div className="space-y-3">
+                  {renderStageAccessBanner('ETAPA_DEFESA', lockDefesa)}
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                    <div className={`lg:col-span-2 bg-white rounded-xl border border-slate-200 p-5 space-y-4 shadow-xs ${!lockDefesa.canActNow ? 'opacity-70' : ''}`}>
+                      <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                        <div>
+                          <h3 className="font-bold text-sm text-slate-900">
+                            Protocolar Defesa Administrativa (ANEXO I Digital)
+                          </h3>
+                          <p className="text-xs text-slate-500">
+                            Prazo de 5 dias contínuos: <strong>{ymdToBr(paf.dataInicioPrazoDefesa)}</strong> até <strong>{ymdToBr(paf.dataFimPrazoDefesa)}</strong> (classificação Tempestiva/Intempestiva automática).
+                          </p>
+                        </div>
                       </div>
-                    </div>
+                      <fieldset disabled={!lockDefesa.canActNow} className="space-y-4">
 
                     {protocolosEmpresa.length > 0 && (
                       <div className="bg-sky-50 border border-sky-200 rounded-lg p-3">
@@ -1440,16 +3110,19 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
                     </div>
 
                     <button
+                      type="button"
+                      disabled={!lockDefesa.canActNow}
                       onClick={handleRegistrarDefesaAnexoI}
-                      className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
+                      className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
                     >
                       <FileCheck2 className="w-4 h-4" />
                       Registrar Defesa (ANEXO I) & Avançar p/ Instrução
                     </button>
+                      </fieldset>
                   </div>
 
                   {/* Decurso Sem Defesa */}
-                  <div className="bg-amber-50/70 rounded-xl border border-amber-200 p-5 flex flex-col justify-between space-y-4">
+                  <div className={`bg-amber-50/70 rounded-xl border border-amber-200 p-5 flex flex-col justify-between space-y-4 ${!lockDefesa.canActNow ? 'opacity-70' : ''}`}>
                     <div className="space-y-2">
                       <div className="flex items-center gap-2 text-amber-900 font-bold text-sm">
                         <AlertTriangle className="w-5 h-5 text-amber-600" />
@@ -1460,31 +3133,44 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
                       </p>
                     </div>
                     <button
+                      type="button"
+                      disabled={!lockDefesa.canActNow}
                       onClick={handleEncerrarSemDefesa}
-                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
                     >
                       <Clock className="w-4 h-4" />
                       Certificar Sem Defesa & Ir para Instrução
                     </button>
                   </div>
                 </div>
+                </div>
               )}
 
-              {/* ETAPA 2: AGUARDANDO INSTRUÇÃO (ANEXO II) */}
+              {/* ETAPA 2: AGUARDANDO INSTRUÇÃO (MODELO B — 7 QUESITOS) */}
               {paf.faseAtual === 'AGUARDANDO_INSTRUCAO' && reincidencia && (
                 <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4 shadow-xs">
-                  <div className="border-b border-slate-100 pb-3">
-                    <h3 className="font-bold text-sm text-slate-900">
-                      Instrução Digital Automatizada — ANEXO II (Seção 7.5 POP 002)
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      O sistema verificou automaticamente os últimos 5 anos de reincidência e a posição financeira para instruir os autos.
-                    </p>
+                  {renderStageAccessBanner('ETAPA_INSTRUCAO', lockInstrucao)}
+                  <div className="border-b border-slate-100 pb-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-bold text-sm text-slate-900">
+                        Instrução Digital — MODELO B (Ficha de Instrução de Processo — Res. CFF 566/12)
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Conferência automática dos 7 quesitos objetivos, reincidência de 5 anos e bifurcação Art. 7º.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => printModeloBPaf(paf, council, reincidencia)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5" /> Pré-visualizar Modelo B
+                    </button>
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                     <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50">
-                      <div className="text-[11px] font-bold uppercase text-slate-500">Defesa Apurada</div>
+                      <div className="text-[11px] font-bold uppercase text-slate-500">Quesitos 3 & 4 — Defesa Apurada</div>
                       <div className="text-sm font-extrabold text-slate-900 mt-1">{paf.classificacaoDefesa}</div>
                       <div className="text-xs text-slate-600 mt-0.5">
                         {paf.defesaProtocoloNumero ? `Prot. ${paf.defesaProtocoloNumero}` : 'Sem protocolo de defesa'}
@@ -1492,23 +3178,23 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
                     </div>
 
                     <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50">
-                      <div className="text-[11px] font-bold uppercase text-slate-500">Reincidência (5 anos — Res. 566/14)</div>
+                      <div className="text-[11px] font-bold uppercase text-slate-500">Quesito 6 — Reincidência (5 anos)</div>
                       <div className={`text-sm font-extrabold mt-1 ${reincidencia.reincidenciaVerificada ? 'text-rose-700' : 'text-emerald-700'}`}>
                         {reincidencia.reincidenciaVerificada
                           ? `${reincidencia.grauMulta}ª Multa (${reincidencia.quantidadeMultas5Anos} anterior(es))`
                           : 'Primário (1ª Multa)'}
                       </div>
-                      <div className="text-xs text-slate-600 mt-0.5">
+                      <div className="text-xs text-slate-600 mt-0.5 tabular-nums">
                         Base sugerida: R$ {reincidencia.valorMultaSugerido.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                       </div>
                     </div>
 
                     <div className="p-3.5 rounded-xl border border-indigo-200 bg-indigo-50">
-                      <div className="text-[11px] font-bold uppercase text-indigo-700">Rota Automática POP 002</div>
+                      <div className="text-[11px] font-bold uppercase text-indigo-700">Bifurcação Automática (Ritos 1 e 2)</div>
                       <div className="text-sm font-extrabold text-indigo-950 mt-1">
                         {paf.classificacaoDefesa === 'TEMPESTIVA'
-                          ? 'Setor Jurídico (ANEXO IV)'
-                          : 'Diretoria — Ad Referendum (ANEXO III)'}
+                          ? 'Diretoria — Relator Direto (Mod. C)'
+                          : 'Diretoria — Ad Referendum (Mod. A)'}
                       </div>
                       <div className="text-xs text-indigo-700 mt-0.5">
                         Prazo instrução: {paf.prazoInstrucaoDias} dias ({paf.isInterior ? 'Interior' : 'Capital'})
@@ -1516,339 +3202,883 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
                     </div>
                   </div>
 
-                  <button
-                    onClick={handleConcluirInstrucaoAnexoII}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
-                  >
-                    <FileText className="w-4 h-4" />
-                    Gerar ANEXO II, Juntar Reincidência & Encaminhar
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
-                </div>
-              )}
-
-              {/* ETAPA 3A: AD REFERENDUM (SEM DEFESA / INTEMPESTIVA) */}
-              {paf.faseAtual === 'AGUARDANDO_AD_REFERENDUM' && (
-                <div className="bg-white rounded-xl border border-amber-200 p-5 space-y-4 shadow-xs">
-                  <div className="border-b border-amber-100 pb-3">
-                    <h3 className="font-bold text-sm text-slate-900">
-                      Diretoria / Secretaria — Homologação "Ad Referendum" (ANEXO III & ANEXO VII — Seção 7.6)
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      Processo sem defesa ou com defesa intempestiva. Registre a homologação da Diretoria e ciência da Plenária.
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {/* Quesitos editáveis do Modelo B */}
+                  <fieldset disabled={!lockInstrucao.canActNow} className={`space-y-4 ${!lockInstrucao.canActNow ? 'opacity-70' : ''}`}>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Decisão Ad Referendum</label>
-                      <select
-                        value={adRefResultado}
-                        onChange={e => setAdRefResultado(e.target.value as any)}
-                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 font-bold"
-                      >
-                        <option value="INDEFERIDO">INDEFERIDO — Aplicar Penalidade de Multa</option>
-                        <option value="DEFERIDO">DEFERIDO — Anular/Arquivar PAF</option>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">1. Estabelecimento regular?</label>
+                      <select value={modBQ1} onChange={e => setModBQ1(e.target.value as any)} className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white">
+                        <option value="SIM">Sim</option>
+                        <option value="NAO">Não</option>
+                        <option value="NAO_APLICA">Não se aplica</option>
                       </select>
                     </div>
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Nº Reunião Diretoria/Plenária</label>
-                      <input
-                        type="text"
-                        value={adRefReuniao}
-                        onChange={e => setAdRefReuniao(e.target.value)}
-                        placeholder="Ex: 520ª Reunião Plenária"
-                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
-                      />
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">2. Prazo legal 5 dias observado?</label>
+                      <select value={modBQ2} onChange={e => setModBQ2(e.target.value as any)} className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white">
+                        <option value="SIM">Sim</option>
+                        <option value="NAO">Não</option>
+                      </select>
                     </div>
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Data da Homologação</label>
-                      <input
-                        type="date"
-                        value={adRefData}
-                        onChange={e => setAdRefData(e.target.value)}
-                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
-                      />
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">5. Representatividade comprovada?</label>
+                      <select value={modBQ5} onChange={e => setModBQ5(e.target.value as any)} className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white">
+                        <option value="SIM">Sim</option>
+                        <option value="NAO">Não</option>
+                        <option value="NAO_APLICA">Não se aplica (sem defesa)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">7. Regularizado posteriormente?</label>
+                      <select value={modBQ7} onChange={e => setModBQ7(e.target.value as any)} className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white">
+                        <option value="NAO">Não</option>
+                        <option value="SIM">Sim (Regularizado)</option>
+                        <option value="PARCIAL">Parcial</option>
+                      </select>
                     </div>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Despacho / Observação da Diretoria</label>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Observações / Síntese da Instrução (Modelo B — Opcional)</label>
                     <textarea
-                      rows={3}
-                      value={adRefObservacao}
-                      onChange={e => setAdRefObservacao(e.target.value)}
-                      placeholder="Ex: Homologado Ad Referendum da Diretoria pela manutenção do Auto de Infração por ausência de defesa tempestiva..."
+                      rows={2}
+                      value={modBResumo}
+                      onChange={e => setModBResumo(e.target.value)}
+                      placeholder="Informações complementares da ficha de instrução..."
                       className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
                     />
                   </div>
 
                   <button
-                    onClick={handleHomologarAdReferendum}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
+                    type="button"
+                    disabled={!lockInstrucao.canActNow}
+                    onClick={handleConcluirInstrucaoAnexoII}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
                   >
-                    <Gavel className="w-4 h-4" />
-                    Registrar Homologação (ANEXO III / VII) & Prosseguir
+                    <FileText className="w-4 h-4" />
+                    Gerar MODELO B, Juntar Reincidência & Encaminhar
+                    <ArrowRight className="w-4 h-4" />
                   </button>
+                  </fieldset>
+                </div>
+              )}
+
+              {/* ETAPA 3A: AD REFERENDUM (MODELO A — SEM DEFESA / INTEMPESTIVA) */}
+              {paf.faseAtual === 'AGUARDANDO_AD_REFERENDUM' && (
+                <div className="bg-white rounded-xl border border-amber-200 p-5 space-y-4 shadow-xs">
+                  {renderStageAccessBanner('ETAPA_AD_REFERENDUM', lockAdRef)}
+                  <div className="border-b border-amber-100 pb-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-bold text-sm text-slate-900">
+                        Diretoria — MODELO A: Homologação "Ad Referendum" com Certidão
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Processo sem defesa ou com defesa intempestiva. Registre a decisão da Presidência/Diretoria com assinatura digital.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => printModeloAPaf(paf, council, diretoriaDocs)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-bold cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5" /> Imprimir Modelo A
+                    </button>
+                  </div>
+
+                  <fieldset disabled={!lockAdRef.canActNow} className={`space-y-4 ${!lockAdRef.canActNow ? 'opacity-70' : ''}`}>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Decisão Ad Referendum</label>
+                        <select
+                          value={adRefResultado}
+                          onChange={e => setAdRefResultado(e.target.value as any)}
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 font-bold"
+                        >
+                          <option value="INDEFERIDO">INDEFERIDO — Aplicar Penalidade de Multa</option>
+                          <option value="DEFERIDO">DEFERIDO — Anular/Arquivar PAF</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Nº Reunião Diretoria/Plenária</label>
+                        <input
+                          type="text"
+                          value={adRefReuniao}
+                          onChange={e => setAdRefReuniao(e.target.value)}
+                          placeholder="Ex: 520ª Reunião Plenária"
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Data da Homologação</label>
+                        <input
+                          type="date"
+                          value={adRefData}
+                          onChange={e => setAdRefData(e.target.value)}
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Despacho / Observação da Diretoria</label>
+                      <textarea
+                        rows={3}
+                        value={adRefObservacao}
+                        onChange={e => setAdRefObservacao(e.target.value)}
+                        placeholder="Ex: Homologado Ad Referendum da Diretoria pela manutenção do Auto de Infração por ausência de defesa tempestiva..."
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
+                      />
+                    </div>
+
+                    <PafAssinaturaBox
+                      label="Assinatura Digital da Diretoria — MODELO A (Ad Referendum)"
+                      signerName={usuarioNome}
+                      signerRole="Diretoria Executiva"
+                      signerDocument={currentUser?.documento}
+                      signatureDataUrl={adRefAssinatura}
+                      signedBy={paf.modeloA?.assinadoPor}
+                      signedAt={paf.modeloA?.assinadoEm}
+                      required
+                      disabled={!lockAdRef.canActNow}
+                      onChange={setAdRefAssinatura}
+                    />
+
+                    <button
+                      type="button"
+                      disabled={!lockAdRef.canActNow}
+                      onClick={handleHomologarAdReferendum}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
+                    >
+                      <Gavel className="w-4 h-4" />
+                      Assinar & Registrar Homologação (MODELO A)
+                    </button>
+                  </fieldset>
                 </div>
               )}
 
               {/* ETAPA 3B: SETOR JURÍDICO (DEFESA TEMPESTIVA - ANEXO IV) */}
               {paf.faseAtual === 'AGUARDANDO_PARECER_JURIDICO' && (
                 <div className="bg-white rounded-xl border border-purple-200 p-5 space-y-4 shadow-xs">
+                  {renderStageAccessBanner('ETAPA_PARECER_JURIDICO', lockJuridico)}
                   <div className="border-b border-purple-100 pb-3">
                     <h3 className="font-bold text-sm text-slate-900">
-                      Setor Jurídico — Análise da Defesa Tempestiva e Parecer (ANEXO IV — Seção 7.7)
+                      Setor Jurídico — Análise da Defesa Tempestiva e Parecer (ANEXO IV)
                     </h3>
                     <p className="text-xs text-slate-500">
                       Defesa registrada (Prot. {paf.defesaProtocoloNumero}). Razões alegadas: <em>"{paf.defesaMotivosFatoDireito || '---'}"</em>
                     </p>
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Conclusão / Sugestão Jurídica</label>
-                    <select
-                      value={parecerSugestao}
-                      onChange={e => setParecerSugestao(e.target.value as any)}
-                      className="w-full sm:w-96 px-3 py-2 text-xs rounded-lg border border-slate-300 font-bold"
-                    >
-                      <option value="INDEFERIMENTO">Pelo INDEFERIMENTO da Defesa (Manutenção do AI)</option>
-                      <option value="DEFERIMENTO">Pelo DEFERIMENTO da Defesa (Anulação do AI)</option>
-                      <option value="DILIGENCIA">Pela Realização de DILIGÊNCIA Complementar</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Fundamentação do Parecer Jurídico (ANEXO IV) *</label>
-                    <textarea
-                      rows={5}
-                      value={parecerTexto}
-                      onChange={e => setParecerTexto(e.target.value)}
-                      placeholder="Redija o Parecer Jurídico analisando preliminares, tempestividade, mérito e legislação aplicável (Lei 3.820/60, Res. CFF 566/2014, 600/2014, 700/2021)..."
-                      className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
-                    />
-                  </div>
-
-                  <button
-                    onClick={handleEmitirParecerJuridico}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
-                  >
-                    <Scale className="w-4 h-4" />
-                    Emitir Parecer Jurídico (ANEXO IV) & Enviar à Diretoria
-                  </button>
-                </div>
-              )}
-
-              {/* ETAPA 4: DIRETORIA DESIGNA CONSELHEIRO RELATOR (ANEXO V/VI) */}
-              {paf.faseAtual === 'AGUARDANDO_RELATOR_DIRETORIA' && (
-                <div className="bg-white rounded-xl border border-violet-200 p-5 space-y-4 shadow-xs">
-                  <div className="border-b border-violet-100 pb-3">
-                    <h3 className="font-bold text-sm text-slate-900">
-                      Diretoria / Secretaria — Diligências e Designação de Conselheiro Relator (ANEXO V & VI)
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      Parecer Jurídico opinou por: <strong>{paf.parecerJuridicoSugestao}</strong>. Designe o Conselheiro Relator para pauta em Plenária.
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <fieldset disabled={!lockJuridico.canActNow} className={`space-y-4 ${!lockJuridico.canActNow ? 'opacity-70' : ''}`}>
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Conselheiro Relator Designado *</label>
-                      <input
-                        type="text"
-                        list="lista-conselheiros-paf"
-                        value={relatorNome}
-                        onChange={e => setRelatorNome(e.target.value)}
-                        placeholder="Digite ou selecione o nome do Conselheiro..."
-                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
-                      />
-                      <datalist id="lista-conselheiros-paf">
-                        {conselheirosOpcoes.map((nome, i) => (
-                          <option key={i} value={nome} />
-                        ))}
-                      </datalist>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Diligências Determinadas (Opcional)</label>
-                      <input
-                        type="text"
-                        value={diligenciasTexto}
-                        onChange={e => setDiligenciasTexto(e.target.value)}
-                        placeholder="Se houver diligência prévia, especifique..."
-                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
-                      />
-                    </div>
-                  </div>
-
-                  <button
-                    onClick={handleDesignarRelatorDiretoria}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 bg-violet-600 hover:bg-violet-700 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
-                  >
-                    <FileText className="w-4 h-4" />
-                    Gerar Folha de Voto (ANEXO V/VI) & Colocar em Pauta na Plenária
-                  </button>
-                </div>
-              )}
-
-              {/* ETAPA 5: JULGAMENTO EM PLENÁRIA (ANEXO IX / VIII) */}
-              {paf.faseAtual === 'AGUARDANDO_PLENARIA' && (
-                <div className="bg-white rounded-xl border border-blue-200 p-5 space-y-4 shadow-xs">
-                  <div className="border-b border-blue-100 pb-3">
-                    <h3 className="font-bold text-sm text-slate-900">
-                      Plenária — Registro de Voto do Relator e Decisão Final (ANEXO IX / VIII)
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      Relator: <strong>{paf.conselheiroRelatorNome}</strong> • Folha de Voto: <strong>{paf.folhaVotoNumero}</strong>
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Resultado da Plenária</label>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Conclusão / Sugestão Jurídica</label>
                       <select
-                        value={plenariaResultado}
-                        onChange={e => setPlenariaResultado(e.target.value as any)}
-                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 font-bold"
+                        value={parecerSugestao}
+                        onChange={e => setParecerSugestao(e.target.value as any)}
+                        className="w-full sm:w-96 px-3 py-2 text-xs rounded-lg border border-slate-300 font-bold"
                       >
-                        <option value="INDEFERIDO">INDEFERIDO (Defesa NÃO ACATADA — Multar)</option>
-                        <option value="DEFERIDO">DEFERIDO (Defesa ACATADA — Arquivar)</option>
+                        <option value="INDEFERIMENTO">Pelo INDEFERIMENTO da Defesa (Manutenção do AI)</option>
+                        <option value="DEFERIMENTO">Pelo DEFERIMENTO da Defesa (Anulação do AI)</option>
+                        <option value="DILIGENCIA">Pela Realização de DILIGÊNCIA Complementar</option>
                       </select>
                     </div>
+
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Nº Reunião Plenária</label>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Fundamentação do Parecer Jurídico *</label>
+                      <textarea
+                        rows={5}
+                        value={parecerTexto}
+                        onChange={e => setParecerTexto(e.target.value)}
+                        placeholder="Redija o Parecer Jurídico analisando preliminares, tempestividade, mérito e legislação aplicável (Lei 3.820/60, Res. CFF 566/2012, 700/2021)..."
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={!lockJuridico.canActNow}
+                      onClick={handleEmitirParecerJuridico}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
+                    >
+                      <Scale className="w-4 h-4" />
+                      Emitir Parecer Jurídico & Enviar à Diretoria
+                    </button>
+                  </fieldset>
+                </div>
+              )}
+
+              {/* ETAPA 4: DIRETORIA DESIGNA CONSELHEIRO RELATOR (MODELO C) */}
+              {paf.faseAtual === 'AGUARDANDO_RELATOR_DIRETORIA' && (
+                <div className="bg-white rounded-xl border border-violet-200 p-5 space-y-4 shadow-xs">
+                  {renderStageAccessBanner('ETAPA_DIRETORIA_RELATOR', lockDirRelator)}
+                  <div className="border-b border-violet-100 pb-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-bold text-sm text-slate-900">
+                        Diretoria — MODELO C: Folha de Despacho & Designação de Conselheiro Relator
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        {paf.parecerJuridicoSugestao ? (
+                          <>Parecer Jurídico opinou por: <strong>{paf.parecerJuridicoSugestao}</strong>.</>
+                        ) : (
+                          <><strong>Rito 2 (Defesa Tempestiva):</strong> Encaminhamento Direto pós-Instrução (Modelo B).</>
+                        )}{' '}
+                        Selecione um Conselheiro ativo cadastrado em "Conselheiros e Diretoria".
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => printModeloCPaf(paf, council, diretoriaDocs)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-xs font-bold cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5" /> Imprimir Modelo C
+                    </button>
+                  </div>
+
+                  <fieldset disabled={!lockDirRelator.canActNow} className={`space-y-4 ${!lockDirRelator.canActNow ? 'opacity-70' : ''}`}>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Conselheiro Relator Ativo *</label>
+                        {conselheirosAtivos.length > 0 ? (
+                          <select
+                            value={relatorId}
+                            onChange={e => {
+                              const id = e.target.value;
+                              setRelatorId(id);
+                              const found = conselheirosAtivos.find(c => c.profissionalId === id || c.id === id);
+                              if (found) setRelatorNome(found.profissionalNome);
+                            }}
+                            className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white font-semibold"
+                          >
+                            <option value="">-- Selecione o Conselheiro Relator --</option>
+                            {conselheirosAtivos.map(c => (
+                              <option key={c.id} value={c.profissionalId}>
+                                {c.profissionalNome} (CRF: {c.profissionalInscricao} • {c.tipoMandato === 'CONSELHEIRO_FEDERAL' ? 'Federal' : 'Regional'})
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <>
+                            <input
+                              type="text"
+                              list="lista-conselheiros-paf"
+                              value={relatorNome}
+                              onChange={e => setRelatorNome(e.target.value)}
+                              placeholder="Cadastre mandatos em Conselheiros e Diretoria ou digite..."
+                              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
+                            />
+                            <datalist id="lista-conselheiros-paf">
+                              {conselheirosOpcoes.map((nome, i) => (
+                                <option key={i} value={nome} />
+                              ))}
+                            </datalist>
+                          </>
+                        )}
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Diligências Determinadas (Opcional)</label>
+                        <input
+                          type="text"
+                          value={diligenciasTexto}
+                          onChange={e => setDiligenciasTexto(e.target.value)}
+                          placeholder="Se houver diligência prévia à Fiscalização/Secretaria..."
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Texto do Despacho da Diretoria (Modelo C — Opcional)</label>
                       <input
                         type="text"
-                        value={plenariaReuniao}
-                        onChange={e => setPlenariaReuniao(e.target.value)}
-                        placeholder="Ex: 521ª Plenária Ordinária"
+                        value={despachoDiretoriaTexto}
+                        onChange={e => setDespachoDiretoriaTexto(e.target.value)}
+                        placeholder="Ex: Encaminhe-se ao Conselheiro Relator para análise e emissão de Folha de Voto (Modelo D)."
                         className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
                       />
                     </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Data da Sessão Plenária</label>
-                      <input
-                        type="date"
-                        value={plenariaData}
-                        onChange={e => setPlenariaData(e.target.value)}
-                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
-                      />
-                    </div>
-                  </div>
 
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Voto do Conselheiro Relator e Deliberação do Plenário *</label>
-                    <textarea
-                      rows={4}
-                      value={votoRelatorTexto}
-                      onChange={e => setVotoRelatorTexto(e.target.value)}
-                      placeholder="Transcreva o voto fundamentado aprovado por unanimidade/maioria pelo Plenário..."
-                      className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
+                    <PafAssinaturaBox
+                      label="Assinatura Digital da Diretoria — MODELO C (Despacho)"
+                      signerName={usuarioNome}
+                      signerRole="Diretoria Executiva"
+                      signerDocument={currentUser?.documento}
+                      signatureDataUrl={modeloCAssinatura}
+                      signedBy={paf.modeloC?.assinadoPor}
+                      signedAt={paf.modeloC?.assinadoEm}
+                      required
+                      disabled={!lockDirRelator.canActNow}
+                      onChange={setModeloCAssinatura}
                     />
+
+                    <button
+                      type="button"
+                      disabled={!lockDirRelator.canActNow}
+                      onClick={handleDesignarRelatorDiretoria}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
+                    >
+                      <FileText className="w-4 h-4" />
+                      Assinar MODELO C & Enviar ao Conselheiro Relator
+                    </button>
+                  </fieldset>
+                </div>
+              )}
+
+              {/* ETAPA 5: JULGAMENTO EM PLENÁRIA — DIVIDIDO EM 5A (CONSELHEIRO RELATOR — MODELO D) E 5B (SECRETARIA/PLENÁRIO — MODELO E) */}
+              {paf.faseAtual === 'AGUARDANDO_PLENARIA' && (
+                <div className="space-y-4">
+                  {/* BLOCO 5A: VOTO DO CONSELHEIRO RELATOR (MODELO D) */}
+                  <div className="bg-white rounded-xl border border-indigo-200 p-5 space-y-4 shadow-xs">
+                    {renderStageAccessBanner('ETAPA_VOTO_RELATOR', lockVotoRelator)}
+                    <div className="border-b border-indigo-100 pb-3 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="font-bold text-sm text-slate-900">
+                          5A. Conselheiro Relator — MODELO D (Folha de Voto)
+                        </h3>
+                        <p className="text-xs text-slate-500">
+                          Relator Designado: <strong>{paf.conselheiroRelatorNome || 'A definir'}</strong> • Folha de Voto: <strong>{paf.folhaVotoNumero || 'S/N'}</strong>
+                          {paf.modeloD?.votoConclusao && (
+                            <span className="ml-2 px-2 py-0.5 rounded bg-indigo-100 text-indigo-900 font-bold text-[10px]">
+                              Voto Protocolado: {paf.modeloD.votoConclusao}
+                            </span>
+                          )}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => printModeloDPaf(paf, council)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-900 text-xs font-bold cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5" /> Imprimir Mod. D
+                      </button>
+                    </div>
+
+                    {lastAnsweredDiligencia && (
+                      <div className="rounded-xl border border-emerald-300 bg-emerald-50/80 p-4 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-emerald-950 uppercase">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-700" />
+                            Diligência Digital Respondida & Devolvida ao Relator
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-emerald-200 text-emerald-950 text-[10px] font-bold">
+                            {getDiligenciaSetorLabel(lastAnsweredDiligencia.setorDestino)} • {lastAnsweredDiligencia.respondidoEm}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-800 space-y-1 bg-white/90 rounded-lg border border-emerald-200 p-3">
+                          <div>
+                            <strong>Questionamento:</strong> {lastAnsweredDiligencia.questionamento}
+                          </div>
+                          <div>
+                            <strong>Resposta ({lastAnsweredDiligencia.respondidoPor}):</strong>{' '}
+                            <span className="whitespace-pre-wrap">{lastAnsweredDiligencia.respostaTexto}</span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    <fieldset disabled={!lockVotoRelator.canActNow} className={`space-y-4 ${!lockVotoRelator.canActNow ? 'opacity-70' : ''}`}>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">Conclusão do Voto do Relator</label>
+                          <select
+                            value={plenariaResultado}
+                            onChange={e => setPlenariaResultado(e.target.value as any)}
+                            className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 font-bold"
+                          >
+                            <option value="INDEFERIDO">INDEFERIDO (Manter Auto / Aplicar Multa)</option>
+                            <option value="DEFERIDO">DEFERIDO (Acatar Defesa / Arquivar PAF)</option>
+                          </select>
+                        </div>
+                        {plenariaResultado === 'DEFERIDO' && (
+                          <div>
+                            <label className="block text-xs font-bold text-emerald-800 mb-1">Motivo do Deferimento (Art. 11/12 Res. 566/12) *</label>
+                            <input
+                              type="text"
+                              value={motivoDeferimento}
+                              onChange={e => setMotivoDeferimento(e.target.value)}
+                              placeholder="Ex: Comprovação de justificativa legal acolhida..."
+                              className="w-full px-3 py-2 text-xs rounded-lg border border-emerald-300 bg-emerald-50/40"
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Fundamentação do Voto do Relator (Modelo D) *</label>
+                        <textarea
+                          rows={4}
+                          value={votoRelatorTexto}
+                          onChange={e => setVotoRelatorTexto(e.target.value)}
+                          placeholder="Transcreva o relatório e o voto fundamentado do Conselheiro Relator..."
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
+                        />
+                      </div>
+
+                      <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                        <label className="flex items-start gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={declaracaoNaoImpedimento}
+                            onChange={e => setDeclaracaoNaoImpedimento(e.target.checked)}
+                            className="mt-0.5 rounded border-slate-300 text-indigo-600"
+                          />
+                          <span>
+                            Declaração Obrigatória de Não Impedimento/Suspeição (Art. 16 § único RI): O Conselheiro Relator declara não possuir vínculo, parentesco ou impedimento legal com o estabelecimento autuado.
+                          </span>
+                        </label>
+                      </div>
+
+                      <PafAssinaturaBox
+                        label="Assinatura Digital do Conselheiro Relator — MODELO D (Folha de Voto)"
+                        signerName={paf.conselheiroRelatorNome || usuarioNome}
+                        signerRole="Conselheiro Relator"
+                        signerDocument={paf.conselheiroRelatorCpf || currentUser?.documento}
+                        signatureDataUrl={modeloDAssinatura}
+                        signedBy={paf.modeloD?.assinadoPor}
+                        signedAt={paf.modeloD?.assinadoEm}
+                        required
+                        disabled={!lockVotoRelator.canActNow}
+                        onChange={setModeloDAssinatura}
+                      />
+
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <button
+                          type="button"
+                          disabled={!lockVotoRelator.canActNow}
+                          onClick={handleSalvarVotoRelatorModeloD}
+                          className="inline-flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
+                        >
+                          <FileCheck2 className="w-4 h-4" />
+                          Assinar e Protocolar Folha de Voto (MODELO D) & Enviar ao Plenário
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!lockVotoRelator.canActNow}
+                          onClick={() => setShowDiligenciaRelatorBox(v => !v)}
+                          className="inline-flex items-center gap-2 px-4 py-2.5 bg-amber-50 hover:bg-amber-100 border border-amber-300 disabled:opacity-50 text-amber-900 rounded-xl text-xs font-bold cursor-pointer"
+                        >
+                          <MessageSquareMore className="w-4 h-4" />
+                          {showDiligenciaRelatorBox ? 'Fechar Diligência' : 'Solicitar Diligência Digital'}
+                        </button>
+                      </div>
+
+                      {showDiligenciaRelatorBox && (
+                        <div className="bg-amber-50/80 border border-amber-300 rounded-xl p-4 space-y-3">
+                          <div className="text-xs font-extrabold text-amber-950">
+                            Solicitação de Diligência Digital em Loop Fechado (Retorna Automaticamente ao Mesmo Relator)
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <div>
+                              <label className="block text-xs font-bold text-slate-800 mb-1">Setor Destino *</label>
+                              <select
+                                value={diligenciaSetorDest}
+                                onChange={e => setDiligenciaSetorDest(e.target.value as PafDiligenciaSetorDestino)}
+                                className="w-full px-3 py-2 text-xs rounded-lg border border-amber-300 bg-white font-semibold"
+                              >
+                                <option value="FISCALIZACAO">Fiscalização (DEFIS)</option>
+                                <option value="JURIDICO">Setor Jurídico / Procuradoria</option>
+                                <option value="TESOURARIA">Tesouraria / Financeiro</option>
+                                <option value="CADASTRO">Cadastro / Registro</option>
+                                <option value="SECRETARIA">Secretaria / Registro</option>
+                              </select>
+                            </div>
+                            <div className="sm:col-span-2">
+                              <label className="block text-xs font-bold text-slate-800 mb-1">Questionamento / Esclarecimento Solicitado *</label>
+                              <textarea
+                                rows={2}
+                                value={diligenciaQuestionamento}
+                                onChange={e => setDiligenciaQuestionamento(e.target.value)}
+                                placeholder="Ex: Verificar se houve protocolo de baixa de RT anterior à lavratura do Auto..."
+                                className="w-full px-3 py-2 text-xs rounded-lg border border-amber-300 bg-white"
+                              />
+                            </div>
+                          </div>
+                          <div className="flex justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setShowDiligenciaRelatorBox(false)}
+                              className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-bold cursor-pointer"
+                            >
+                              Cancelar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleSolicitarDiligenciaRelatorModal}
+                              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer"
+                            >
+                              <Send className="w-3.5 h-3.5" /> Enviar ao Setor em Diligência
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </fieldset>
                   </div>
 
-                  <button
-                    onClick={handleRegistrarDecisaoPlenaria}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
-                  >
-                    <Gavel className="w-4 h-4" />
-                    Registrar Julgamento em Plenária
-                  </button>
+                  {/* BLOCO 5B: JULGAMENTO EM SESSÃO PLENÁRIA (MODELO E) */}
+                  <div className="bg-white rounded-xl border border-blue-200 p-5 space-y-4 shadow-xs">
+                    {renderStageAccessBanner('ETAPA_PLENARIA', lockPlenaria)}
+                    <div className="border-b border-blue-100 pb-3 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="font-bold text-sm text-slate-900">
+                          5B. Secretaria / Plenário — MODELO E (Certidão de Ata de Plenária e Despacho)
+                        </h3>
+                        <p className="text-xs text-slate-500">
+                          Registre a deliberação colegiada da Sessão Plenária após o voto do Relator.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => printModeloEPaf(paf, council, diretoriaDocs)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-xs font-bold cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5" /> Imprimir Mod. E
+                      </button>
+                    </div>
+
+                    <fieldset disabled={!lockPlenaria.canActNow} className={`space-y-4 ${!lockPlenaria.canActNow ? 'opacity-70' : ''}`}>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">Resultado da Plenária</label>
+                          <select
+                            value={plenariaResultado}
+                            onChange={e => setPlenariaResultado(e.target.value as any)}
+                            className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 font-bold"
+                          >
+                            <option value="INDEFERIDO">INDEFERIDO (Manter Auto / Multar)</option>
+                            <option value="DEFERIDO">DEFERIDO (Anular Auto / Arquivar)</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">Tipo / Nº Reunião Plenária</label>
+                          <div className="flex gap-1.5">
+                            <select
+                              value={plenariaTipoReuniao}
+                              onChange={e => setPlenariaTipoReuniao(e.target.value as any)}
+                              className="w-28 px-2 py-2 text-xs rounded-lg border border-slate-300 bg-white font-semibold"
+                            >
+                              <option value="ORDINARIA">Ordinária</option>
+                              <option value="EXTRAORDINARIA">Extraord.</option>
+                            </select>
+                            <input
+                              type="text"
+                              value={plenariaReuniao}
+                              onChange={e => setPlenariaReuniao(e.target.value)}
+                              placeholder="Ex: 521ª"
+                              className="flex-1 min-w-0 px-3 py-2 text-xs rounded-lg border border-slate-300"
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">Data da Sessão Plenária</label>
+                          <input
+                            type="date"
+                            value={plenariaData}
+                            onChange={e => setPlenariaData(e.target.value)}
+                            className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">Votação / Placar</label>
+                          <div className="flex gap-1.5">
+                            <select
+                              value={plenariaTipoVotacao}
+                              onChange={e => setPlenariaTipoVotacao(e.target.value as any)}
+                              className="flex-1 px-2 py-2 text-xs rounded-lg border border-slate-300 bg-white font-semibold"
+                            >
+                              <option value="UNANIMIDADE">Unanimidade</option>
+                              <option value="MAIORIA">Maioria</option>
+                            </select>
+                            <input
+                              type="text"
+                              value={plenariaPlacar}
+                              onChange={e => setPlenariaPlacar(e.target.value)}
+                              placeholder="Placar"
+                              className="w-20 px-2 py-2 text-xs rounded-lg border border-slate-300"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="space-y-3 bg-slate-50 border border-slate-200 rounded-xl p-3">
+                        <label className="flex items-start gap-2 text-xs font-semibold text-amber-900 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={suspensoArt32}
+                            onChange={e => setSuspensoArt32(e.target.checked)}
+                            className="mt-0.5 rounded border-slate-300 text-amber-600"
+                          />
+                          <span>Registrar Suspensão de Efeitos pela Diretoria (Art. 32, inciso XXX do RI — Ad Referendum da Plenária)</span>
+                        </label>
+                        {suspensoArt32 && (
+                          <div className="space-y-2.5">
+                            <input
+                              type="text"
+                              value={suspensaoMotivo}
+                              onChange={e => setSuspensaoMotivo(e.target.value)}
+                              placeholder="Fundamentação da suspensão Art. 32 XXX..."
+                              className="w-full px-3 py-1.5 text-xs rounded-lg border border-amber-300 bg-white"
+                            />
+                            <PafAssinaturaBox
+                              label="Assinatura Digital da Diretoria — Suspensão Art. 32, XXX"
+                              signerName={usuarioNome}
+                              signerRole="Diretoria Executiva (Art. 32 XXX)"
+                              signerDocument={currentUser?.documento}
+                              signatureDataUrl={art32Assinatura}
+                              signedBy={paf.suspensaoDiretoriaArt32?.assinadoPor}
+                              signedAt={paf.suspensaoDiretoriaArt32?.assinadoEm}
+                              required
+                              disabled={!lockPlenaria.canActNow}
+                              onChange={setArt32Assinatura}
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <PafAssinaturaBox
+                          label="Assinatura do(a) Presidente (Modelo E — Opcional)"
+                          signerName={diretoriaDocs.presidente || council.presidente || 'Presidência'}
+                          signerRole="Presidente"
+                          signatureDataUrl={modeloEPresAssinatura}
+                          fallbackSignatureUrl={council.assinaturaPresidenteUrl}
+                          disabled={!lockPlenaria.canActNow}
+                          onChange={setModeloEPresAssinatura}
+                        />
+                        <PafAssinaturaBox
+                          label="Assinatura do(a) Secretário(a)-Geral (Modelo E — Opcional)"
+                          signerName={diretoriaDocs.secretarioGeral || council.secretarioGeral || 'Secretaria-Geral'}
+                          signerRole="Secretário-Geral"
+                          signatureDataUrl={modeloESecAssinatura}
+                          fallbackSignatureUrl={council.assinaturaSecretarioGeralUrl}
+                          disabled={!lockPlenaria.canActNow}
+                          onChange={setModeloESecAssinatura}
+                        />
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={!lockPlenaria.canActNow}
+                        onClick={handleRegistrarDecisaoPlenaria}
+                        className="inline-flex items-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
+                      >
+                        <Gavel className="w-4 h-4" />
+                        Registrar Julgamento em Plenária (MODELO E)
+                      </button>
+                    </fieldset>
+                  </div>
+                </div>
+              )}
+
+              {/* ETAPA 5-DILIGÊNCIA: LOOP FECHADO DE DILIGÊNCIA SETORIAL */}
+              {paf.faseAtual === 'EM_DILIGENCIA_SETORIAL' && activeDiligencia && (
+                <div className="bg-white rounded-xl border-2 border-amber-300 p-5 space-y-4 shadow-xs">
+                  {renderStageAccessBanner('ETAPA_DILIGENCIA_SETORIAL', lockDiligencia)}
+                  <div className="border-b border-amber-100 pb-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-bold text-sm text-amber-950 flex items-center gap-2">
+                        <MessageSquareMore className="w-4 h-4 text-amber-600" />
+                        Diligência Digital Solicitada pelo Conselheiro Relator → {getDiligenciaSetorLabel(activeDiligencia.setorDestino)}
+                      </h3>
+                      <p className="text-xs text-slate-600 mt-0.5">
+                        Solicitada por <strong>{activeDiligencia.solicitadoPor}</strong> em <strong>{activeDiligencia.solicitadoEm}</strong>. Após responder, os autos retornam automaticamente para o mesmo Relator ({paf.conselheiroRelatorNome || activeDiligencia.relatorNomeRetorno || 'Designado'}).
+                      </p>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-lg bg-amber-100 border border-amber-300 text-amber-900 font-bold text-[11px]">
+                      Setor Acionado: {activeDiligencia.setorDestino}
+                    </span>
+                  </div>
+
+                  <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-3.5 text-xs text-slate-900">
+                    <div className="text-[11px] font-extrabold uppercase text-amber-800 mb-1">Questionamento do Relator:</div>
+                    <p className="whitespace-pre-wrap leading-relaxed">{activeDiligencia.questionamento}</p>
+                  </div>
+
+                  <fieldset disabled={!lockDiligencia.canActNow} className={`space-y-4 ${!lockDiligencia.canActNow ? 'opacity-70' : ''}`}>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Resposta / Esclarecimento Técnico do Setor *</label>
+                      <textarea
+                        rows={4}
+                        value={dilRespostaTexto}
+                        onChange={e => setDilRespostaTexto(e.target.value)}
+                        placeholder="Informe os fatos apurados, documentos consultados e esclarecimentos solicitados pelo Relator..."
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Anexos Comprobatórios da Diligência (Opcional)</label>
+                      <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer">
+                        <Upload className="w-4 h-4 text-amber-600" />
+                        Anexar Documentos / Certidões
+                        <input type="file" multiple onChange={handleUploadDiligenciaAnexo} className="hidden" />
+                      </label>
+                      {dilRespostaAnexos.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          {dilRespostaAnexos.map((ax, i) => (
+                            <span key={i} className="px-2 py-1 rounded bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-900">
+                              {ax.nome}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={!lockDiligencia.canActNow}
+                      onClick={handleResponderDiligenciaSetorial}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      Responder Diligência & Devolver Automaticamente ao Relator
+                    </button>
+                  </fieldset>
                 </div>
               )}
 
               {/* ETAPA 6: EMITIR AUTO DE MULTA & NOTIFICAÇÃO DE MULTA (15 DIAS) */}
               {paf.faseAtual === 'AGUARDANDO_NOTIFICACAO_MULTA' && (
                 <div className="bg-white rounded-xl border border-orange-200 p-5 space-y-4 shadow-xs">
-                  <div className="border-b border-orange-100 pb-3">
-                    <h3 className="font-bold text-sm text-slate-900">
-                      Fiscalização — Emissão de Auto de Multa & Notificação Oficial (Seção 8 e 8.1 POP 002)
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      Prazo de 15 dias após retorno da Plenária/Diretoria. Reincidência calculada automaticamente em 5 anos.
-                    </p>
+                  {renderStageAccessBanner('ETAPA_NOTIFICACAO_MULTA', lockMulta)}
+                  <div className="border-b border-orange-100 pb-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-bold text-sm text-slate-900">
+                        Fiscalização — Emissão de Auto de Multa & Notificação Oficial (Seção 8 e 8.1 POP 002)
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Prazo de 15 dias após retorno da Plenária/Diretoria. Reincidência calculada automaticamente em 5 anos.
+                      </p>
+                    </div>
+                    {paf.prazoNotificacaoMultaLimite && (
+                      <span className="px-2.5 py-1 rounded-lg bg-orange-100 border border-orange-300 text-orange-950 font-bold text-[11px]">
+                        Prazo 15d até {ymdToBr(paf.prazoNotificacaoMultaLimite)} ({(() => {
+                          const d = calcularDiasRestantesYmd(paf.prazoNotificacaoMultaLimite);
+                          return d === null ? '--' : d < 0 ? `${Math.abs(d)}d vencido` : `${d}d restantes`;
+                        })()})
+                      </span>
+                    )}
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Enquadramento (Reincidência 5 Anos)</label>
-                      <select
-                        value={grauMultaEdit}
-                        onChange={e => {
-                          const g = Number(e.target.value);
-                          setGrauMultaEdit(g);
-                          const suggested =
-                            g === 1
-                              ? council.pafValorMulta1 ?? 880
-                              : g === 2
-                              ? council.pafValorMulta2 ?? 1760
-                              : council.pafValorMulta3 ?? 2640;
-                          setValorMultaEdit(String(suggested));
-                        }}
-                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 font-bold"
-                      >
-                        <option value={1}>1ª Multa (Primário) — R$ {(council.pafValorMulta1 ?? 880).toFixed(2)}</option>
-                        <option value={2}>2ª Multa (1ª Reincidência) — R$ {(council.pafValorMulta2 ?? 1760).toFixed(2)}</option>
-                        <option value={3}>3ª+ Multa (Reincidência Reiterada) — R$ {(council.pafValorMulta3 ?? 2640).toFixed(2)}</option>
-                      </select>
+                  {/* Prévia Digital PIX QR Code & Rastreio */}
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="flex items-center gap-3.5">
+                      <PafQrCodeSvg payload={gerarQrCodePixPayloadPAF(paf, council)} size={96} />
+                      <div className="space-y-1 text-xs">
+                        <div className="inline-flex items-center gap-1.5 font-extrabold text-slate-900">
+                          <QrCode className="w-4 h-4 text-indigo-600" />
+                          Guia PIX & Rastreamento Digital da Notificação
+                        </div>
+                        <div className="text-[11px] text-slate-600">
+                          Código de Rastreio: <strong className="font-mono text-indigo-900">{gerarCodigoRastreamentoNotificacaoPAF(paf)}</strong>
+                        </div>
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard.writeText(gerarQrCodePixPayloadPAF(paf, council));
+                              toastService.success('PIX Copiado!', 'Código PIX Copia e Cola copiado.');
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-bold text-slate-800 cursor-pointer"
+                          >
+                            <Copy className="w-3 h-3" /> Copiar PIX Copia e Cola
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => printNotificacaoMultaPaf(paf, council)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-orange-50 border border-orange-300 hover:bg-orange-100 text-[11px] font-bold text-orange-900 cursor-pointer"
+                          >
+                            <Printer className="w-3 h-3" /> Imprimir Notificação (QR/Rastreio)
+                          </button>
+                        </div>
+                      </div>
                     </div>
+                  </div>
+
+                  <fieldset disabled={!lockMulta.canActNow} className={`space-y-4 ${!lockMulta.canActNow ? 'opacity-70' : ''}`}>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Enquadramento (Reincidência 5 Anos)</label>
+                        <select
+                          value={grauMultaEdit}
+                          onChange={e => {
+                            const g = Number(e.target.value);
+                            setGrauMultaEdit(g);
+                            const suggested =
+                              g === 1
+                                ? council.pafValorMulta1 ?? 880
+                                : g === 2
+                                ? council.pafValorMulta2 ?? 1760
+                                : council.pafValorMulta3 ?? 2640;
+                            setValorMultaEdit(String(suggested));
+                          }}
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 font-bold"
+                        >
+                          <option value={1}>1ª Multa (Primário) — R$ {(council.pafValorMulta1 ?? 880).toFixed(2)}</option>
+                          <option value={2}>2ª Multa (1ª Reincidência) — R$ {(council.pafValorMulta2 ?? 1760).toFixed(2)}</option>
+                          <option value={3}>3ª+ Multa (Reincidência Reiterada) — R$ {(council.pafValorMulta3 ?? 2640).toFixed(2)}</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Valor da Multa (R$) *</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={valorMultaEdit}
+                          onChange={e => setValorMultaEdit(e.target.value)}
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 font-bold text-rose-700"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Via de Notificação</label>
+                        <select
+                          value={viaNotificacao}
+                          onChange={e => setViaNotificacao(e.target.value as any)}
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
+                        >
+                          <option value="AMBOS">E-mail / Portal PJ + Correio (AR)</option>
+                          <option value="EMAIL_PORTAL">Somente E-mail / Portal Digital</option>
+                          <option value="CORREIO_AR">Somente Correio Postal (AR)</option>
+                        </select>
+                      </div>
+                    </div>
+
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Valor da Multa (R$) *</label>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Observação Padronizada (POP p. 28)</label>
                       <input
-                        type="number"
-                        step="0.01"
-                        value={valorMultaEdit}
-                        onChange={e => setValorMultaEdit(e.target.value)}
-                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 font-bold text-rose-700"
+                        type="text"
+                        value={obsPadraoSiscon}
+                        onChange={e => setObsPadraoSiscon(e.target.value)}
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 font-mono"
                       />
                     </div>
+
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Via de Notificação</label>
-                      <select
-                        value={viaNotificacao}
-                        onChange={e => setViaNotificacao(e.target.value as any)}
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Complemento do Auto de Multa (Opcional — POP p. 33)</label>
+                      <textarea
+                        rows={2}
+                        value={complementoMulta}
+                        onChange={e => setComplementoMulta(e.target.value)}
+                        placeholder="Texto complementar caso haja exigência específica na deliberação plenária..."
                         className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
-                      >
-                        <option value="AMBOS">E-mail / Portal PJ + Correio (AR)</option>
-                        <option value="EMAIL_PORTAL">Somente E-mail / Portal Digital</option>
-                        <option value="CORREIO_AR">Somente Correio Postal (AR)</option>
-                      </select>
+                      />
                     </div>
-                  </div>
 
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Observação Padronizada (POP p. 28)</label>
-                    <input
-                      type="text"
-                      value={obsPadraoSiscon}
-                      onChange={e => setObsPadraoSiscon(e.target.value)}
-                      className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 font-mono"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Complemento do Auto de Multa (Opcional — POP p. 33)</label>
-                    <textarea
-                      rows={2}
-                      value={complementoMulta}
-                      onChange={e => setComplementoMulta(e.target.value)}
-                      placeholder="Texto complementar caso haja exigência específica na deliberação plenária..."
-                      className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
-                    />
-                  </div>
-
-                  <button
-                    onClick={handleGerarAutoMultaENotificacao}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 bg-orange-600 hover:bg-orange-700 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
-                  >
-                    <Send className="w-4 h-4" />
-                    Gerar Auto de Multa & Emitir Notificação Oficial
-                  </button>
+                    <button
+                      type="button"
+                      disabled={!lockMulta.canActNow}
+                      onClick={handleGerarAutoMultaENotificacao}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
+                    >
+                      <Send className="w-4 h-4" />
+                      Gerar Auto de Multa & Emitir Notificação Oficial
+                    </button>
+                  </fieldset>
                 </div>
               )}
 
               {/* ETAPA 7: AGUARDANDO JUNTADA DO AR */}
               {paf.faseAtual === 'AGUARDANDO_AR_NOTIFICACAO' && (
                 <div className="bg-white rounded-xl border border-yellow-300 p-5 space-y-4 shadow-xs">
+                  {renderStageAccessBanner('ETAPA_JUNTADA_AR', lockAr)}
                   <div className="border-b border-yellow-100 pb-3 flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h3 className="font-bold text-sm text-slate-900">
@@ -1858,52 +4088,94 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
                         Ao juntar o AR ou ciência eletrônica, inicia-se automaticamente o prazo de 15 dias para Recurso ao CFF (Seção 8.2).
                       </p>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => printNotificacaoMultaPaf(paf, council)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-yellow-50 hover:bg-yellow-100 border border-yellow-300 text-yellow-900 text-xs font-bold cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5" /> Imprimir Notificação (QR/Rastreio)
+                    </button>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Código AR / Protocolo Ciência *</label>
-                      <input
-                        type="text"
-                        value={arNumero}
-                        onChange={e => setArNumero(e.target.value)}
-                        placeholder="Ex: BR123456789AM ou CIÊNCIA-PORTAL"
-                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Data de Postagem / Envio</label>
-                      <input
-                        type="date"
-                        value={arDataPostagem}
-                        onChange={e => setArDataPostagem(e.target.value)}
-                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Data de Recebimento / Juntada *</label>
-                      <input
-                        type="date"
-                        value={arDataJuntada}
-                        onChange={e => setArDataJuntada(e.target.value)}
-                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
-                      />
+                  {/* Card PIX QR Code + Código de Rastreio Digital */}
+                  <div className="rounded-xl border border-yellow-200 bg-yellow-50/50 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="flex items-center gap-3.5">
+                      <PafQrCodeSvg payload={gerarQrCodePixPayloadPAF(paf, council)} size={104} />
+                      <div className="space-y-1 text-xs">
+                        <div className="font-extrabold text-slate-900 flex items-center gap-1.5">
+                          <QrCode className="w-4 h-4 text-indigo-600" />
+                          Notificação Digital — QR Code PIX & Rastreamento
+                        </div>
+                        <div className="text-[11px] text-slate-700">
+                          Rastreio Digital: <strong className="font-mono text-indigo-900">{gerarCodigoRastreamentoNotificacaoPAF(paf)}</strong>
+                          {paf.notificacaoMultaEnviadaEm && <> • Emitida em {paf.notificacaoMultaEnviadaEm}</>}
+                        </div>
+                        <div className="text-[11px] text-slate-600 tabular-nums">
+                          Valor da Multa: <strong>R$ {Number(paf.valorMulta || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</strong>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard.writeText(gerarQrCodePixPayloadPAF(paf, council));
+                            toastService.success('PIX Copiado!', 'Código PIX Copia e Cola copiado.');
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-bold text-slate-800 cursor-pointer"
+                        >
+                          <Copy className="w-3 h-3" /> Copiar PIX Copia e Cola
+                        </button>
+                      </div>
                     </div>
                   </div>
 
-                  <button
-                    onClick={handleRegistrarJuntadaAR}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
-                  >
-                    <FileCheck2 className="w-4 h-4" />
-                    Juntar AR nos Autos & Abrir Prazo de 15 Dias (CFF)
-                  </button>
+                  <fieldset disabled={!lockAr.canActNow} className={`space-y-4 ${!lockAr.canActNow ? 'opacity-70' : ''}`}>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Código AR / Protocolo Ciência *</label>
+                        <input
+                          type="text"
+                          value={arNumero}
+                          onChange={e => setArNumero(e.target.value)}
+                          placeholder="Ex: BR123456789AM ou CIÊNCIA-PORTAL"
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Data de Postagem / Envio</label>
+                        <input
+                          type="date"
+                          value={arDataPostagem}
+                          onChange={e => setArDataPostagem(e.target.value)}
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Data de Recebimento / Juntada *</label>
+                        <input
+                          type="date"
+                          value={arDataJuntada}
+                          onChange={e => setArDataJuntada(e.target.value)}
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={!lockAr.canActNow}
+                      onClick={handleRegistrarJuntadaAR}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
+                    >
+                      <FileCheck2 className="w-4 h-4" />
+                      Juntar AR nos Autos & Abrir Prazo de 15 Dias (CFF)
+                    </button>
+                  </fieldset>
                 </div>
               )}
 
               {/* ETAPA 8: PRAZO DE 15 DIAS PARA RECURSO AO CFF / CONFISSÃO DE DÍVIDA / TESOURARIA */}
               {paf.faseAtual === 'PRAZO_RECURSO_CFF' && (
                 <div className="bg-white rounded-xl border border-amber-300 p-5 space-y-4 shadow-xs">
+                  {renderStageAccessBanner('ETAPA_POS_AR_CFF', lockPosAr)}
                   <div className="border-b border-amber-100 pb-3">
                     <h3 className="font-bold text-sm text-slate-900">
                       Pós-AR (Prazo 15 Dias até {ymdToBr(paf.prazoRecursoCffLimite)}) — Recurso CFF, Confissão de Dívida ou Cobrança
@@ -1913,146 +4185,181 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <button
-                      onClick={() => setCffModo('SEM_RECURSO')}
-                      className={`p-3 rounded-xl border text-left text-xs font-bold cursor-pointer ${
-                        cffModo === 'SEM_RECURSO'
-                          ? 'bg-rose-50 border-rose-500 text-rose-900'
-                          : 'bg-slate-50 border-slate-200 text-slate-600'
-                      }`}
-                    >
-                      1. Sem Recurso (15d Expirados)
-                      <div className="text-[11px] font-normal mt-0.5">Emitir boleto na Tesouraria</div>
-                    </button>
-                    <button
-                      onClick={() => setCffModo('CONFISSAO')}
-                      className={`p-3 rounded-xl border text-left text-xs font-bold cursor-pointer ${
-                        cffModo === 'CONFISSAO'
-                          ? 'bg-emerald-50 border-emerald-500 text-emerald-900'
-                          : 'bg-slate-50 border-slate-200 text-slate-600'
-                      }`}
-                    >
-                      2. Confissão de Dívida (&lt; 15d)
-                      <div className="text-[11px] font-normal mt-0.5">Pagamento antecipado via Jurídico/Tesouraria</div>
-                    </button>
-                    <button
-                      onClick={() => setCffModo('RECURSO')}
-                      className={`p-3 rounded-xl border text-left text-xs font-bold cursor-pointer ${
-                        cffModo === 'RECURSO'
-                          ? 'bg-cyan-50 border-cyan-500 text-cyan-900'
-                          : 'bg-slate-50 border-slate-200 text-slate-600'
-                      }`}
-                    >
-                      3. Recurso ao CFF (ANEXO X)
-                      <div className="text-[11px] font-normal mt-0.5">Verificar tempestividade + Porte de Remessa</div>
-                    </button>
-                  </div>
-
-                  {cffModo === 'RECURSO' && (
-                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 bg-cyan-50/50 p-4 rounded-xl border border-cyan-200">
-                      <div>
-                        <label className="block text-xs font-bold text-slate-700 mb-1">Nº Protocolo Recurso CFF</label>
-                        <input
-                          type="text"
-                          value={cffProtocolo}
-                          onChange={e => setCffProtocolo(e.target.value)}
-                          placeholder="Auto se vazio"
-                          className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-bold text-slate-700 mb-1">Data Protocolo</label>
-                        <input
-                          type="date"
-                          value={cffDataProtocolo}
-                          onChange={e => setCffDataProtocolo(e.target.value)}
-                          className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-bold text-slate-700 mb-1">Porte de Remessa (R$)</label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          value={cffPorteValor}
-                          onChange={e => setCffPorteValor(e.target.value)}
-                          className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white"
-                        />
-                      </div>
-                      <div className="flex items-end pb-2">
-                        <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={cffPortePago}
-                            onChange={e => setCffPortePago(e.target.checked)}
-                            className="rounded border-slate-300 text-cyan-600"
-                          />
-                          Porte de Remessa Pago
-                        </label>
-                      </div>
+                  <fieldset disabled={!lockPosAr.canActNow} className={`space-y-4 ${!lockPosAr.canActNow ? 'opacity-70' : ''}`}>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setCffModo('SEM_RECURSO')}
+                        className={`p-3 rounded-xl border text-left text-xs font-bold cursor-pointer ${
+                          cffModo === 'SEM_RECURSO'
+                            ? 'bg-rose-50 border-rose-500 text-rose-900'
+                            : 'bg-slate-50 border-slate-200 text-slate-600'
+                        }`}
+                      >
+                        1. Sem Recurso (15d Expirados)
+                        <div className="text-[11px] font-normal mt-0.5">Emitir boleto na Tesouraria</div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCffModo('CONFISSAO')}
+                        className={`p-3 rounded-xl border text-left text-xs font-bold cursor-pointer ${
+                          cffModo === 'CONFISSAO'
+                            ? 'bg-emerald-50 border-emerald-500 text-emerald-900'
+                            : 'bg-slate-50 border-slate-200 text-slate-600'
+                        }`}
+                      >
+                        2. Confissão de Dívida (&lt; 15d)
+                        <div className="text-[11px] font-normal mt-0.5">Pagamento antecipado via Jurídico/Tesouraria</div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCffModo('RECURSO')}
+                        className={`p-3 rounded-xl border text-left text-xs font-bold cursor-pointer ${
+                          cffModo === 'RECURSO'
+                            ? 'bg-cyan-50 border-cyan-500 text-cyan-900'
+                            : 'bg-slate-50 border-slate-200 text-slate-600'
+                        }`}
+                      >
+                        3. Recurso ao CFF (MODELO F)
+                        <div className="text-[11px] font-normal mt-0.5">Triagem Situações 1, 2 ou 3 + Porte de Remessa</div>
+                      </button>
                     </div>
-                  )}
 
-                  <button
-                    onClick={handleProcessarPosAR}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
-                  >
-                    <ArrowRight className="w-4 h-4" />
-                    {cffModo === 'RECURSO'
-                      ? 'Gerar ANEXO X (Tempestividade e Porte)'
-                      : cffModo === 'CONFISSAO'
-                      ? 'Lavrar Confissão de Dívida & Emitir Boleto'
-                      : 'Certificar Sem Recurso & Emitir Boleto na Tesouraria'}
-                  </button>
+                    {cffModo === 'RECURSO' && (
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 bg-cyan-50/50 p-4 rounded-xl border border-cyan-200">
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">Nº Protocolo Recurso CFF</label>
+                          <input
+                            type="text"
+                            value={cffProtocolo}
+                            onChange={e => setCffProtocolo(e.target.value)}
+                            placeholder="Auto se vazio"
+                            className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">Data Protocolo</label>
+                          <input
+                            type="date"
+                            value={cffDataProtocolo}
+                            onChange={e => setCffDataProtocolo(e.target.value)}
+                            className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">Porte de Remessa (R$)</label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={cffPorteValor}
+                            onChange={e => setCffPorteValor(e.target.value)}
+                            className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white"
+                          />
+                        </div>
+                        <div className="flex items-end pb-2">
+                          <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={cffPortePago}
+                              onChange={e => setCffPortePago(e.target.checked)}
+                              className="rounded border-slate-300 text-cyan-600"
+                            />
+                            Porte de Remessa Pago
+                          </label>
+                        </div>
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={!lockPosAr.canActNow}
+                      onClick={handleProcessarPosAR}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
+                    >
+                      <ArrowRight className="w-4 h-4" />
+                      {cffModo === 'RECURSO'
+                        ? 'Gerar MODELO F (Triagem CFF: Situações 1–3)'
+                        : cffModo === 'CONFISSAO'
+                        ? 'Lavrar Confissão de Dívida & Modelo G (Tesouraria)'
+                        : 'Certificar Sem Recurso & Gerar Modelo G (Tesouraria)'}
+                    </button>
+                  </fieldset>
                 </div>
               )}
 
-              {/* ETAPA 9: RECURSO PROTOCOLADO NO CFF */}
+              {/* ETAPA 9: RECURSO PROTOCOLADO NO CFF (60 DIAS - PAF 2019 PASSO 12) */}
               {paf.faseAtual === 'RECURSO_CFF_PROTOCOLADO' && (
                 <div className="bg-white rounded-xl border border-cyan-200 p-5 space-y-4 shadow-xs">
-                  <div className="border-b border-cyan-100 pb-3">
-                    <h3 className="font-bold text-sm text-slate-900">
-                      Recurso ao CFF ({paf.recursoCffNumeroProtocolo}) — Remessa (30d até {ymdToBr(paf.recursoCffPrazoRemessaLimite)}) & Resultado
-                    </h3>
+                  {renderStageAccessBanner('ETAPA_RESULTADO_CFF', lockResCff)}
+                  <div className="border-b border-cyan-100 pb-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-bold text-sm text-slate-900">
+                        Recurso ao CFF ({paf.recursoCffNumeroProtocolo}) — Remessa (60 dias até {ymdToBr(paf.recursoCffPrazoRemessaLimite)}) & Resultado
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Passo 12 do PAF 2019 (Res. CFF 566/12): remessa dos autos ao CFF no prazo de 60 dias.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => printModeloFPaf(paf, council)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-900 text-xs font-bold cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5" /> Imprimir Modelo F
+                    </button>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Data da Remessa Digital ao CFF</label>
-                      <input
-                        type="date"
-                        value={cffDataRemessa}
-                        onChange={e => setCffDataRemessa(e.target.value)}
-                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
-                      />
+                  <fieldset disabled={!lockResCff.canActNow} className={`space-y-4 ${!lockResCff.canActNow ? 'opacity-70' : ''}`}>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Data da Remessa Digital ao CFF</label>
+                        <input
+                          type="date"
+                          value={cffDataRemessa}
+                          onChange={e => setCffDataRemessa(e.target.value)}
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Nº Ofício de Remessa (Opcional)</label>
+                        <input
+                          type="text"
+                          value={cffOficioRemessa}
+                          onChange={e => setCffOficioRemessa(e.target.value)}
+                          placeholder="Ex: OF. 042/2026-FISC"
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Decisão Final do CFF</label>
+                        <select
+                          value={cffResultadoJulgamento}
+                          onChange={e => setCffResultadoJulgamento(e.target.value as any)}
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 font-bold"
+                        >
+                          <option value="IMPROCEDENTE">IMPROCEDENTE — Manter Multa & Gerar Modelo G (Tesouraria)</option>
+                          <option value="PROCEDENTE">PROCEDENTE — Anular Multa & Arquivar PAF</option>
+                        </select>
+                      </div>
                     </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Decisão Final do CFF</label>
-                      <select
-                        value={cffResultadoJulgamento}
-                        onChange={e => setCffResultadoJulgamento(e.target.value as any)}
-                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 font-bold"
-                      >
-                        <option value="IMPROCEDENTE">IMPROCEDENTE — Manter Multa & Gerar Boleto na Tesouraria</option>
-                        <option value="PROCEDENTE">PROCEDENTE — Anular Multa & Arquivar PAF</option>
-                      </select>
-                    </div>
-                  </div>
 
-                  <button
-                    onClick={handleRegistrarResultadoCff}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 bg-cyan-600 hover:bg-cyan-700 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
-                  >
-                    <Gavel className="w-4 h-4" />
-                    Registrar Decisão Final do CFF
-                  </button>
+                    <button
+                      type="button"
+                      disabled={!lockResCff.canActNow}
+                      onClick={handleRegistrarResultadoCff}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 bg-cyan-600 hover:bg-cyan-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
+                    >
+                      <Gavel className="w-4 h-4" />
+                      Registrar Decisão Final do CFF
+                    </button>
+                  </fieldset>
                 </div>
               )}
 
               {/* ETAPA 10: EM COBRANÇA NA TESOURARIA */}
               {paf.faseAtual === 'EM_COBRANCA_TESOURARIA' && (
                 <div className="bg-white rounded-xl border border-rose-200 p-5 space-y-4 shadow-xs">
+                  {renderStageAccessBanner('ETAPA_TESOURARIA', lockTesouraria)}
                   <div className="border-b border-rose-100 pb-3 flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h3 className="font-bold text-sm text-slate-900">
@@ -2082,6 +4389,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
                       </div>
                       {lancamentoVinculado?.pixCopiaECola && (
                         <button
+                          type="button"
                           onClick={() => {
                             navigator.clipboard.writeText(lancamentoVinculado.pixCopiaECola || '');
                             toastService.success('PIX Copiado!', 'Código PIX Copia e Cola copiado.');
@@ -2096,15 +4404,19 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
 
                   <div className="flex flex-wrap gap-3">
                     <button
+                      type="button"
+                      disabled={!lockTesouraria.canActNow}
                       onClick={handleConfirmarPagamentoBoleto}
-                      className="inline-flex items-center gap-2 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
+                      className="inline-flex items-center gap-2 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
                     >
                       <DollarSign className="w-4 h-4" />
                       Confirmar Pagamento / Baixar Boleto & Arquivar PAF
                     </button>
                     <button
+                      type="button"
+                      disabled={!lockTesouraria.canActNow}
                       onClick={handleEnviarDividaAtiva}
-                      className="inline-flex items-center gap-2 px-5 py-2.5 bg-red-700 hover:bg-red-800 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
+                      className="inline-flex items-center gap-2 px-5 py-2.5 bg-red-700 hover:bg-red-800 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
                     >
                       <Landmark className="w-4 h-4" />
                       Inadimplente — Enviar p/ Dívida Ativa (Jurídico / CDA)
@@ -2113,27 +4425,726 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({ paf: initialPa
                 </div>
               )}
 
-              {/* ETAPAS FINAIS: DÍVIDA ATIVA OU ARQUIVADO */}
-              {(paf.faseAtual === 'DIVIDA_ATIVA_JURIDICO' || paf.faseAtual === 'ARQUIVADO_DEFERIDO' || paf.faseAtual === 'ARQUIVADO_PAGO') && (
-                <div className={`rounded-xl border p-5 space-y-3 ${
-                  paf.faseAtual === 'DIVIDA_ATIVA_JURIDICO'
-                    ? 'bg-red-50 border-red-300'
-                    : 'bg-emerald-50 border-emerald-300'
-                }`}>
+              {/* ETAPA 6 / DÍVIDA ATIVA INTERATIVA (JURÍDICO — MODELO G & ALERTA CDA 120 DIAS) */}
+              {paf.faseAtual === 'DIVIDA_ATIVA_JURIDICO' && (
+                <div className="bg-white rounded-xl border-2 border-red-300 p-5 space-y-4 shadow-xs">
+                  {renderStageAccessBanner('ETAPA_DIVIDA_ATIVA', lockDividaAtiva)}
+                  <div className="border-b border-red-100 pb-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-bold text-sm text-red-950 flex items-center gap-2">
+                        <Landmark className="w-4 h-4 text-red-700" />
+                        Setor Jurídico — MODELO G / Dívida Ativa & Controle de CDA (Prazo 120 Dias)
+                      </h3>
+                      <p className="text-xs text-slate-600 mt-0.5">
+                        Encaminhado ao Setor Jurídico em <strong>{paf.dataEncaminhamentoDividaAtiva || ymdToBr(paf.modeloG?.dataEncaminhamentoJuridico) || '---'}</strong>.
+                        {cobrancaVinculada?.faseCobranca && <> Cobrança: <strong>{cobrancaVinculada.faseCobranca}</strong>.</>}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => printModeloGPaf(paf, council, diretoriaDocs)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-900 text-xs font-bold cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5" /> Imprimir Modelo G / Espelho CDA
+                    </button>
+                  </div>
+
+                  {paf.dataLimiteDividaAtiva && !paf.modeloG?.acaoExecucaoNumero && (
+                    (() => {
+                      const d120 = calcularDiasRestantesYmd(paf.dataLimiteDividaAtiva);
+                      const isVencido = d120 !== null && d120 < 0;
+                      const isCritico = d120 !== null && d120 <= 30;
+                      return (
+                        <div className={`rounded-xl border p-3.5 flex items-start gap-2.5 text-xs ${
+                          isVencido
+                            ? 'bg-red-100 border-red-400 text-red-950'
+                            : isCritico
+                            ? 'bg-amber-50 border-amber-300 text-amber-950'
+                            : 'bg-rose-50 border-rose-200 text-rose-900'
+                        }`}>
+                          <BadgeAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                          <div>
+                            <div className="font-extrabold uppercase tracking-wide text-[11px]">
+                              {isVencido
+                                ? `Alerta Crítico — Prazo de 120 Dias da CDA Vencido há ${Math.abs(d120 || 0)} dia(s)`
+                                : `Controle de Prazo CDA (120 Dias): Vence em ${ymdToBr(paf.dataLimiteDividaAtiva)} (${d120}d restantes)`}
+                            </div>
+                            <p className="text-[11px] mt-0.5">
+                              Registre o número da Certidão de Dívida Ativa (CDA) e o nº da Ação de Execução Fiscal para encerrar este alerta de expiração.
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    })()
+                  )}
+
+                  <fieldset disabled={!lockDividaAtiva.hasCompetency && !userAccess.isFullAdminOverride} className={`space-y-4 ${(!lockDividaAtiva.hasCompetency && !userAccess.isFullAdminOverride) ? 'opacity-70' : ''}`}>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Número da CDA *</label>
+                        <input
+                          type="text"
+                          value={cdaNumeroEdit}
+                          onChange={e => setCdaNumeroEdit(e.target.value)}
+                          placeholder="Ex: CDA-2026/0012"
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 font-semibold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Data Inscrição Dívida Ativa</label>
+                        <input
+                          type="date"
+                          value={cdaDataEdit}
+                          onChange={e => setCdaDataEdit(e.target.value)}
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Nº Ação de Execução Fiscal</label>
+                        <input
+                          type="text"
+                          value={acaoExecucaoEdit}
+                          onChange={e => setAcaoExecucaoEdit(e.target.value)}
+                          placeholder="Ex: 1004521-88.2026.4.01.3200"
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Observações da Procuradoria Jurídica (Modelo G)</label>
+                      <textarea
+                        rows={2}
+                        value={cdaObsJuridicoEdit}
+                        onChange={e => setCdaObsJuridicoEdit(e.target.value)}
+                        placeholder="Providências de cobrança, protesto em cartório ou distribuição da Execução Fiscal..."
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={!lockDividaAtiva.hasCompetency && !userAccess.isFullAdminOverride}
+                      onClick={handleSalvarModeloGDividaAtiva}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 bg-red-700 hover:bg-red-800 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
+                    >
+                      <Landmark className="w-4 h-4" />
+                      Salvar CDA / Execução Fiscal (Modelo G)
+                    </button>
+                  </fieldset>
+                </div>
+              )}
+
+              {(paf.faseAtual === 'ARQUIVADO_DEFERIDO' || paf.faseAtual === 'ARQUIVADO_PAGO') && (
+                <div className="rounded-xl border p-5 space-y-3 bg-emerald-50 border-emerald-300">
                   <div className="flex items-center gap-2.5">
-                    {paf.faseAtual === 'DIVIDA_ATIVA_JURIDICO' ? (
-                      <BadgeAlert className="w-6 h-6 text-red-700" />
-                    ) : (
-                      <Archive className="w-6 h-6 text-emerald-700" />
-                    )}
+                    <Archive className="w-6 h-6 text-emerald-700" />
                     <div>
                       <h3 className="font-extrabold text-sm text-slate-900">{meta.label}</h3>
                       <p className="text-xs text-slate-700 mt-0.5">
-                        {paf.faseAtual === 'DIVIDA_ATIVA_JURIDICO'
-                          ? `Encaminhado ao Setor Jurídico em ${paf.dataEncaminhamentoDividaAtiva}. Fase atual da cobrança: ${cobrancaVinculada?.faseCobranca || 'Inscrição Dívida Ativa'}${cobrancaVinculada?.numeroCDA ? ` • CDA nº ${cobrancaVinculada.numeroCDA}` : ''}.`
-                          : `Arquivado em ${paf.dataArquivamento || paf.updatedAt}. Motivo: ${paf.motivoArquivamento || 'Processo concluído.'}`}
+                        Arquivado em {paf.dataArquivamento || paf.updatedAt}. Motivo: {paf.motivoArquivamento || 'Processo concluído.'}
                       </p>
                     </div>
+                  </div>
+                </div>
+              )}
+
+              {/* DEVOLVER PARA SETOR ANTERIOR PARA ALTERAÇÃO */}
+              {canReturnPrev && etapasDevolviveis.length > 0 && (
+                <div className="bg-white rounded-xl border border-amber-200 p-4 space-y-3 shadow-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+                        <RotateCcw className="w-4 h-4 text-amber-600" />
+                        Devolver PAF para Setor Anterior para Alteração
+                      </div>
+                      <p className="text-[11px] text-slate-500">
+                        Caso seja necessária retificação em uma etapa já concluída por setor anterior, devolva os autos liberando a edição.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowDevolucaoPanel(v => !v)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-xs font-bold cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      {showDevolucaoPanel ? 'Fechar Devolução' : 'Devolver ao Setor Anterior'}
+                    </button>
+                  </div>
+
+                  {showDevolucaoPanel && (
+                    <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-3.5 space-y-3">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-800 mb-1">Etapa / Setor de Destino *</label>
+                        <select
+                          value={devolucaoAlvo}
+                          onChange={e => setDevolucaoAlvo(e.target.value as PafEtapaId | '')}
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-amber-300 bg-white font-semibold"
+                        >
+                          <option value="">-- Selecione a etapa anterior para liberação de alteração --</option>
+                          {etapasDevolviveis.map(et => (
+                            <option key={et.id} value={et.id}>
+                              {et.titulo} ({et.setorResponsavelLabel})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-800 mb-1">Justificativa / Motivo da Devolução *</label>
+                        <textarea
+                          rows={2}
+                          value={devolucaoMotivo}
+                          onChange={e => setDevolucaoMotivo(e.target.value)}
+                          placeholder="Descreva o que precisa ser corrigido ou complementado pelo setor anterior..."
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-amber-300 bg-white"
+                        />
+                      </div>
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowDevolucaoPanel(false)}
+                          className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-bold cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleDevolverEtapaAnterior}
+                          className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          Confirmar Devolução para Alteração
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* RESUMO DE ETAPAS CONCLUÍDAS, ENCAMINHAMENTOS & EDIÇÃO POR COMPETÊNCIA */}
+              {concludedEtapas.length > 0 && (
+                <div className="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 space-y-3 shadow-xs">
+                  <div className="border-b border-slate-100 pb-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        Etapas Concluídas, Encaminhamentos & Edição por Competência
+                      </h3>
+                      <p className="text-[11px] text-slate-500">
+                        Cada usuário visualiza todas as etapas, porém só pode editar etapas da sua própria competência e enquanto outro setor não houver dado andamento.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {concludedEtapas.map(et => {
+                      const etLock = getEtapaLockState(paf, et.id, userAccess, currentUser);
+                      const info = etLock.completionInfo;
+                      const isEditing = editingEtapaId === et.id;
+
+                      return (
+                        <div key={et.id} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <div className="space-y-1 min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {et.modelo && (
+                                  <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-900 font-bold text-[10px]">
+                                    {et.modelo}
+                                  </span>
+                                )}
+                                <span className="font-bold text-xs text-slate-900">{et.titulo}</span>
+                              </div>
+                              <div className="text-[11px] text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 inline-block">
+                                Concluída por <strong>{info.concluidaPor || 'Responsável'}</strong> em{' '}
+                                <strong>{info.concluidaEm || '---'}</strong> → Encaminhada para:{' '}
+                                <strong>{info.encaminhadoParaSetor || 'Próximo Setor'}</strong>
+                                {info.editadoPor && (
+                                  <span className="text-slate-600 ml-1">
+                                    (Editada por {info.editadoPor} em {info.editadoEm})
+                                  </span>
+                                )}
+                              </div>
+                              {info.devolvidoParaAlteracao && (
+                                <div className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1">
+                                  Devolvida para alteração por {info.devolvidoPor || 'Setor'}: {info.devolucaoMotivo}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="shrink-0">
+                              {etLock.canEdit ? (
+                                !isEditing && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditEtapa(et.id)}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer"
+                                  >
+                                    <Edit3 className="w-3.5 h-3.5" />
+                                    Editar Etapa
+                                  </button>
+                                )
+                              ) : etLock.lockedBySubsequentSector ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-[10px] font-bold">
+                                  <Lock className="w-3 h-3 shrink-0" />
+                                  Bloqueado: {etLock.lockedByOtherSectorName} já deu andamento
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-slate-600 text-[10px] font-bold">
+                                  <Lock className="w-3 h-3 shrink-0" />
+                                  Somente Leitura ({et.setorResponsavelLabel})
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          {isEditing && (
+                            <div className="bg-white border border-indigo-200 rounded-xl p-3.5 space-y-3">
+                              <div className="text-[11px] font-extrabold uppercase text-indigo-800">
+                                Editando: {et.titulo}
+                              </div>
+
+                              {et.id === 'ETAPA_DEFESA' && (
+                                <div className="space-y-2.5">
+                                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                    <div>
+                                      <label className="block text-[11px] font-bold text-slate-700 mb-1">Nº Protocolo</label>
+                                      <input
+                                        type="text"
+                                        value={editDraft.protocoloNumero || ''}
+                                        onChange={e => setEditDraft(d => ({ ...d, protocoloNumero: e.target.value }))}
+                                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[11px] font-bold text-slate-700 mb-1">Data Protocolo</label>
+                                      <input
+                                        type="date"
+                                        value={editDraft.dataProtocolo || ''}
+                                        onChange={e => setEditDraft(d => ({ ...d, dataProtocolo: e.target.value }))}
+                                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[11px] font-bold text-slate-700 mb-1">Representante Legal</label>
+                                      <input
+                                        type="text"
+                                        value={editDraft.representante || ''}
+                                        onChange={e => setEditDraft(d => ({ ...d, representante: e.target.value }))}
+                                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300"
+                                      />
+                                    </div>
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Motivos de Fato e de Direito *</label>
+                                    <textarea
+                                      rows={3}
+                                      value={editDraft.motivos || ''}
+                                      onChange={e => setEditDraft(d => ({ ...d, motivos: e.target.value }))}
+                                      className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Pedidos / Diligências</label>
+                                    <input
+                                      type="text"
+                                      value={editDraft.diligencias || ''}
+                                      onChange={e => setEditDraft(d => ({ ...d, diligencias: e.target.value }))}
+                                      className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300"
+                                    />
+                                  </div>
+                                </div>
+                              )}
+
+                              {et.id === 'ETAPA_INSTRUCAO' && (
+                                <div className="space-y-2.5">
+                                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                    <div>
+                                      <label className="block text-[11px] font-bold text-slate-700 mb-1">1. Estab. Regular</label>
+                                      <select
+                                        value={editDraft.q1 || 'SIM'}
+                                        onChange={e => setEditDraft(d => ({ ...d, q1: e.target.value }))}
+                                        className="w-full px-2 py-1.5 text-xs rounded-lg border border-slate-300"
+                                      >
+                                        <option value="SIM">Sim</option>
+                                        <option value="NAO">Não</option>
+                                        <option value="NAO_APLICA">N/A</option>
+                                      </select>
+                                    </div>
+                                    <div>
+                                      <label className="block text-[11px] font-bold text-slate-700 mb-1">2. Prazo 5d</label>
+                                      <select
+                                        value={editDraft.q2 || 'SIM'}
+                                        onChange={e => setEditDraft(d => ({ ...d, q2: e.target.value }))}
+                                        className="w-full px-2 py-1.5 text-xs rounded-lg border border-slate-300"
+                                      >
+                                        <option value="SIM">Sim</option>
+                                        <option value="NAO">Não</option>
+                                      </select>
+                                    </div>
+                                    <div>
+                                      <label className="block text-[11px] font-bold text-slate-700 mb-1">5. Represent.</label>
+                                      <select
+                                        value={editDraft.q5 || 'SIM'}
+                                        onChange={e => setEditDraft(d => ({ ...d, q5: e.target.value }))}
+                                        className="w-full px-2 py-1.5 text-xs rounded-lg border border-slate-300"
+                                      >
+                                        <option value="SIM">Sim</option>
+                                        <option value="NAO">Não</option>
+                                        <option value="NAO_APLICA">N/A</option>
+                                      </select>
+                                    </div>
+                                    <div>
+                                      <label className="block text-[11px] font-bold text-slate-700 mb-1">7. Regularizado</label>
+                                      <select
+                                        value={editDraft.q7 || 'NAO'}
+                                        onChange={e => setEditDraft(d => ({ ...d, q7: e.target.value }))}
+                                        className="w-full px-2 py-1.5 text-xs rounded-lg border border-slate-300"
+                                      >
+                                        <option value="NAO">Não</option>
+                                        <option value="SIM">Sim</option>
+                                        <option value="PARCIAL">Parcial</option>
+                                      </select>
+                                    </div>
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Resumo da Instrução</label>
+                                    <textarea
+                                      rows={2}
+                                      value={editDraft.resumo || ''}
+                                      onChange={e => setEditDraft(d => ({ ...d, resumo: e.target.value }))}
+                                      className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300"
+                                    />
+                                  </div>
+                                </div>
+                              )}
+
+                              {et.id === 'ETAPA_AD_REFERENDUM' && (
+                                <div className="space-y-2.5">
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                    <div>
+                                      <label className="block text-[11px] font-bold text-slate-700 mb-1">Nº Reunião</label>
+                                      <input
+                                        type="text"
+                                        value={editDraft.reuniao || ''}
+                                        onChange={e => setEditDraft(d => ({ ...d, reuniao: e.target.value }))}
+                                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[11px] font-bold text-slate-700 mb-1">Data</label>
+                                      <input
+                                        type="date"
+                                        value={editDraft.data || ''}
+                                        onChange={e => setEditDraft(d => ({ ...d, data: e.target.value }))}
+                                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300"
+                                      />
+                                    </div>
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Observações</label>
+                                    <textarea
+                                      rows={2}
+                                      value={editDraft.observacoes || ''}
+                                      onChange={e => setEditDraft(d => ({ ...d, observacoes: e.target.value }))}
+                                      className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300"
+                                    />
+                                  </div>
+                                  <PafAssinaturaBox
+                                    label="Assinatura Digital — Modelo A"
+                                    signerName={usuarioNome}
+                                    signerRole="Diretoria Executiva"
+                                    signerDocument={currentUser?.documento}
+                                    signatureDataUrl={editDraft.assinatura}
+                                    required
+                                    onChange={url => setEditDraft(d => ({ ...d, assinatura: url }))}
+                                  />
+                                </div>
+                              )}
+
+                              {et.id === 'ETAPA_PARECER_JURIDICO' && (
+                                <div className="space-y-2.5">
+                                  <div>
+                                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Sugestão Jurídica</label>
+                                    <select
+                                      value={editDraft.sugestao || 'INDEFERIMENTO'}
+                                      onChange={e => setEditDraft(d => ({ ...d, sugestao: e.target.value }))}
+                                      className="w-full sm:w-80 px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 font-bold"
+                                    >
+                                      <option value="INDEFERIMENTO">INDEFERIMENTO</option>
+                                      <option value="DEFERIMENTO">DEFERIMENTO</option>
+                                      <option value="DILIGENCIA">DILIGÊNCIA</option>
+                                    </select>
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Fundamentação *</label>
+                                    <textarea
+                                      rows={3}
+                                      value={editDraft.texto || ''}
+                                      onChange={e => setEditDraft(d => ({ ...d, texto: e.target.value }))}
+                                      className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300"
+                                    />
+                                  </div>
+                                </div>
+                              )}
+
+                              {et.id === 'ETAPA_DIRETORIA_RELATOR' && (
+                                <div className="space-y-2.5">
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                    <div>
+                                      <label className="block text-[11px] font-bold text-slate-700 mb-1">Conselheiro Relator</label>
+                                      {conselheirosAtivos.length > 0 ? (
+                                        <select
+                                          value={editDraft.relatorId || ''}
+                                          onChange={e => {
+                                            const id = e.target.value;
+                                            const found = conselheirosAtivos.find(c => c.profissionalId === id || c.id === id);
+                                            setEditDraft(d => ({
+                                              ...d,
+                                              relatorId: id,
+                                              relatorNome: found?.profissionalNome || d.relatorNome
+                                            }));
+                                          }}
+                                          className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300"
+                                        >
+                                          <option value="">-- Selecionar Conselheiro --</option>
+                                          {conselheirosAtivos.map(c => (
+                                            <option key={c.id} value={c.profissionalId}>
+                                              {c.profissionalNome}
+                                            </option>
+                                          ))}
+                                        </select>
+                                      ) : (
+                                        <input
+                                          type="text"
+                                          value={editDraft.relatorNome || ''}
+                                          onChange={e => setEditDraft(d => ({ ...d, relatorNome: e.target.value }))}
+                                          className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300"
+                                        />
+                                      )}
+                                    </div>
+                                    <div>
+                                      <label className="block text-[11px] font-bold text-slate-700 mb-1">Diligências</label>
+                                      <input
+                                        type="text"
+                                        value={editDraft.diligencias || ''}
+                                        onChange={e => setEditDraft(d => ({ ...d, diligencias: e.target.value }))}
+                                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300"
+                                      />
+                                    </div>
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Despacho da Diretoria</label>
+                                    <input
+                                      type="text"
+                                      value={editDraft.despachoTexto || ''}
+                                      onChange={e => setEditDraft(d => ({ ...d, despachoTexto: e.target.value }))}
+                                      className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300"
+                                    />
+                                  </div>
+                                  <PafAssinaturaBox
+                                    label="Assinatura Digital — Modelo C"
+                                    signerName={usuarioNome}
+                                    signerRole="Diretoria Executiva"
+                                    signerDocument={currentUser?.documento}
+                                    signatureDataUrl={editDraft.assinatura}
+                                    required
+                                    onChange={url => setEditDraft(d => ({ ...d, assinatura: url }))}
+                                  />
+                                </div>
+                              )}
+
+                              {et.id === 'ETAPA_VOTO_RELATOR' && (
+                                <div className="space-y-2.5">
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                    <div>
+                                      <label className="block text-[11px] font-bold text-slate-700 mb-1">Conclusão do Voto</label>
+                                      <select
+                                        value={editDraft.conclusao || 'INDEFERIDO'}
+                                        onChange={e => setEditDraft(d => ({ ...d, conclusao: e.target.value }))}
+                                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 font-bold"
+                                      >
+                                        <option value="INDEFERIDO">INDEFERIDO</option>
+                                        <option value="DEFERIDO">DEFERIDO</option>
+                                      </select>
+                                    </div>
+                                    {editDraft.conclusao === 'DEFERIDO' && (
+                                      <div>
+                                        <label className="block text-[11px] font-bold text-slate-700 mb-1">Motivo do Deferimento</label>
+                                        <input
+                                          type="text"
+                                          value={editDraft.motivoDeferimento || ''}
+                                          onChange={e => setEditDraft(d => ({ ...d, motivoDeferimento: e.target.value }))}
+                                          className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300"
+                                        />
+                                      </div>
+                                    )}
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Fundamentação do Voto *</label>
+                                    <textarea
+                                      rows={3}
+                                      value={editDraft.votoTexto || ''}
+                                      onChange={e => setEditDraft(d => ({ ...d, votoTexto: e.target.value }))}
+                                      className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300"
+                                    />
+                                  </div>
+                                  <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={Boolean(editDraft.naoImpedimento)}
+                                      onChange={e => setEditDraft(d => ({ ...d, naoImpedimento: e.target.checked }))}
+                                    />
+                                    Declaração de Não Impedimento (Art. 16 RI)
+                                  </label>
+                                  <PafAssinaturaBox
+                                    label="Assinatura Digital do Conselheiro Relator — Modelo D"
+                                    signerName={paf.conselheiroRelatorNome || usuarioNome}
+                                    signerRole="Conselheiro Relator"
+                                    signerDocument={paf.conselheiroRelatorCpf || currentUser?.documento}
+                                    signatureDataUrl={editDraft.assinatura}
+                                    required
+                                    onChange={url => setEditDraft(d => ({ ...d, assinatura: url }))}
+                                  />
+                                </div>
+                              )}
+
+                              {et.id === 'ETAPA_PLENARIA' && (
+                                <div className="space-y-2.5">
+                                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                                    <div>
+                                      <label className="block text-[11px] font-bold text-slate-700 mb-1">Resultado</label>
+                                      <select
+                                        value={editDraft.resultado || 'INDEFERIDO'}
+                                        onChange={e => setEditDraft(d => ({ ...d, resultado: e.target.value }))}
+                                        className="w-full px-2 py-1.5 text-xs rounded-lg border border-slate-300 font-bold"
+                                      >
+                                        <option value="INDEFERIDO">INDEFERIDO</option>
+                                        <option value="DEFERIDO">DEFERIDO</option>
+                                      </select>
+                                    </div>
+                                    <div>
+                                      <label className="block text-[11px] font-bold text-slate-700 mb-1">Reunião</label>
+                                      <input
+                                        type="text"
+                                        value={editDraft.reuniao || ''}
+                                        onChange={e => setEditDraft(d => ({ ...d, reuniao: e.target.value }))}
+                                        className="w-full px-2 py-1.5 text-xs rounded-lg border border-slate-300"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[11px] font-bold text-slate-700 mb-1">Data</label>
+                                      <input
+                                        type="date"
+                                        value={editDraft.data || ''}
+                                        onChange={e => setEditDraft(d => ({ ...d, data: e.target.value }))}
+                                        className="w-full px-2 py-1.5 text-xs rounded-lg border border-slate-300"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[11px] font-bold text-slate-700 mb-1">Placar</label>
+                                      <input
+                                        type="text"
+                                        value={editDraft.placar || ''}
+                                        onChange={e => setEditDraft(d => ({ ...d, placar: e.target.value }))}
+                                        className="w-full px-2 py-1.5 text-xs rounded-lg border border-slate-300"
+                                      />
+                                    </div>
+                                  </div>
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                    <PafAssinaturaBox
+                                      label="Assinatura Presidente (Modelo E)"
+                                      signerName={diretoriaDocs.presidente || council.presidente || 'Presidente'}
+                                      signerRole="Presidente"
+                                      signatureDataUrl={editDraft.assinaturaPres}
+                                      onChange={url => setEditDraft(d => ({ ...d, assinaturaPres: url }))}
+                                    />
+                                    <PafAssinaturaBox
+                                      label="Assinatura Secretário-Geral (Modelo E)"
+                                      signerName={diretoriaDocs.secretarioGeral || council.secretarioGeral || 'Secretário-Geral'}
+                                      signerRole="Secretário-Geral"
+                                      signatureDataUrl={editDraft.assinaturaSec}
+                                      onChange={url => setEditDraft(d => ({ ...d, assinaturaSec: url }))}
+                                    />
+                                  </div>
+                                </div>
+                              )}
+
+                              {et.id === 'ETAPA_NOTIFICACAO_MULTA' && (
+                                <div className="space-y-2.5">
+                                  <div>
+                                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Observação Padronizada</label>
+                                    <input
+                                      type="text"
+                                      value={editDraft.observacaoPadrao || ''}
+                                      onChange={e => setEditDraft(d => ({ ...d, observacaoPadrao: e.target.value }))}
+                                      className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Complemento</label>
+                                    <textarea
+                                      rows={2}
+                                      value={editDraft.complemento || ''}
+                                      onChange={e => setEditDraft(d => ({ ...d, complemento: e.target.value }))}
+                                      className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300"
+                                    />
+                                  </div>
+                                </div>
+                              )}
+
+                              {et.id === 'ETAPA_JUNTADA_AR' && (
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                  <div>
+                                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Código AR</label>
+                                    <input
+                                      type="text"
+                                      value={editDraft.arNumero || ''}
+                                      onChange={e => setEditDraft(d => ({ ...d, arNumero: e.target.value }))}
+                                      className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Data Postagem</label>
+                                    <input
+                                      type="date"
+                                      value={editDraft.arDataPostagem || ''}
+                                      onChange={e => setEditDraft(d => ({ ...d, arDataPostagem: e.target.value }))}
+                                      className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Data Juntada</label>
+                                    <input
+                                      type="date"
+                                      value={editDraft.arDataJuntada || ''}
+                                      onChange={e => setEditDraft(d => ({ ...d, arDataJuntada: e.target.value }))}
+                                      className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300"
+                                    />
+                                  </div>
+                                </div>
+                              )}
+
+                              <div className="flex justify-end gap-2 pt-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingEtapaId(null)}
+                                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-bold cursor-pointer"
+                                >
+                                  Cancelar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveEditedEtapa(et.id)}
+                                  className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                                >
+                                  Salvar Alterações da Etapa
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}

@@ -17,6 +17,7 @@ import { DevConfiguracaoView } from './components/configuracoes/DevConfiguracaoV
 import { ConfiguracoesView, ConfigTab } from './components/configuracoes/ConfiguracoesView';
 import { BackupRestoreConfig } from './components/configuracoes/BackupRestoreConfig';
 import { FuncionariosView } from './components/cadastros/FuncionariosView';
+import { ConselheirosDiretoriaView } from './components/cadastros/ConselheirosDiretoriaView';
 import { SitePublicoView } from './components/publico/SitePublicoView';
 import { WebsiteAdminView, WebsiteSubTab } from './components/website/WebsiteAdminView';
 import { TransparenciaAdminView } from './components/transparencia/TransparenciaAdminView';
@@ -314,6 +315,10 @@ export default function App() {
                   <EmpresasView onOpenCrtModal={setCrtEmpresa} onOpenBoletoPix={setBoletoLancamento} />
                 )}
 
+                {activeSection === 'conselheiros_diretoria' && (
+                  <ConselheirosDiretoriaView />
+                )}
+
                 {activeSection === 'cadastros_basicos' && (
                   <CadastrosBasicosView 
                     key={cadastrosBasicosGroup} 
@@ -417,6 +422,22 @@ export default function App() {
                 {activeSection === 'portal_profissional_formularios' && (
                   <PortalView
                     viewMode="FORMULARIOS_PF"
+                    onOpenBoletoPix={setBoletoLancamento}
+                    onOpenCrtModal={setCrtEmpresa}
+                  />
+                )}
+
+                {activeSection === 'portal_profissional_conselheiro' && (
+                  <PortalView
+                    viewMode="CONSELHEIRO_PF"
+                    onOpenBoletoPix={setBoletoLancamento}
+                    onOpenCrtModal={setCrtEmpresa}
+                  />
+                )}
+
+                {activeSection === 'portal_profissional_diretoria' && (
+                  <PortalView
+                    viewMode="DIRETORIA_PF"
                     onOpenBoletoPix={setBoletoLancamento}
                     onOpenCrtModal={setCrtEmpresa}
                   />

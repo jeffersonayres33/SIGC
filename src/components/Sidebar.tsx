@@ -30,7 +30,8 @@ import {
   Code2,
   Newspaper,
   Image as ImageIcon,
-  Landmark
+  Landmark,
+  Award
 } from 'lucide-react';
 import { UserRole, AuthUser } from '../types';
 import { CouncilConfig, storageService } from '../services/storageService';
@@ -43,6 +44,7 @@ export type MainSection =
   | 'dashboard'
   | 'profissionais'
   | 'empresas'
+  | 'conselheiros_diretoria'
   | 'cadastros_basicos'
   | 'financeiro'
   | 'cobranca_juridico'
@@ -62,6 +64,8 @@ export type MainSection =
   | 'portal_profissional_protocolo'
   | 'portal_profissional_requerimento'
   | 'portal_profissional_formularios'
+  | 'portal_profissional_conselheiro'
+  | 'portal_profissional_diretoria'
   | 'portal_empresa_perfil'
   | 'portal_empresa_anuidade'
   | 'portal_empresa_protocolo'
@@ -148,11 +152,32 @@ export const Sidebar: React.FC<SidebarProps> = ({
   useEffect(() => storageService.subscribe(() => setStorageTick(t => t + 1)), []);
 
   const supabaseInfo = storageService.getSupabaseStatus();
-  const pafsAll = isInternalAdmin ? storageService.getPafs() : [];
-  const pafsDefesaPendenteCount = pafsAll.filter(p => Boolean(p.defesaPendenteAcao)).length;
-  const pafsNovoAutoCount = pafsAll.filter(
-    p => evaluatePafVisualRules(p, councilConfig.pafRegrasVisuais).notifyBlueMenu
-  ).length;
+  const pafsAll = storageService.getPafs();
+  const pafsDefesaPendenteCount = isInternalAdmin ? pafsAll.filter(p => Boolean(p.defesaPendenteAcao)).length : 0;
+  const pafsNovoAutoCount = isInternalAdmin
+    ? pafsAll.filter(p => evaluatePafVisualRules(p, councilConfig.pafRegrasVisuais).notifyBlueMenu).length
+    : 0;
+  const canAccessConselheiro = isInternalAdmin || checkPerm('portal_profissional_conselheiro');
+  const canAccessDiretoria = isInternalAdmin || checkPerm('portal_profissional_diretoria');
+  const userDocLimpo = (authUser?.documentoLimpo || authUser?.documento || '').replace(/\D/g, '');
+  const pafsConselheiroCount = canAccessConselheiro
+    ? pafsAll.filter(p => {
+        if (p.faseAtual !== 'AGUARDANDO_PLENARIA') return false;
+        if (p.modeloD?.votoConclusao || p.votoRelatorTexto) return false;
+        if (isInternalAdmin) return true;
+        const relCpf = (p.conselheiroRelatorCpf || '').replace(/\D/g, '');
+        return (
+          (authUser?.id && p.conselheiroRelatorId === authUser.id) ||
+          (userDocLimpo && relCpf === userDocLimpo) ||
+          (authUser?.numeroInscricao && p.conselheiroRelatorInscricao === authUser.numeroInscricao)
+        );
+      }).length
+    : 0;
+  const pafsDiretoriaCount = canAccessDiretoria
+    ? pafsAll.filter(
+        p => p.faseAtual === 'AGUARDANDO_AD_REFERENDUM' || p.faseAtual === 'AGUARDANDO_RELATOR_DIRETORIA'
+      ).length
+    : 0;
 
   return (
     <>
@@ -249,6 +274,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               <Building className="w-4 h-4 text-cyan-600" />
               <span>Empresas (PJ)</span>
+            </button>
+          )}
+
+          {/* Conselheiros e Diretoria */}
+          {checkPerm('conselheiros_diretoria') && (
+            <button
+              onClick={() => handleSelect('conselheiros_diretoria')}
+              className={`w-full flex items-center space-x-2.5 px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                activeSection === 'conselheiros_diretoria'
+                  ? 'bg-indigo-50 text-indigo-700 font-bold border-l-2 border-indigo-600'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <Award className="w-4 h-4 text-indigo-600" />
+              <span>Conselheiros e Diretoria</span>
             </button>
           )}
 
@@ -834,6 +874,60 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             <FormInput className="w-3 h-3" />
                             <span>Formulários</span>
                           </button>
+
+                          {canAccessConselheiro && (
+                            <button
+                              onClick={() => handleSelect('portal_profissional_conselheiro')}
+                              className={`w-full flex items-center justify-between px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                                activeSection === 'portal_profissional_conselheiro'
+                                  ? 'bg-indigo-600 text-white font-bold shadow-xs'
+                                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                              }`}
+                            >
+                              <span className="flex items-center space-x-2">
+                                <Gavel className="w-3 h-3" />
+                                <span>Conselheiro</span>
+                              </span>
+                              {pafsConselheiroCount > 0 && (
+                                <span
+                                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums ${
+                                    activeSection === 'portal_profissional_conselheiro'
+                                      ? 'bg-white/20 text-white'
+                                      : 'bg-indigo-100 text-indigo-800'
+                                  }`}
+                                >
+                                  {pafsConselheiroCount}
+                                </span>
+                              )}
+                            </button>
+                          )}
+
+                          {canAccessDiretoria && (
+                            <button
+                              onClick={() => handleSelect('portal_profissional_diretoria')}
+                              className={`w-full flex items-center justify-between px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                                activeSection === 'portal_profissional_diretoria'
+                                  ? 'bg-amber-600 text-white font-bold shadow-xs'
+                                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                              }`}
+                            >
+                              <span className="flex items-center space-x-2">
+                                <Landmark className="w-3 h-3" />
+                                <span>Diretoria</span>
+                              </span>
+                              {pafsDiretoriaCount > 0 && (
+                                <span
+                                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums ${
+                                    activeSection === 'portal_profissional_diretoria'
+                                      ? 'bg-white/20 text-white'
+                                      : 'bg-amber-100 text-amber-800'
+                                  }`}
+                                >
+                                  {pafsDiretoriaCount}
+                                </span>
+                              )}
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>

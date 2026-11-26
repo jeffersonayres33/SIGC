@@ -40,9 +40,22 @@ import { maskCEP, fetchAddressByCEP, maskPhone } from '../../utils/documentUtils
 import { isRecursoPFLiberado, isRecursoPJLiberado } from '../../utils/permissionUtils';
 import { FormRenderer } from '../formularios/FormRenderer';
 import { uploadOriginalFile, formatAttachmentSize, StoredAttachment } from '../../services/fileStorageService';
+import { PortalConselheiroDiretoriaView } from './PortalConselheiroDiretoriaView';
 
 interface PortalViewProps {
-  viewMode?: 'PROFISSIONAL' | 'EMPRESA' | 'ANUIDADE_PF' | 'PROTOCOLO_PF' | 'REQUERIMENTO_PF' | 'FORMULARIOS_PF' | 'ANUIDADE_PJ' | 'PROTOCOLO_PJ' | 'REQUERIMENTO_PJ' | 'FORMULARIOS_PJ';
+  viewMode?:
+    | 'PROFISSIONAL'
+    | 'EMPRESA'
+    | 'ANUIDADE_PF'
+    | 'PROTOCOLO_PF'
+    | 'REQUERIMENTO_PF'
+    | 'FORMULARIOS_PF'
+    | 'CONSELHEIRO_PF'
+    | 'DIRETORIA_PF'
+    | 'ANUIDADE_PJ'
+    | 'PROTOCOLO_PJ'
+    | 'REQUERIMENTO_PJ'
+    | 'FORMULARIOS_PJ';
   onOpenBoletoPix?: (lanc: LancamentoFinanceiro) => void;
   onOpenCrtModal?: (empresa: Empresa) => void;
 }
@@ -283,7 +296,7 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white border border-slate-200 p-4 sm:p-5 rounded-2xl shadow-xs">
         <div className="flex items-center space-x-3.5">
           <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-cyan-500 to-teal-600 text-white flex items-center justify-center shadow-md">
-            {(viewMode === 'PROFISSIONAL' || viewMode === 'ANUIDADE_PF' || viewMode === 'PROTOCOLO_PF' || viewMode === 'REQUERIMENTO_PF') && <UserCheck className="w-5 h-5" />}
+            {(viewMode === 'PROFISSIONAL' || viewMode === 'ANUIDADE_PF' || viewMode === 'PROTOCOLO_PF' || viewMode === 'REQUERIMENTO_PF' || viewMode === 'CONSELHEIRO_PF' || viewMode === 'DIRETORIA_PF') && <UserCheck className="w-5 h-5" />}
             {(viewMode === 'EMPRESA' || viewMode === 'ANUIDADE_PJ' || viewMode === 'PROTOCOLO_PJ' || viewMode === 'REQUERIMENTO_PJ') && <Building2 className="w-5 h-5" />}
           </div>
           <div>
@@ -293,6 +306,8 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
                 {viewMode === 'ANUIDADE_PF' && 'Profissional • Anuidade & Posição Financeira'}
                 {viewMode === 'PROTOCOLO_PF' && 'Profissional • Protocolos'}
                 {viewMode === 'REQUERIMENTO_PF' && 'Profissional • Requerimento Eletrônico'}
+                {viewMode === 'CONSELHEIRO_PF' && 'Profissional • Portal do Conselheiro (Plenário & Relatoria PAF)'}
+                {viewMode === 'DIRETORIA_PF' && 'Profissional • Portal da Diretoria (Despachos & Ad Referendum PAF)'}
                 {viewMode === 'EMPRESA' && 'Empresa • Dados do Estabelecimento & CRT'}
                 {viewMode === 'ANUIDADE_PJ' && 'Empresa • Anuidade & Posição Financeira'}
                 {viewMode === 'PROTOCOLO_PJ' && 'Empresa • Protocolos'}
@@ -305,6 +320,14 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
           </div>
         </div>
       </div>
+
+      {viewMode === 'CONSELHEIRO_PF' && (
+        <PortalConselheiroDiretoriaView mode="CONSELHEIRO" />
+      )}
+
+      {viewMode === 'DIRETORIA_PF' && (
+        <PortalConselheiroDiretoriaView mode="DIRETORIA" />
+      )}
 
       {viewMode === 'PROFISSIONAL' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

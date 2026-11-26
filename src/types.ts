@@ -374,6 +374,7 @@ export interface ProcessoCobranca {
   livroCDA?: string;
   folhaCDA?: string;
   dataCDA?: string;
+  numeroProcessoJudicial?: string;
   statusAcordo: 'Sem Acordo' | 'Acordo Solicitado' | 'Acordo Firmado' | 'Acordo Rompido' | string;
   parcelasAcordo?: number;
   valorParcelaAcordo?: number;
@@ -1133,6 +1134,7 @@ export type FasePAF =
   | 'AGUARDANDO_AD_REFERENDUM'
   | 'AGUARDANDO_PARECER_JURIDICO'
   | 'AGUARDANDO_RELATOR_DIRETORIA'
+  | 'EM_DILIGENCIA_SETORIAL'
   | 'AGUARDANDO_PLENARIA'
   | 'AGUARDANDO_NOTIFICACAO_MULTA'
   | 'AGUARDANDO_AR_NOTIFICACAO'
@@ -1142,6 +1144,34 @@ export type FasePAF =
   | 'DIVIDA_ATIVA_JURIDICO'
   | 'ARQUIVADO_DEFERIDO'
   | 'ARQUIVADO_PAGO';
+
+export type PafDiligenciaSetorDestino = 'FISCALIZACAO' | 'JURIDICO' | 'TESOURARIA' | 'CADASTRO' | 'SECRETARIA';
+
+export type PafDiligenciaStatus = 'EM_DILIGENCIA_SETORIAL' | 'RESPONDIDA_DEVOLVIDA';
+
+export interface PafDiligenciaRelator {
+  id: string;
+  pafId?: string;
+  setorDestino: PafDiligenciaSetorDestino;
+  questionamento: string;
+  solicitadoPor: string;
+  solicitadoPorId?: string;
+  solicitadoEm: string;
+  relatorIdRetorno?: string;
+  relatorNomeRetorno?: string;
+  relatorCpfRetorno?: string;
+  relatorInscricaoRetorno?: string;
+  status: PafDiligenciaStatus;
+  respostaTexto?: string;
+  respondidoPor?: string;
+  respondidoEm?: string;
+  anexosResposta?: {
+    nome: string;
+    tamanho: number;
+    tipo: string;
+    url?: string;
+  }[];
+}
 
 export interface PecaProcessualPAF {
   id: string;
@@ -1162,6 +1192,62 @@ export interface PecaProcessualPAF {
   }[];
 }
 
+export type PafCompetenciaSetor =
+  | 'FISCALIZACAO'
+  | 'DIRETORIA'
+  | 'JURIDICO'
+  | 'CONSELHEIRO'
+  | 'SECRETARIA_PLENARIO'
+  | 'TESOURARIA'
+  | 'CADASTRO';
+
+export type PafEtapaId =
+  | 'ETAPA_DEFESA'
+  | 'ETAPA_INSTRUCAO'
+  | 'ETAPA_AD_REFERENDUM'
+  | 'ETAPA_PARECER_JURIDICO'
+  | 'ETAPA_DIRETORIA_RELATOR'
+  | 'ETAPA_DILIGENCIA_SETORIAL'
+  | 'ETAPA_VOTO_RELATOR'
+  | 'ETAPA_PLENARIA'
+  | 'ETAPA_NOTIFICACAO_MULTA'
+  | 'ETAPA_JUNTADA_AR'
+  | 'ETAPA_POS_AR_CFF'
+  | 'ETAPA_RESULTADO_CFF'
+  | 'ETAPA_TESOURARIA'
+  | 'ETAPA_DIVIDA_ATIVA';
+
+export interface PafEtapaHistoricoStatus {
+  concluida: boolean;
+  concluidaPor?: string;
+  concluidaEm?: string;
+  setorOrigem?: string;
+  encaminhadoParaSetor?: string;
+  encaminhadoParaCompetencia?: PafCompetenciaSetor;
+  faseDestino?: FasePAF;
+  movSeq?: number;
+  editadoPor?: string;
+  editadoEm?: string;
+  devolvidoParaAlteracao?: boolean;
+  devolucaoMotivo?: string;
+  devolvidoPor?: string;
+  devolvidoPorSetor?: string;
+  devolvidoEm?: string;
+}
+
+export interface PafDevolucaoAlteracao {
+  id: string;
+  etapaAlvo: PafEtapaId;
+  etapaTitulo: string;
+  setorOrigem: string;
+  setorDestino: string;
+  faseAnterior: FasePAF;
+  faseRestaurada: FasePAF;
+  motivo: string;
+  usuario: string;
+  dataHora: string;
+}
+
 export interface MovimentacaoPAF {
   id: string;
   seq: number;
@@ -1173,6 +1259,10 @@ export interface MovimentacaoPAF {
   situacao: string;
   descricao: string;
   usuario: string;
+  etapaId?: PafEtapaId;
+  tipoMovimento?: 'AVANCO' | 'EDICAO' | 'DEVOLUCAO_ALTERACAO' | 'DILIGENCIA' | 'CIENCIA';
+  etapaDevolvidaAlvo?: PafEtapaId;
+  motivoDevolucao?: string;
 }
 
 export interface ProcessoAdministrativoFiscal {
@@ -1250,8 +1340,13 @@ export interface ProcessoAdministrativoFiscal {
   parecerJuridicoResponsavel?: string;
   parecerJuridicoSugestao?: 'DEFERIMENTO' | 'INDEFERIMENTO' | 'DILIGENCIA' | string;
   diligenciasDeterminadas?: string;
+  diligenciasRelator?: PafDiligenciaRelator[];
+  diligenciaAtivaId?: string;
 
-  // Diretoria / Conselheiro Relator / Plenária (ANEXOS III, V, VI, VII, VIII, IX)
+  // Diretoria / Conselheiro Relator / Plenária (ANEXOS III, V, VI, VII, VIII, IX / Modelos A-E)
+  conselheiroRelatorId?: string;
+  conselheiroRelatorCpf?: string;
+  conselheiroRelatorInscricao?: string;
   conselheiroRelatorNome?: string;
   conselheiroRelatorDataDesignacao?: string;
   folhaVotoNumero?: string;
@@ -1260,8 +1355,29 @@ export interface ProcessoAdministrativoFiscal {
   resultadoJulgamento: ResultadoJulgamentoPAF;
   dataPlenaria?: string;
   numeroReuniaoPlenaria?: string;
+  pautaPlenariaId?: string;
   dataRetornoFiscalizacao?: string;
   prazoNotificacaoMultaLimite?: string; // YYYY-MM-DD (15 dias)
+
+  // Matriz Mestre 15 Passos (PAF 2019 / Res. CFF 566/2012) + Modelos Oficiais A-G
+  passoAtual?: number; // 1 a 15
+  suspensaoDiretoriaArt32?: {
+    suspenso: boolean;
+    motivo?: string;
+    dataSuspensao?: string;
+    autoridade?: string;
+    despachoHtml?: string;
+    assinaturaDataUrl?: string;
+    assinadoPor?: string;
+    assinadoEm?: string;
+  };
+  modeloA?: PafModeloAData;
+  modeloB?: PafModeloBData;
+  modeloC?: PafModeloCData;
+  modeloD?: PafModeloDData;
+  modeloE?: PafModeloEData;
+  modeloF?: PafModeloFData;
+  modeloG?: PafModeloGData;
 
   // Reincidência (5 anos) & Auto de Multa / Notificação de Multa
   reincidenciaVerificada?: boolean;
@@ -1274,8 +1390,10 @@ export interface ProcessoAdministrativoFiscal {
   observacaoPadraoSiscon?: string;
   notificacaoMultaEnviadaEm?: string;
   notificacaoMultaVia?: 'EMAIL_PORTAL' | 'CORREIO_AR' | 'AMBOS' | string;
+  codigoRastreamentoNotificacao?: string;
+  qrCodePixPayload?: string;
 
-  // Controle de AR & Recurso ao CFF (15 dias pós-AR + 30 dias remessa)
+  // Controle de AR & Recurso ao CFF (15 dias pós-AR + 60 dias remessa)
   arNumeroRegistro?: string;
   arDataPostagem?: string; // YYYY-MM-DD
   arDataJuntada?: string; // YYYY-MM-DD
@@ -1286,7 +1404,7 @@ export interface ProcessoAdministrativoFiscal {
   confissaoDividaData?: string;
   confissaoDividaResponsavel?: string;
 
-  // Recurso ao CFF (ANEXO X)
+  // Recurso ao CFF (ANEXO X / Modelo F)
   recursoCffProtocolado?: boolean;
   recursoCffNumeroProtocolo?: string;
   recursoCffDataProtocolo?: string; // YYYY-MM-DD
@@ -1294,7 +1412,7 @@ export interface ProcessoAdministrativoFiscal {
   recursoCffPorteRemessaValor?: number;
   recursoCffPorteRemessaPago?: boolean;
   recursoCffDataRemessa?: string;
-  recursoCffPrazoRemessaLimite?: string; // YYYY-MM-DD (30 dias)
+  recursoCffPrazoRemessaLimite?: string; // YYYY-MM-DD (60 dias conforme PAF 2019)
   recursoCffResultado?: 'PENDENTE' | 'PROCEDENTE' | 'IMPROCEDENTE' | string;
 
   // Tesouraria / Boleto & Dívida Ativa (120 dias)
@@ -1320,11 +1438,212 @@ export interface ProcessoAdministrativoFiscal {
   alertaRegraTexto?: string;
   setorAtribuidoRegra?: string;
 
+  // Controle de Competência, Etapas Concluídas, Bloqueios e Devoluções
+  etapasStatus?: Partial<Record<PafEtapaId, PafEtapaHistoricoStatus>>;
+  devolucoesAlteracao?: PafDevolucaoAlteracao[];
+
   // Estado Global e Peças Paginadas
   faseAtual: FasePAF;
   statusGeral: 'EM TRÂMITE' | 'AGUARDANDO PAGAMENTO' | 'DÍVIDA ATIVA' | 'ARQUIVADO' | string;
   pecasProcessuais: PecaProcessualPAF[];
   movimentacoes: MovimentacaoPAF[];
+  updatedAt?: string;
+}
+
+// ==============================================================================
+// CONSELHEIROS E DIRETORIA + MODELOS OFICIAIS PAF (A–G) + PAUTA PLENÁRIA
+// ==============================================================================
+
+export type TipoMandatoConselheiroDiretoria = 'CONSELHEIRO_REGIONAL' | 'CONSELHEIRO_FEDERAL' | 'DIRETORIA';
+
+export type CargoDiretoria = 'PRESIDENTE' | 'VICE_PRESIDENTE' | 'TESOUREIRO' | 'SECRETARIO_GERAL';
+
+export interface MandatoConselheiroDiretoria {
+  id: string;
+  profissionalId: string;
+  profissionalNome: string;
+  profissionalCpf: string;
+  profissionalInscricao: string;
+  profissionalEmail?: string;
+  tipoMandato: TipoMandatoConselheiroDiretoria;
+  cargoDiretoria?: CargoDiretoria | string;
+  naturezaMandato: 'QUADRIENIO' | 'BIENIO';
+  dataInicio: string; // YYYY-MM-DD
+  dataFim: string; // YYYY-MM-DD
+  ativo: boolean;
+  acessoPortalConselheiro: boolean;
+  acessoPortalDiretoria: boolean;
+  observacoes?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface PafModeloAData {
+  situacaoTipo: 'SEM_DEFESA' | 'DEFESA_INTEMPESTIVA';
+  valorMultaMinimo: number;
+  valorMultaMultiplicador?: number; // 1x, 2x, 3x
+  presidenteNome: string;
+  dataAdReferendum: string;
+  homologacaoPlenariaReuniao?: string;
+  homologacaoPlenariaData?: string;
+  cienciaPlenarioPendente?: boolean;
+  cienciaPlenarioRegistradaEm?: string;
+  cienciaPlenarioPor?: string;
+  despachoFinalDestino?: 'NOTIFICACAO_MULTA' | 'ARQUIVADO' | 'COBRANCA';
+  observacoes?: string;
+  emitidoPor?: string;
+  emitidoEm?: string;
+  assinaturaDataUrl?: string;
+  assinadoPor?: string;
+  assinadoEm?: string;
+}
+
+export interface PafModeloBData {
+  // Seção 1: Autuação
+  autuacaoArt24SemRt?: boolean;
+  autuacaoArt24SemRegistro?: boolean;
+  autuacaoArt24AusenciaRt?: boolean;
+  autuacaoArt24Outros?: string;
+  // Seção 2: 7 Quesitos Objetivos de Instrução
+  quesito1EstabelecimentoRegular?: 'SIM' | 'NAO' | 'NAO_APLICA';
+  quesito2Prazo5DiasRespeitado?: 'SIM' | 'NAO';
+  quesito3DefesaApresentada?: 'SIM' | 'NAO';
+  quesito4DefesaTempestiva?: 'TEMPESTIVA' | 'INTEMPESTIVA' | 'SEM_DEFESA';
+  quesito5RepresentatividadeComprovada?: 'SIM' | 'NAO' | 'NAO_APLICA';
+  quesito6ReincidenciaApurada?: boolean;
+  quesito7FatoRegularizadoPosteriormente?: 'SIM' | 'NAO' | 'PARCIAL';
+  resumoInstrucao?: string;
+  // Seção 3: Encaminhamento
+  destinoEncaminhamento?: 'AD_REFERENDUM_DIRETORIA' | 'DIRETORIA_RELATOR' | 'PARECER_JURIDICO' | 'DILIGENCIA_INTERNA';
+  observacoesEncaminhamento?: string;
+  // Seção 4: Diligência solicitada por Conselheiro
+  diligenciaSolicitada?: boolean;
+  diligenciaDestinoSetor?: 'FISCALIZACAO' | 'SECRETARIA' | 'JURIDICO' | 'TESOURARIA' | 'CADASTRO';
+  diligenciaMotivo?: string;
+  diligenciaSolicitadaPor?: string;
+  diligenciaData?: string;
+  emitidoPor?: string;
+  emitidoEm?: string;
+}
+
+export interface PafModeloCData {
+  // Bloco Fiscalização -> Diretoria
+  dataEnvioFiscalizacao?: string;
+  usuarioEnvioFiscalizacao?: string;
+  motivoEnvio?: 'DESIGNACAO_RELATOR' | 'DILIGENCIA' | 'HOMOLOGACAO';
+  resumoFiscalizacao?: string;
+  // Bloco Diretoria -> Relator ou Diligência -> Retorno
+  diretoriaDecisao?: 'DESIGNAR_RELATOR' | 'BAIXAR_DILIGENCIA' | 'REMESSA_PLENARIO';
+  conselheiroRelatorId?: string;
+  conselheiroRelatorNome?: string;
+  diretorAssinanteNome?: string;
+  diretorAssinanteCargo?: string;
+  dataDespachoDiretoria?: string;
+  despachoDiretoriaTexto?: string;
+  dataRetornoFiscalizacao?: string;
+  assinaturaDataUrl?: string;
+  assinadoPor?: string;
+  assinadoEm?: string;
+}
+
+export interface PafModeloDData {
+  tipoFolha?: 'DEFESA_ADMINISTRATIVA' | 'REMIDO';
+  numeroVoto?: string;
+  // 4 checkboxes de fundamentação legal
+  baseArt24Lei3820?: boolean;
+  baseResCff566?: boolean;
+  baseResCff700?: boolean;
+  baseJurisprudenciaSumula?: boolean;
+  outraFundamentacao?: string;
+  // Relatório e Voto
+  relatorioFatos?: string;
+  votoFundamentacao?: string;
+  votoConclusao: 'INDEFERIDO' | 'DEFERIDO';
+  motivoDeferimento?: string; // Obrigatório quando DEFERIDO (Art. 11/12 Res 566/12)
+  // Bloqueio obrigatório Art. 16 § único RI
+  declaracaoNaoImpedimento: boolean;
+  conselheiroRelatorId?: string;
+  conselheiroRelatorNome?: string;
+  conselheiroRelatorInscricao?: string;
+  dataVoto?: string;
+  assinaturaDataUrl?: string;
+  assinadoPor?: string;
+  assinadoEm?: string;
+}
+
+export interface PafModeloEData {
+  numeroReuniaoPlenaria: string;
+  tipoReuniao?: 'ORDINARIA' | 'EXTRAORDINARIA';
+  dataReuniao: string;
+  tipoApreciacao?: 'JULGAMENTO_RECURSO_DEFESA' | 'HOMOLOGACAO_AD_REFERENDUM';
+  resultadoPlenario: 'DEFERIDO' | 'INDEFERIDO';
+  tipoVotacao: 'UNANIMIDADE' | 'MAIORIA';
+  placarVotacao?: string;
+  votoVencedorResumo?: string;
+  suspensoDiretoriaArt32?: boolean;
+  suspensaoMotivo?: string;
+  secretarioGeralNome?: string;
+  presidenteNome?: string;
+  emitidoPor?: string;
+  emitidoEm?: string;
+  assinaturaPresidenteDataUrl?: string;
+  assinaturaSecretarioDataUrl?: string;
+}
+
+export interface PafModeloFData {
+  situacaoTriagem: 'SITUACAO_1_TEMPESTIVO_COM_PREPARO' | 'SITUACAO_2_TEMPESTIVO_SEM_PREPARO' | 'SITUACAO_3_INTEMPESTIVO';
+  dataCienciaAr?: string;
+  dataProtocoloRecurso?: string;
+  numeroProtocoloRecurso?: string;
+  preparoPago?: boolean;
+  valorPreparo?: number;
+  comprovantePreparoRef?: string;
+  prazoRemessaCffDias?: number; // 60 dias (PAF 2019)
+  prazoRemessaCffLimite?: string;
+  dataRemessaCff?: string;
+  oficioRemessaNumero?: string;
+  encaminhadoTesourariaEm?: string;
+  certidaoTexto?: string;
+  emitidoPor?: string;
+  emitidoEm?: string;
+}
+
+export interface PafModeloGData {
+  // Bloco 1: Fiscalização -> Tesouraria (após 15 dias sem recurso / confissão / situação 2 ou 3)
+  origemCobranca?: 'SEM_RECURSO_15D' | 'CONFISSAO_DIVIDA' | 'RECURSO_SEM_PREPARO' | 'RECURSO_INTEMPESTIVO' | 'CFF_IMPROCEDENTE';
+  dataDespachoFiscalizacao?: string;
+  fiscalResponsavel?: string;
+  valorMultaCobrar?: number;
+  // Bloco 2: Tesouraria -> Boleto & Quitação
+  dataRecebimentoTesouraria?: string;
+  tesoureiroResponsavel?: string;
+  boletoNumero?: string;
+  boletoVencimento?: string;
+  situacaoPagamento?: 'AGUARDANDO_VENCIMENTO' | 'PAGA' | 'NAO_PAGA';
+  dataPagamento?: string;
+  valorPago?: number;
+  // Bloco 3: Jurídico -> Dívida Ativa
+  dataEncaminhamentoJuridico?: string;
+  procuradorResponsavel?: string;
+  cdaNumero?: string;
+  dataInscricaoDividaAtiva?: string;
+  acaoExecucaoNumero?: string;
+  observacoesJuridico?: string;
+}
+
+export interface PautaPlenariaPAF {
+  id: string;
+  numeroReuniao: string;
+  tipoReuniao: 'ORDINARIA' | 'EXTRAORDINARIA';
+  dataSessao: string; // YYYY-MM-DD
+  horaInicio?: string;
+  localSessao?: string;
+  presidenteSessao?: string;
+  secretarioSessao?: string;
+  status: 'ABERTA' | 'EM_JULGAMENTO' | 'ENCERRADA';
+  pafIds: string[];
+  observacoes?: string;
+  createdAt?: string;
   updatedAt?: string;
 }
 

@@ -46,6 +46,7 @@ const MODULOS_DISPONIVEIS: { id: string; nome: string; descricao: string }[] = [
   { id: 'dashboard', nome: 'Painel Executivo / Dashboard', descricao: 'Indicadores gerais, gráficos e resumos' },
   { id: 'profissionais', nome: 'Profissionais (Pessoa Física)', descricao: 'Cadastro, carteira e dados de farmacêuticos' },
   { id: 'empresas', nome: 'Empresas (Pessoa Jurídica)', descricao: 'Estabelecimentos, farmácias, RTs e CRT' },
+  { id: 'conselheiros_diretoria', nome: 'Conselheiros e Diretoria', descricao: 'Nomeação de Conselheiros (quadriênio), Diretoria (biênio) e acessos ao PAF' },
   { id: 'cadastros_basicos', nome: 'Cadastros Básicos & Auxiliares', descricao: 'Tipos, habilitações, cargos e setores' },
   { id: 'funcionarios', nome: 'Gestão de Funcionários', descricao: 'Cadastro de colaboradores e acessos' },
   { id: 'financeiro', nome: 'Financeiro & Anuidades', descricao: 'Boletos bancários, Pix e liquidação' },

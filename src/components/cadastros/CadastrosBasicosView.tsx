@@ -41,6 +41,7 @@ const LISTA_MODULOS_SISTEMA: { id: string; nome: string }[] = [
   { id: 'dashboard', nome: 'Painel Executivo / Dashboard' },
   { id: 'profissionais', nome: 'Profissionais (Pessoa Física)' },
   { id: 'empresas', nome: 'Empresas (Pessoa Jurídica)' },
+  { id: 'conselheiros_diretoria', nome: 'Conselheiros e Diretoria' },
   { id: 'cadastros_basicos', nome: 'Cadastros Básicos & Auxiliares' },
   { id: 'funcionarios', nome: 'Gestão de Funcionários' },
   { id: 'financeiro', nome: 'Financeiro & Anuidades' },

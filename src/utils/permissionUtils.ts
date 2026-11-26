@@ -27,6 +27,7 @@ export const MODULOS_SISTEMA: ModuloInfo[] = [
   { id: 'transparencia', nome: '11. Transparência & Balanços', descricao: 'Gestão e publicação de balanços no Portal Transparência' },
   { id: 'portal_inscrito', nome: '12. Portal do Inscrito (PF/PJ)', descricao: 'Autoatendimento de profissionais e empresas' },
   { id: 'configuracoes', nome: 'Painel do Administrador', descricao: 'Configurações gerais, parâmetros e sistema' },
+  { id: 'conselheiros_diretoria', nome: 'Conselheiros e Diretoria', descricao: 'Nomeação de Conselheiros (quadriênio), Diretoria (biênio) e acessos ao PAF' },
   { id: 'funcionarios', nome: 'Cadastro de Funcionários', descricao: 'Gestão de colaboradores, acessos e cargos' },
   { id: 'microsservicos', nome: 'Microsservicos & Cloud', descricao: 'Status dos serviços distribuídos e gateway' },
   { id: 'dev', nome: '👑 DEV (Desenvolvedor Master & Cloud)', descricao: 'Acesso exclusivo de Desenvolvedor Master' }
@@ -171,7 +172,7 @@ export function hasModulePermission(
       return ['dashboard', 'cobranca_juridico', 'fiscalizacao', 'paf', 'protocolos', 'profissionais', 'empresas', 'relatorios'].includes(targetModule);
     }
     if (activeRole === 'DIRETORIA') {
-      return ['dashboard', 'relatorios', 'protocolos', 'profissionais', 'empresas', 'financeiro', 'fiscalizacao', 'paf', 'cobranca_juridico', 'website', 'transparencia'].includes(targetModule);
+      return ['dashboard', 'relatorios', 'protocolos', 'profissionais', 'empresas', 'financeiro', 'fiscalizacao', 'paf', 'conselheiros_diretoria', 'cobranca_juridico', 'website', 'transparencia', 'portal_profissional_diretoria', 'portal_profissional_conselheiro'].includes(targetModule);
     }
   }
 
@@ -215,6 +216,26 @@ export function hasModulePermission(
     // Subitem: Formulários
     if (rawSection === 'portal_profissional_formularios' || targetModule === 'formularios') {
       return true;
+    }
+
+    // Subitens: Conselheiro (Plenário/Relator) e Diretoria (Ad Referendum / Designação)
+    if (rawSection === 'portal_profissional_conselheiro') {
+      const mandatos = storageService.getMandatosByProfissional(user.id, user.documentoLimpo || user.documento, user.numeroInscricao);
+      return mandatos.some(
+        m =>
+          storageService.isMandatoVigente(m) &&
+          m.acessoPortalConselheiro &&
+          (m.tipoMandato === 'CONSELHEIRO_REGIONAL' || m.tipoMandato === 'CONSELHEIRO_FEDERAL')
+      );
+    }
+    if (rawSection === 'portal_profissional_diretoria') {
+      const mandatos = storageService.getMandatosByProfissional(user.id, user.documentoLimpo || user.documento, user.numeroInscricao);
+      return mandatos.some(
+        m =>
+          storageService.isMandatoVigente(m) &&
+          m.acessoPortalDiretoria &&
+          m.tipoMandato === 'DIRETORIA'
+      );
     }
 
     // Bloqueia qualquer outro módulo interno (dashboard, fiscalizacao, empresas, funcionarios, etc.)
@@ -321,6 +342,10 @@ export function hasModulePermission(
     }
   }
 
+  if (targetModule === 'conselheiros_diretoria') {
+    return userPerms.includes('conselheiros_diretoria') || userPerms.includes('paf') || userPerms.includes('configuracoes');
+  }
+
   if (targetModule === 'funcionarios') {
     return userPerms.includes('funcionarios') || userPerms.includes('configuracoes');
   }
@@ -406,6 +431,8 @@ export function getModuleName(sectionOrModule: string): string {
     case 'portal_profissional_protocolo': return 'Profissional • Protocolos & Processos';
     case 'portal_profissional_requerimento': return 'Profissional • Requerimento Eletrônico';
     case 'portal_profissional_formularios': return 'Profissional • Formulários Dinâmicos';
+    case 'portal_profissional_conselheiro': return 'Profissional • Portal do Conselheiro (Relatoria & Plenário PAF)';
+    case 'portal_profissional_diretoria': return 'Profissional • Portal da Diretoria (Despachos & Ad Referendum PAF)';
     case 'portal_empresa_perfil': return 'Empresa • Dados do Estabelecimento & CRT';
     case 'portal_empresa_anuidade': return 'Empresa • Anuidade & Financeiro';
     case 'portal_empresa_protocolo': return 'Empresa • Protocolos & Processos';
@@ -417,6 +444,7 @@ export function getModuleName(sectionOrModule: string): string {
     case 'portal_transparencia': return 'Portal da Transparência';
     case 'backup_restore': return 'Backup & Restauração de Dados';
     case 'admin': return 'Parâmetros Administrativos';
+    case 'conselheiros_diretoria': return 'Conselheiros e Diretoria';
     case 'paf': return 'PAF — Processo Administrativo Fiscal';
     case 'paf_parametros': return 'PAF — Parâmetros, Multas & Motor de Regras';
     default: return sectionOrModule.replace(/_/g, ' ').toUpperCase();
