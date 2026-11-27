@@ -14,6 +14,7 @@ import {
 import { FormFieldConfig, FormularioDinamico } from '../../types';
 import { DynamicFieldRenderer } from './DynamicFieldRenderer';
 import {
+  detectPafDefenseMapping,
   evaluateFormState,
   FormSimulationMode,
   getSelectedLookupMetadata,
@@ -24,6 +25,7 @@ import {
   resolveSessionVariableValue,
 } from '../../utils/formEngine';
 import { StoredAttachment } from '../../services/fileStorageService';
+import { storageService } from '../../services/storageService';
 import { toastService } from '../../services/toastService';
 
 interface FormRendererProps {
@@ -78,8 +80,25 @@ export const FormRenderer: React.FC<FormRendererProps> = ({
     else setLocalMode(m);
   };
 
+  const [storageTick, setStorageTick] = useState(0);
+
+  useEffect(() => {
+    const unsub = storageService.subscribe(() => {
+      setStorageTick((t) => t + 1);
+    });
+    return () => unsub();
+  }, []);
+
   const schema = useMemo(() => normalizeFormSchema(formulario), [formulario]);
-  const context = useMemo(() => resolveFormContext(activeMode), [activeMode]);
+
+  useEffect(() => {
+    const mapping = detectPafDefenseMapping(schema);
+    if (mapping.enabled) {
+      void storageService.refreshPafsAndTermosFromSupabase();
+    }
+  }, [formulario.id, schema]);
+
+  const context = useMemo(() => resolveFormContext(activeMode), [activeMode, storageTick]);
 
   // Preenche variáveis de sessão iniciais ({{user.nome}}, {{user.email}}, etc.) apenas quando o formulário ou modo muda
   const lastSeedKeyRef = useRef<string>('');

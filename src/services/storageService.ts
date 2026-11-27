@@ -71,6 +71,7 @@ import {
 import { DEFAULT_PAF_REGRAS_VISUAIS, applyCreationRulesToPaf } from '../utils/pafRuleEngine';
 import { buildCabecalhoConselho, buildHtmlCapaPAF, escapeHtml } from '../utils/printPafDocumento';
 import { supabase, checkSupabaseConnection, SupabaseHealthCheck } from './supabaseClient';
+import { toastService } from './toastService';
 
 const STORAGE_KEYS = {
   PROFISSIONAIS: 'siscon_profissionais_custom',
@@ -1356,15 +1357,1326 @@ class StorageService {
   private listeners: Set<() => void> = new Set();
   private syncErrors: { id: string; target: string; recordName: string; fieldName?: string; errorMessage: string; timestamp: string }[] = [];
   private realtimeChannel: any = null;
-  private fetchDebounceTimer: any = null;
+  private deltaSyncInterval: any = null;
+  private isDeltaSyncRunning: boolean = false;
+  private initialFetchCompleted: boolean = false;
+  private readonly clientInstanceId: string = `cli-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  private recentlyMutatedLocally = new Map<string, number>();
+  private pendingDeleteIds = new Map<string, number>();
+  private recentlyProcessedRemoteEvents = new Map<string, number>();
+  private recentlyToastedEvents = new Map<string, number>();
+  private lastSeenRemoteUpdatedAt = new Map<string, string>();
 
-  private debouncedFetchFromSupabase() {
-    if (this.fetchDebounceTimer) clearTimeout(this.fetchDebounceTimer);
-    this.fetchDebounceTimer = setTimeout(() => {
-      if (this.isOnline && this.isSupabaseConnected) {
-        this.fetchDataFromSupabase();
+  private markLocalMutation(table: string, id: string) {
+    if (!id) return;
+    const now = Date.now();
+    this.recentlyMutatedLocally.set(`${table}:${id}`, now);
+    if (this.recentlyMutatedLocally.size > 400) {
+      for (const [k, ts] of this.recentlyMutatedLocally.entries()) {
+        if (now - ts > 30000) this.recentlyMutatedLocally.delete(k);
       }
-    }, 400);
+    }
+  }
+
+  private isRecentLocalMutation(table: string, id: string, windowMs = 8000): boolean {
+    const ts = this.recentlyMutatedLocally.get(`${table}:${id}`);
+    if (!ts) return false;
+    return Date.now() - ts <= windowMs;
+  }
+
+  private markPendingDelete(table: string, id: string) {
+    if (!id) return;
+    this.pendingDeleteIds.set(`${table}:${id}`, Date.now());
+  }
+
+  private isPendingDelete(table: string, id: string): boolean {
+    const key = `${table}:${id}`;
+    const ts = this.pendingDeleteIds.get(key);
+    if (!ts) return false;
+    if (Date.now() - ts > 25000) {
+      this.pendingDeleteIds.delete(key);
+      return false;
+    }
+    return true;
+  }
+
+  private markRemoteEventProcessed(table: string, eventType: string, id: string): boolean {
+    const key = `${table}:${eventType}:${id}`;
+    const now = Date.now();
+    const prev = this.recentlyProcessedRemoteEvents.get(key);
+    if (prev && now - prev < 1500) {
+      return false;
+    }
+    this.recentlyProcessedRemoteEvents.set(key, now);
+    if (this.recentlyProcessedRemoteEvents.size > 300) {
+      for (const [k, ts] of this.recentlyProcessedRemoteEvents.entries()) {
+        if (now - ts > 15000) this.recentlyProcessedRemoteEvents.delete(k);
+      }
+    }
+    return true;
+  }
+
+  private shouldToastEvent(eventKey: string): boolean {
+    const now = Date.now();
+    const prev = this.recentlyToastedEvents.get(eventKey);
+    if (prev && now - prev < 8000) return false;
+    this.recentlyToastedEvents.set(eventKey, now);
+    if (this.recentlyToastedEvents.size > 200) {
+      for (const [k, ts] of this.recentlyToastedEvents.entries()) {
+        if (now - ts > 30000) this.recentlyToastedEvents.delete(k);
+      }
+    }
+    return true;
+  }
+
+  private broadcastRealtimeChange(table: string, eventType: 'INSERT' | 'UPDATE' | 'DELETE', id: string) {
+    if (!this.isOnline || !this.realtimeChannel || !id) return;
+    try {
+      void this.realtimeChannel.send({
+        type: 'broadcast',
+        event: 'db-sync',
+        payload: {
+          senderId: this.clientInstanceId,
+          table,
+          eventType,
+          id,
+          ts: Date.now()
+        }
+      });
+    } catch {
+      // Silencioso se canal ainda estiver conectando
+    }
+  }
+
+  private normDigitsOnly(val?: string): string {
+    return String(val || '').replace(/\D/g, '');
+  }
+
+  private shouldNotifyUserForRemoteEvent(
+    kind: 'PAF_DEFESA' | 'PAF_NOVO_AUTO' | 'PAF_MOVIMENTACAO' | 'PROTOCOLO_NOVO' | 'PROTOCOLO_ATUALIZADO' | 'TERMO_ONLINE',
+    data: any
+  ): boolean {
+    const user = this.currentAuthUser;
+    if (!user || !this.initialFetchCompleted) return false;
+    const userDoc = this.normDigitsOnly(user.documentoLimpo || user.documento);
+
+    if (user.tipo === 'EMPRESA' || user.role === 'PORTAL_EMPRESA') {
+      const targetDoc = this.normDigitsOnly(
+        data?.empresaCnpj || data?.cnpj || data?.documentoInteressado || data?.autorDocumento
+      );
+      if (!userDoc || !targetDoc || userDoc !== targetDoc) return false;
+      return kind !== 'PAF_DEFESA'; // Empresa não precisa receber toast da defesa que ela própria acabou de enviar
+    }
+
+    if (user.tipo === 'PROFISSIONAL' || user.role === 'PORTAL_PROFISSIONAL') {
+      const targetDoc = this.normDigitsOnly(data?.documentoInteressado || data?.autorDocumento);
+      if (userDoc && targetDoc && userDoc === targetDoc) return true;
+      // Conselheiros/Diretoria com acesso PAF recebem alertas de PAFs encaminhados para relatoria/plenária/diretoria
+      if (
+        (kind === 'PAF_MOVIMENTACAO' || kind === 'PAF_DEFESA') &&
+        this.mandatosConselheiroDiretoria.some(
+          m => m.ativo && this.normDigitsOnly(m.profissionalCpf) === userDoc
+        )
+      ) {
+        return true;
+      }
+      return false;
+    }
+
+    // Funcionários / Fiscais / Admins recebem notificações operacionais em tempo real
+    return true;
+  }
+
+  private emitRemoteMovementToast(
+    kind: 'PAF_DEFESA' | 'PAF_NOVO_AUTO' | 'PAF_MOVIMENTACAO' | 'PROTOCOLO_NOVO' | 'PROTOCOLO_ATUALIZADO' | 'TERMO_ONLINE',
+    data: any
+  ) {
+    if (!this.shouldNotifyUserForRemoteEvent(kind, data)) return;
+
+    if (kind === 'PAF_DEFESA') {
+      const key = `PAF_DEFESA:${data.id}:${data.defesaProtocoloNumero || data.defesaRecebidaEm || ''}`;
+      if (!this.shouldToastEvent(key)) return;
+      toastService.info(
+        'Nova Defesa Administrativa Recebida',
+        `PAF nº ${data.numeroProcessoFisc} (AI ${data.numeroAutoInfracao || data.numeroTermo}) — ${data.empresaRazaoSocial}. Defesa vinculada e pronta para análise.`
+      );
+      return;
+    }
+
+    if (kind === 'PAF_NOVO_AUTO') {
+      const key = `PAF_NOVO_AUTO:${data.id}`;
+      if (!this.shouldToastEvent(key)) return;
+      toastService.info(
+        'Novo Auto de Infração / PAF',
+        `PAF nº ${data.numeroProcessoFisc} (AI ${data.numeroAutoInfracao || data.numeroTermo}) — ${data.empresaRazaoSocial}.`
+      );
+      return;
+    }
+
+    if (kind === 'PAF_MOVIMENTACAO') {
+      const key = `PAF_MOV:${data.id}:${data.faseAtual}:${data.movimentacoes?.length || 0}`;
+      if (!this.shouldToastEvent(key)) return;
+      toastService.info(
+        'Movimentação no PAF',
+        `PAF nº ${data.numeroProcessoFisc} (${data.empresaRazaoSocial}) atualizado: ${data.faseAtual}.`
+      );
+      return;
+    }
+
+    if (kind === 'PROTOCOLO_NOVO') {
+      const key = `PROT_NOVO:${data.id}`;
+      if (!this.shouldToastEvent(key)) return;
+      toastService.info(
+        'Novo Protocolo / Manifestação',
+        `Protocolo ${data.numeroProtocolo} (${data.tipo}) recebido de ${data.interessado}.`
+      );
+      return;
+    }
+
+    if (kind === 'PROTOCOLO_ATUALIZADO') {
+      const key = `PROT_UPD:${data.id}:${data.status}:${data.setorAtual}:${data.historico?.length || 0}`;
+      if (!this.shouldToastEvent(key)) return;
+      toastService.info(
+        'Protocolo Movimentado',
+        `Protocolo ${data.numeroProtocolo} atualizado para "${data.status}" (${data.setorAtual}).`
+      );
+      return;
+    }
+
+    if (kind === 'TERMO_ONLINE') {
+      const key = `TERMO_ONLINE:${data.id}`;
+      if (!this.shouldToastEvent(key)) return;
+      toastService.info(
+        data.autoInfracaoGerado ? 'Novo Auto de Infração Sincronizado' : 'Termo de Fiscalização Sincronizado',
+        `${data.autoInfracaoGerado && data.numeroAutoInfracao ? `AI ${data.numeroAutoInfracao} • ` : ''}Termo ${data.numeroTermo} (${data.empresaRazaoSocial || data.empresaNome || 'Estabelecimento'}).`
+      );
+    }
+  }
+
+  private mapTermoRow(t: any): TermoFiscalizacao {
+    return {
+      id: t.id,
+      numeroTermo: t.numero_termo,
+      numeroAutoInfracao: t.numero_auto_infracao || undefined,
+      tipoTermo: t.tipo_termo || undefined,
+      tipoVisita: t.tipo_visita || undefined,
+      empresaId: t.empresa_id,
+      empresaInscricao: t.empresa_inscricao || undefined,
+      empresaRazaoSocial: t.empresa_razao_social || undefined,
+      razaoSocial: t.empresa_razao_social || undefined,
+      empresaNome: t.empresa_nome || undefined,
+      empresaCnpj: t.empresa_cnpj || undefined,
+      cnpj: t.cnpj || t.empresa_cnpj || undefined,
+      endereco: t.endereco || undefined,
+      bairro: t.bairro || undefined,
+      cidade: t.cidade || undefined,
+      rota: t.rota || undefined,
+      dataFiscalizacao: t.data_fiscalizacao || undefined,
+      horaFiscalizacao: t.hora_fiscalizacao || undefined,
+      dataHora: t.data_hora || undefined,
+      dataEdicao: t.data_edicao || undefined,
+      editadoPor: t.editado_por || undefined,
+      fiscalId: t.fiscal_id || undefined,
+      fiscalNome: t.fiscal_nome || undefined,
+      fiscalMatricula: t.fiscal_matricula || t.matricula_fiscal || undefined,
+      matriculaFiscal: t.matricula_fiscal || t.fiscal_matricula || undefined,
+      fiscalAssinanteNome: t.fiscal_assinante_nome || undefined,
+      fiscalAssinanteMatricula: t.fiscal_assinante_matricula || undefined,
+      latitude: Number(t.latitude) || 0,
+      longitude: Number(t.longitude) || 0,
+      enderecoGeo: t.endereco_geo || undefined,
+      presencaRT: Boolean(t.presenca_rt),
+      rtPresente: Boolean(t.rt_presente),
+      rtNomePresente: t.rt_nome_presente || t.rt_presente_nome || undefined,
+      rtPresenteNome: t.rt_presente_nome || t.rt_nome_presente || undefined,
+      rtCrfPresente: t.rt_crf_presente || t.rt_presente_inscricao || undefined,
+      rtPresenteInscricao: t.rt_presente_inscricao || t.rt_crf_presente || undefined,
+      motivoAusenciaRT: t.motivo_ausencia_rt || undefined,
+      documentosVerificados: t.documentos_verificados || {},
+      relatoFiscal: t.relato_fiscal || undefined,
+      irregularidadesConstatadas: t.irregularidades_constatadas || [],
+      infracoesIdentificadas: t.infracoes_identificadas || [],
+      artigosIncorridos: t.artigos_incorridos || [],
+      autoInfracaoGerado: Boolean(t.auto_infracao_gerado),
+      valorMultaPrevisto: Number(t.valor_multa_previsto) || 0,
+      orientacoesFiscais: t.orientacoes_fiscais || undefined,
+      observacoesNotificado: t.observacoes_notificado || undefined,
+      prazoRegularizacaoDias: t.prazo_regularizacao_dias || undefined,
+      notificacaoPrazoDias: t.notificacao_prazo_dias || undefined,
+      status: t.status || 'Concluído e Assinado',
+      statusSincronizacao: t.status_sincronizacao || 'Sincronizado',
+      assinaturaFiscal: t.assinatura_fiscal || undefined,
+      assinaturaFiscalDataHora: t.assinatura_fiscal_data_hora || undefined,
+      assinaturaResponsavel: t.assinatura_responsavel || undefined,
+      assinaturaNotificado: t.assinatura_notificado || undefined,
+      assinaturaNotificadoDataHora: t.assinatura_notificado_data_hora || undefined,
+      recusaAssinatura: Boolean(t.recusa_assinatura),
+      motivoRecusa: t.motivo_recusa || undefined,
+      observacaoRecusa: t.observacao_recusa || undefined,
+      tipoSignatarioNotificado: t.tipo_signatario_notificado || undefined,
+      nomeSignatarioNotificado: t.nome_signatario_notificado || undefined,
+      documentoSignatarioNotificado: t.documento_signatario_notificado || undefined,
+      inscricaoSignatarioNotificado: t.inscricao_signatario_notificado || undefined,
+      cargoSignatarioNotificado: t.cargo_signatario_notificado || undefined,
+      motivoAssinaturaTerceiro: t.motivo_assinatura_terceiro || undefined,
+      encontrava: t.encontrava || undefined,
+      motivoFechada: t.motivo_fechada || undefined,
+      rtSituacao: t.rt_situacao || undefined,
+      respTecnicoSelecionadoNome: t.resp_tecnico_selecionado_nome || undefined,
+      respTecnicoSelecionadoTipo: t.resp_tecnico_selecionado_tipo || undefined,
+      respTecnicoSelecionadoInscricao: t.resp_tecnico_selecionado_inscricao || undefined,
+      rtPresenteMomentoNome: t.rt_presente_momento_nome || undefined,
+      outrasObservacoesGerais: t.outras_observacoes_gerais || undefined,
+      observacao: t.observacao || t.outras_observacoes_gerais || undefined,
+      notificacaoAtiva: Boolean(t.notificacao_ativa),
+      numeroNotificacao: t.numero_notificacao || undefined,
+      notificacaoTexto: t.notificacao_texto || undefined,
+      notificacaoObservacoes: t.notificacao_observacoes || undefined,
+      intimacaoAtiva: Boolean(t.intimacao_ativa),
+      numeroIntimacao: t.numero_intimacao || undefined,
+      intimacaoCrtAtualizada: Boolean(t.intimacao_crt_atualizada),
+      intimacaoCrtLocalVisivel: Boolean(t.intimacao_crt_local_visivel),
+      intimacaoAlteracaoSocial: Boolean(t.intimacao_alteracao_social),
+      intimacaoOutrasObservacoes: t.intimacao_outras_observacoes || undefined,
+      autuacaoAtiva: Boolean(t.autuacao_ativa),
+      autuacaoAusente: Boolean(t.autuacao_ausente),
+      autuacaoSemRt: Boolean(t.autuacao_sem_rt),
+      autuacaoChi: Boolean(t.autuacao_chi),
+      autuacaoSemSubstituto: Boolean(t.autuacao_sem_substituto),
+      autuacaoIlegal: Boolean(t.autuacao_ilegal),
+      autuacaoPrivativas: Boolean(t.autuacao_privativas),
+      autuacaoOutrasObservacoes: t.autuacao_outras_observacoes || undefined,
+      atendenteCargo: t.atendente_cargo || undefined,
+      atendenteNome: t.atendente_nome || undefined,
+      atendenteRg: t.atendente_rg || undefined,
+      atendenteCpf: t.atendente_cpf || undefined,
+      atendenteInscricao: t.atendente_inscricao || undefined,
+      assinaturaEstabelecimento: t.assinatura_estabelecimento || undefined,
+      assinaturaEstabelecimentoDataHora: t.assinatura_estabelecimento_data_hora || undefined,
+      hashValidacaoDigital: t.hash_validacao_digital || undefined,
+      fotosComprovantes: t.fotos_comprovantes || [],
+      fotoEvidencias: t.foto_evidencias || [],
+      sincronizado: Boolean(t.sincronizado),
+      incluirPerfilNoTermo: Boolean(t.incluir_perfil_no_termo),
+      perfilAssistenciaResumo: t.perfil_assistencia_resumo || undefined
+    };
+  }
+
+  private mapPafRow(r: any): ProcessoAdministrativoFiscal {
+    return {
+      id: r.id,
+      numeroProcessoFisc: r.numero_processo_fisc,
+      anoProcesso: Number(r.ano_processo) || new Date().getFullYear(),
+      sequencialNumero: Number(r.sequencial_numero) || 1,
+      termoId: r.termo_id,
+      numeroTermo: r.numero_termo || '',
+      numeroAutoInfracao: r.numero_auto_infracao || '',
+      empresaId: r.empresa_id,
+      empresaInscricao: r.empresa_inscricao || '',
+      empresaRazaoSocial: r.empresa_razao_social || '',
+      empresaNomeFantasia: r.empresa_nome_fantasia || undefined,
+      empresaCnpj: r.empresa_cnpj || '',
+      empresaCidade: r.empresa_cidade || '',
+      empresaUf: r.empresa_uf || 'AM',
+      empresaZona: r.empresa_zona || undefined,
+      empresaEndereco: r.empresa_endereco || undefined,
+      empresaBairro: r.empresa_bairro || undefined,
+      empresaCep: r.empresa_cep || undefined,
+      empresaEmail: r.empresa_email || undefined,
+      isInterior: Boolean(r.is_interior),
+      rtNome: r.rt_nome || undefined,
+      rtInscricao: r.rt_inscricao || undefined,
+      fiscalId: r.fiscal_id || undefined,
+      fiscalNome: r.fiscal_nome || '',
+      fiscalMatricula: r.fiscal_matricula || undefined,
+      dataInfracao: r.data_infracao || '',
+      dataInstauracao: r.data_instauracao || '',
+      naturezaInfracao: r.natureza_infracao || '',
+      motivosInfracao: Array.isArray(r.motivos_infracao) ? r.motivos_infracao : [],
+      dataInicioPrazoDefesa: r.data_inicio_prazo_defesa || '',
+      dataFimPrazoDefesa: r.data_fim_prazo_defesa || '',
+      prazoInstrucaoDias: Number(r.prazo_instrucao_dias) || 15,
+      dataLimiteInstrucao: r.data_limite_instrucao || '',
+      classificacaoDefesa: (r.classificacao_defesa as any) || 'AGUARDANDO_PRAZO',
+      justificativaDefesa: (r.justificativa_defesa as any) || 'PENDENTE',
+      defesaProtocoloId: r.defesa_protocolo_id || undefined,
+      defesaProtocoloNumero: r.defesa_protocolo_numero || undefined,
+      defesaDataProtocolo: r.defesa_data_protocolo || undefined,
+      defesaRepresentanteLegal: r.defesa_representante_legal || undefined,
+      defesaProcuracaoAnexada: Boolean(r.defesa_procuracao_anexada),
+      defesaProfissionalNome: r.defesa_profissional_nome || undefined,
+      defesaProfissionalInscricao: r.defesa_profissional_inscricao || undefined,
+      defesaMotivosFatoDireito: r.defesa_motivos_fato_direito || undefined,
+      defesaPedidoDiligencias: r.defesa_pedido_diligencias || undefined,
+      defesaAnexos: Array.isArray(r.defesa_anexos) ? r.defesa_anexos : [],
+      defesaPendenteAcao: Boolean(r.defesa_pendente_acao),
+      defesaRecebidaEm: r.defesa_recebida_em || undefined,
+      defesaRespostaFormularioId: r.defesa_resposta_formulario_id || undefined,
+      dataInstrucao: r.data_instrucao || undefined,
+      instruidoPor: r.instruido_por || undefined,
+      parecerJuridicoTexto: r.parecer_juridico_texto || undefined,
+      parecerJuridicoData: r.parecer_juridico_data || undefined,
+      parecerJuridicoResponsavel: r.parecer_juridico_responsavel || undefined,
+      parecerJuridicoSugestao: r.parecer_juridico_sugestao || undefined,
+      diligenciasDeterminadas: r.diligencias_determinadas || undefined,
+      diligenciasRelator: Array.isArray(r.diligencias_relator) ? r.diligencias_relator : undefined,
+      diligenciaAtivaId: r.diligencia_ativa_id || undefined,
+      conselheiroRelatorId: r.conselheiro_relator_id || undefined,
+      conselheiroRelatorCpf: r.conselheiro_relator_cpf || undefined,
+      conselheiroRelatorInscricao: r.conselheiro_relator_inscricao || undefined,
+      conselheiroRelatorNome: r.conselheiro_relator_nome || undefined,
+      conselheiroRelatorDataDesignacao: r.conselheiro_relator_data_designacao || undefined,
+      folhaVotoNumero: r.folha_voto_numero || undefined,
+      votoRelatorTexto: r.voto_relator_texto || undefined,
+      tipoDecisao: (r.tipo_decisao as any) || 'PENDENTE',
+      resultadoJulgamento: (r.resultado_julgamento as any) || 'PENDENTE',
+      dataPlenaria: r.data_plenaria || undefined,
+      numeroReuniaoPlenaria: r.numero_reuniao_plenaria || undefined,
+      pautaPlenariaId: r.pauta_plenaria_id || undefined,
+      dataRetornoFiscalizacao: r.data_retorno_fiscalizacao || undefined,
+      prazoNotificacaoMultaLimite: r.prazo_notificacao_multa_limite || undefined,
+      passoAtual: r.passo_atual !== null && r.passo_atual !== undefined ? Number(r.passo_atual) : undefined,
+      suspensaoDiretoriaArt32: r.suspensao_diretoria_art32 || undefined,
+      modeloA: r.modelo_a_data || undefined,
+      modeloB: r.modelo_b_data || undefined,
+      modeloC: r.modelo_c_data || undefined,
+      modeloD: r.modelo_d_data || undefined,
+      modeloE: r.modelo_e_data || undefined,
+      modeloF: r.modelo_f_data || undefined,
+      modeloG: r.modelo_g_data || undefined,
+      reincidenciaVerificada: Boolean(r.reincidencia_verificada),
+      quantidadeMultas5Anos: Number(r.quantidade_multas_5_anos) || 0,
+      grauMulta: r.grau_multa ? Number(r.grau_multa) : undefined,
+      numeroAutoMulta: r.numero_auto_multa || undefined,
+      dataEmissaoAutoMulta: r.data_emissao_auto_multa || undefined,
+      valorMulta: r.valor_multa !== null && r.valor_multa !== undefined ? Number(r.valor_multa) : undefined,
+      complementoAutoMulta: r.complemento_auto_multa || undefined,
+      observacaoPadraoSiscon: r.observacao_padrao_siscon || undefined,
+      notificacaoMultaEnviadaEm: r.notificacao_multa_enviada_em || undefined,
+      notificacaoMultaVia: r.notificacao_multa_via || undefined,
+      codigoRastreamentoNotificacao: r.codigo_rastreamento_notificacao || undefined,
+      qrCodePixPayload: r.qr_code_pix_payload || undefined,
+      arNumeroRegistro: r.ar_numero_registro || undefined,
+      arDataPostagem: r.ar_data_postagem || undefined,
+      arDataJuntada: r.ar_data_juntada || undefined,
+      prazoRecursoCffLimite: r.prazo_recurso_cff_limite || undefined,
+      confissaoDividaSolicitada: Boolean(r.confissao_divida_solicitada),
+      confissaoDividaData: r.confissao_divida_data || undefined,
+      confissaoDividaResponsavel: r.confissao_divida_responsavel || undefined,
+      recursoCffProtocolado: Boolean(r.recurso_cff_protocolado),
+      recursoCffNumeroProtocolo: r.recurso_cff_numero_protocolo || undefined,
+      recursoCffDataProtocolo: r.recurso_cff_data_protocolo || undefined,
+      recursoCffTempestivo: r.recurso_cff_tempestivo ?? undefined,
+      recursoCffPorteRemessaValor: r.recurso_cff_porte_remessa_valor !== null && r.recurso_cff_porte_remessa_valor !== undefined ? Number(r.recurso_cff_porte_remessa_valor) : undefined,
+      recursoCffPorteRemessaPago: Boolean(r.recurso_cff_porte_remessa_pago),
+      recursoCffDataRemessa: r.recurso_cff_data_remessa || undefined,
+      recursoCffPrazoRemessaLimite: r.recurso_cff_prazo_remessa_limite || undefined,
+      recursoCffResultado: r.recurso_cff_resultado || undefined,
+      lancamentoFinanceiroId: r.lancamento_financeiro_id || undefined,
+      boletoDataEmissao: r.boleto_data_emissao || undefined,
+      boletoDataVencimento: r.boleto_data_vencimento || undefined,
+      boletoValor: r.boleto_valor !== null && r.boleto_valor !== undefined ? Number(r.boleto_valor) : undefined,
+      boletoPago: Boolean(r.boleto_pago),
+      boletoDataPagamento: r.boleto_data_pagamento || undefined,
+      processoCobrancaId: r.processo_cobranca_id || undefined,
+      dataLimiteDividaAtiva: r.data_limite_divida_ativa || undefined,
+      dataEncaminhamentoDividaAtiva: r.data_encaminhamento_divida_ativa || undefined,
+      dataArquivamento: r.data_arquivamento || undefined,
+      motivoArquivamento: r.motivo_arquivamento || undefined,
+      novoAutoPendenteAcao: Boolean(r.novo_auto_pendente_acao),
+      novoAutoCriadoEm: r.novo_auto_criado_em || undefined,
+      origemInstauracao: r.origem_instauracao || undefined,
+      regrasAplicadas: Array.isArray(r.regras_aplicadas) ? r.regras_aplicadas : undefined,
+      alertaRegraTexto: r.alerta_regra_texto || undefined,
+      setorAtribuidoRegra: r.setor_atribuido_regra || undefined,
+      faseAtual: (r.fase_atual as any) || 'PRAZO_DEFESA',
+      statusGeral: r.status_geral || 'EM TRÂMITE',
+      pecasProcessuais: Array.isArray(r.pecas_processuais) ? r.pecas_processuais : [],
+      movimentacoes: Array.isArray(r.movimentacoes) ? r.movimentacoes : [],
+      etapasStatus: r.etapas_status || undefined,
+      devolucoesAlteracao: Array.isArray(r.devolucoes_alteracao) ? r.devolucoes_alteracao : undefined,
+      updatedAt: r.updated_at_local || undefined
+    };
+  }
+
+  private mapMandatoRow(r: any): MandatoConselheiroDiretoria {
+    return {
+      id: r.id,
+      profissionalId: r.profissional_id,
+      profissionalNome: r.profissional_nome || '',
+      profissionalCpf: r.profissional_cpf || '',
+      profissionalInscricao: r.profissional_inscricao || '',
+      profissionalEmail: r.profissional_email || undefined,
+      tipoMandato: r.tipo_mandato || 'CONSELHEIRO_REGIONAL',
+      cargoDiretoria: r.cargo_diretoria || undefined,
+      naturezaMandato: r.natureza_mandato || (r.tipo_mandato === 'DIRETORIA' ? 'BIENIO' : 'QUADRIENIO'),
+      dataInicio: r.data_inicio || '',
+      dataFim: r.data_fim || '',
+      ativo: r.ativo !== false,
+      acessoPortalConselheiro: Boolean(r.acesso_portal_conselheiro),
+      acessoPortalDiretoria: Boolean(r.acesso_portal_diretoria),
+      observacoes: r.observacoes || undefined,
+      createdAt: r.created_at || undefined,
+      updatedAt: r.updated_at || undefined
+    };
+  }
+
+  private mapPautaRow(r: any): PautaPlenariaPAF {
+    return {
+      id: r.id,
+      numeroReuniao: r.numero_reuniao || '',
+      tipoReuniao: r.tipo_reuniao || 'ORDINARIA',
+      dataSessao: r.data_sessao || '',
+      horaInicio: r.hora_inicio || undefined,
+      localSessao: r.local_sessao || undefined,
+      presidenteSessao: r.presidente_sessao || undefined,
+      secretarioSessao: r.secretario_sessao || undefined,
+      status: r.status || 'ABERTA',
+      pafIds: Array.isArray(r.paf_ids) ? r.paf_ids : [],
+      observacoes: r.observacoes || undefined,
+      createdAt: r.created_at || undefined,
+      updatedAt: r.updated_at || undefined
+    };
+  }
+
+  private mapProtocoloRow(p: any): ProtocoloProcesso {
+    return {
+      id: p.id,
+      numeroProtocolo: p.numero_protocolo,
+      tipo: p.tipo,
+      assunto: p.assunto || undefined,
+      interessado: p.interessado,
+      documentoInteressado: p.documento_interessado,
+      tipoInteressado: p.tipo_interessado || undefined,
+      vinculoId: p.vinculo_id || undefined,
+      vinculoInscricao: p.vinculo_inscricao || undefined,
+      vinculoDetalhes: p.vinculo_detalhes || undefined,
+      contatoEmail: p.contato_email || undefined,
+      contatoTelefone: p.contato_telefone || undefined,
+      dataInscricao: p.data_inscricao || '',
+      dataAbertura: p.data_abertura,
+      dataUltimaAtualizacao: p.data_ultima_atualizacao || '',
+      prazoResposta: p.prazo_resposta || '',
+      status: p.status || 'Em Análise',
+      setorAtual: p.setor_atual || 'Secretaria Geral',
+      conselheiroRelator: p.conselheiro_relator || undefined,
+      parecerRelator: p.parecer_relator || undefined,
+      decisaoPlenario: p.decisao_plenario || undefined,
+      anexos: p.anexos || [],
+      anexosDetalhados: p.anexos_detalhados || [],
+      conteudoCompletoFormulario: p.conteudo_completo_formulario || undefined,
+      historico: p.historico || []
+    };
+  }
+
+  private mapFormularioRow(f: any): FormularioDinamico {
+    return {
+      id: f.id,
+      titulo: f.titulo,
+      categoria: f.categoria,
+      descricao: f.descricao || '',
+      publicoAlvo: f.publico_alvo || 'Ambos',
+      versao: f.versao ?? '1.0',
+      ativo: f.ativo ?? true,
+      campos: f.campos || [],
+      respostasRecebidas: f.respostas_recebidas || 0,
+      dataCriacao: f.data_criacao || '',
+      publicarProfissional: Boolean(f.publicar_profissional ?? f.publicarProfissional ?? false),
+      publicarEmpresa: Boolean(f.publicar_empresa ?? f.publicarEmpresa ?? false),
+      publicarSite: Boolean(f.publicar_site ?? f.publicarSite ?? false),
+      permiteAnexos: Boolean(f.permite_anexos ?? f.permiteAnexos ?? false),
+      tiposAnexosPermitidos: f.tipos_anexos_permitidos || f.tiposAnexosPermitidos || ['.pdf', '.docx', '.jpg', '.png'],
+      tamanhoMaximoMb: Number(f.tamanho_maximo_mb ?? f.tamanhoMaximoMb ?? 15),
+      instrucoesAnexo: f.instrucoes_anexo || f.instrucoesAnexo || '',
+      setorTramitacaoId: f.setor_tramitacao_id || f.setorTramitacaoId || undefined,
+      setorTramitacaoNome: f.setor_tramitacao_nome || f.setorTramitacaoNome || undefined,
+      statusProtocoloInicial: f.status_protocolo_inicial || f.statusProtocoloInicial || undefined,
+      prazoDiasConclusao: Number(f.prazo_dias_conclusao ?? f.prazoDiasConclusao ?? 15),
+      permiteAnonimo: Boolean(f.permite_anonimo ?? f.permiteAnonimo ?? false),
+      vincularEmpresasProfissional: Boolean(f.vincular_empresas_profissional ?? f.vincularEmpresasProfissional ?? false),
+      vincularProfissionaisEmpresa: Boolean(f.vincular_profissionais_empresa ?? f.vincularProfissionaisEmpresa ?? false),
+      integracaoPafDefesa: Boolean(f.integracao_paf_defesa ?? f.schema_json?.metadata?.integracaoPafDefesa ?? false),
+      schemaJson: f.schema_json || f.schemaJson || undefined
+    };
+  }
+
+  private mapRespostaFormRow(r: any): RespostaFormulario {
+    return {
+      id: r.id,
+      formularioId: r.formulario_id,
+      formularioTitulo: r.formulario_titulo,
+      autorNome: r.autor_nome,
+      autorDocumento: r.autor_documento,
+      autorEmail: r.autor_email || '',
+      autorTelefone: r.autor_telefone || '',
+      canalOrigem: r.canal_origem || 'PROFISSIONAL',
+      protocoloGerado: r.protocolo_gerado,
+      dataEnvio: r.data_envio,
+      respostas: r.respostas || {},
+      dadosCampos: r.dados_campos || {},
+      anexos: r.anexos || [],
+      status: r.status || 'Em Análise',
+      setorDestinoResolvido: r.setor_destino_resolvido || r.setorDestinoResolvido || undefined
+    };
+  }
+
+  private upsertSingleRowFromRemote(table: string, row: any, notifyToast = true) {
+    if (!row || !row.id) return;
+    if (this.isPendingDelete(table, row.id)) return;
+    if (row.updated_at) {
+      this.lastSeenRemoteUpdatedAt.set(`${table}:${row.id}`, String(row.updated_at));
+    }
+
+    const fromRemoteOther = !this.isRecentLocalMutation(table, row.id, 6000);
+
+    if (table === 'termos_fiscalizacao') {
+      // Protege termos criados offline na fila até o usuário clicar em Sincronização
+      if (this.offlineQueue.some(q => q.id === row.id)) return;
+      const mapped = this.mapTermoRow(row);
+      const idx = this.termosFiscalizacao.findIndex(t => t.id === mapped.id);
+      const isNew = idx < 0;
+      if (idx >= 0) this.termosFiscalizacao[idx] = mapped;
+      else this.termosFiscalizacao.unshift(mapped);
+      safeSetLocalStorage(STORAGE_KEYS.TERMOS_FISCALIZACAO, this.termosFiscalizacao);
+      if (notifyToast && fromRemoteOther && isNew) {
+        this.emitRemoteMovementToast('TERMO_ONLINE', mapped);
+      }
+      this.notify();
+      return;
+    }
+
+    if (table === 'processos_administrativos_fiscais') {
+      const mapped = this.mapPafRow(row);
+      const idx = this.pafs.findIndex(p => p.id === mapped.id);
+      const prev = idx >= 0 ? this.pafs[idx] : undefined;
+      if (idx >= 0) this.pafs[idx] = mapped;
+      else this.pafs.unshift(mapped);
+      safeSetLocalStorage(STORAGE_KEYS.PAFS, this.pafs);
+
+      if (notifyToast && fromRemoteOther) {
+        if (mapped.defesaPendenteAcao && (!prev || !prev.defesaPendenteAcao || prev.defesaRespostaFormularioId !== mapped.defesaRespostaFormularioId)) {
+          this.emitRemoteMovementToast('PAF_DEFESA', mapped);
+        } else if (!prev && mapped.novoAutoPendenteAcao) {
+          this.emitRemoteMovementToast('PAF_NOVO_AUTO', mapped);
+        } else if (prev && (prev.faseAtual !== mapped.faseAtual || (mapped.movimentacoes?.length || 0) > (prev.movimentacoes?.length || 0))) {
+          this.emitRemoteMovementToast('PAF_MOVIMENTACAO', mapped);
+        }
+      }
+      this.notify();
+      return;
+    }
+
+    if (table === 'protocolos_processos') {
+      const mapped = this.mapProtocoloRow(row);
+      const idx = this.protocolos.findIndex(p => p.id === mapped.id);
+      const prev = idx >= 0 ? this.protocolos[idx] : undefined;
+      if (idx >= 0) this.protocolos[idx] = mapped;
+      else this.protocolos.unshift(mapped);
+      safeSetLocalStorage(STORAGE_KEYS.PROTOCOLOS, this.protocolos);
+      if (notifyToast && fromRemoteOther) {
+        if (!prev) {
+          this.emitRemoteMovementToast('PROTOCOLO_NOVO', mapped);
+        } else if (prev.status !== mapped.status || prev.setorAtual !== mapped.setorAtual || (mapped.historico?.length || 0) > (prev.historico?.length || 0)) {
+          this.emitRemoteMovementToast('PROTOCOLO_ATUALIZADO', mapped);
+        }
+      }
+      this.notify();
+      return;
+    }
+
+    if (table === 'respostas_formularios') {
+      const mapped = this.mapRespostaFormRow(row);
+      const idx = this.respostasForms.findIndex(r => r.id === mapped.id);
+      if (idx >= 0) this.respostasForms[idx] = mapped;
+      else this.respostasForms.unshift(mapped);
+      safeSetLocalStorage(STORAGE_KEYS.RESPOSTAS_FORMS, this.respostasForms);
+      this.notify();
+      return;
+    }
+
+    if (table === 'formularios_dinamicos') {
+      const mapped = this.mapFormularioRow(row);
+      const idx = this.formularios.findIndex(f => f.id === mapped.id);
+      if (idx >= 0) this.formularios[idx] = mapped;
+      else this.formularios.unshift(mapped);
+      safeSetLocalStorage(STORAGE_KEYS.FORMULARIOS, this.formularios);
+      this.notify();
+      return;
+    }
+
+    if (table === 'conselheiros_diretoria') {
+      const mapped = this.mapMandatoRow(row);
+      const idx = this.mandatosConselheiroDiretoria.findIndex(m => m.id === mapped.id);
+      if (idx >= 0) this.mandatosConselheiroDiretoria[idx] = mapped;
+      else this.mandatosConselheiroDiretoria.unshift(mapped);
+      safeSetLocalStorage(STORAGE_KEYS.CONSELHEIROS_DIRETORIA, this.mandatosConselheiroDiretoria);
+      this.notify();
+      return;
+    }
+
+    if (table === 'paf_pautas_plenaria') {
+      const mapped = this.mapPautaRow(row);
+      const idx = this.pautasPlenariaPaf.findIndex(p => p.id === mapped.id);
+      if (idx >= 0) this.pautasPlenariaPaf[idx] = mapped;
+      else this.pautasPlenariaPaf.unshift(mapped);
+      safeSetLocalStorage(STORAGE_KEYS.PAF_PAUTAS_PLENARIA, this.pautasPlenariaPaf);
+      this.notify();
+      return;
+    }
+
+    if (table === 'lancamentos_financeiros') {
+      const mapped: LancamentoFinanceiro = {
+        id: row.id,
+        targetId: row.target_id,
+        targetTipo: row.target_tipo,
+        targetNome: row.target_nome,
+        targetDoc: row.target_doc,
+        targetInscricao: row.target_inscricao,
+        descricao: row.descricao,
+        tipo: row.tipo,
+        exercicio: row.exercicio,
+        parcela: row.parcela || undefined,
+        valorOriginal: Number(row.valor_original),
+        desconto: Number(row.desconto) || 0,
+        jurosMulta: Number(row.juros_multa) || 0,
+        valorTotal: Number(row.valor_total),
+        dataEmissao: row.data_emissao,
+        dataVencimento: row.data_vencimento,
+        dataPagamento: row.data_pagamento || undefined,
+        status: row.status,
+        codigoBarras: row.codigo_barras || '',
+        linhaDigitavel: row.linha_digitavel || '',
+        pixCopiaECola: row.pix_copia_e_cola || ''
+      };
+      const idx = this.lancamentos.findIndex(l => l.id === mapped.id);
+      if (idx >= 0) this.lancamentos[idx] = mapped;
+      else this.lancamentos.unshift(mapped);
+      safeSetLocalStorage(STORAGE_KEYS.LANCAMENTOS, this.lancamentos);
+      this.notify();
+      return;
+    }
+
+    if (table === 'processos_cobranca') {
+      const mapped: ProcessoCobranca = {
+        id: row.id,
+        targetId: row.target_id,
+        targetTipo: row.target_tipo,
+        targetNome: row.target_nome,
+        targetDoc: row.target_doc,
+        targetInscricao: row.target_inscricao,
+        valorTotalDebito: Number(row.valor_total_debito) || 0,
+        qtdLancamentos: row.qtd_lancamentos || 1,
+        faseCobranca: row.fase_cobranca,
+        dataInicio: row.data_inicio,
+        dataUltimaNotificacao: row.data_ultima_notificacao || '',
+        dataLimiteDefesa: row.data_limite_defesa || '',
+        numeroCDA: row.numero_cda || undefined,
+        livroCDA: row.livro_cda || undefined,
+        folhaCDA: row.folha_cda || undefined,
+        dataCDA: row.data_cda || undefined,
+        statusAcordo: row.status_acordo || 'Sem Acordo',
+        parcelasAcordo: row.parcelas_acordo || undefined,
+        valorParcelaAcordo: row.valor_parcela_acordo ? Number(row.valor_parcela_acordo) : undefined,
+        historicoNotificacoes: row.historico_notificacoes || []
+      };
+      const idx = this.cobrancas.findIndex(c => c.id === mapped.id);
+      if (idx >= 0) this.cobrancas[idx] = mapped;
+      else this.cobrancas.unshift(mapped);
+      safeSetLocalStorage(STORAGE_KEYS.COBRANCAS, this.cobrancas);
+      this.notify();
+      return;
+    }
+
+    // Para tabelas de cadastro/configuração (empresas, profissionais, funcionarios, cadastros_basicos, etc.), atualiza pontualmente
+    void this.fetchSingleTableIncremental(table, row.id);
+  }
+
+  private async fetchSingleTableIncremental(table: string, id: string) {
+    if (!this.isOnline || !this.isSupabaseConnected) return;
+    try {
+      if (
+        table === 'paf_diligencia_relator' ||
+        table.startsWith('paf_modelo_')
+      ) {
+        const { data: subRow } = await supabase.from(table).select('paf_id').eq('id', id).maybeSingle();
+        if (subRow?.paf_id) {
+          const { data: pafRow } = await supabase.from('processos_administrativos_fiscais').select('*').eq('id', subRow.paf_id).maybeSingle();
+          if (pafRow) this.upsertSingleRowFromRemote('processos_administrativos_fiscais', pafRow, true);
+        }
+        return;
+      }
+
+      if (
+        table === 'processos_administrativos_fiscais' ||
+        table === 'termos_fiscalizacao' ||
+        table === 'protocolos_processos' ||
+        table === 'respostas_formularios' ||
+        table === 'formularios_dinamicos' ||
+        table === 'conselheiros_diretoria' ||
+        table === 'paf_pautas_plenaria' ||
+        table === 'lancamentos_financeiros' ||
+        table === 'processos_cobranca'
+      ) {
+        const { data } = await supabase.from(table).select('*').eq('id', id).maybeSingle();
+        if (data) {
+          this.upsertSingleRowFromRemote(table, data, true);
+        }
+        return;
+      }
+
+      if (table === 'empresas') {
+        const { data: e } = await supabase.from('empresas').select('*').eq('id', id).maybeSingle();
+        if (!e) return;
+        const mapped: Empresa = {
+          id: e.id,
+          cnpj: e.cnpj,
+          razaoSocial: e.razao_social,
+          nomeFantasia: e.nome_fantasia || '',
+          inscricao: e.inscricao,
+          inscricaoAnterior: e.inscricao_anterior || undefined,
+          inscricaoDefinitivaAnterior: e.inscricao_definitiva_anterior || undefined,
+          inscricaoEstadual: e.inscricao_estadual || undefined,
+          categoria: e.categoria || '',
+          categoriaEmpresa: e.categoria_empresa || e.categoria || '',
+          tipoEstabelecimento: e.tipo_estabelecimento,
+          naturezaAtividade: e.natureza_atividade || undefined,
+          tipoEmpresa: e.tipo_empresa || 'PRIVADO',
+          condicao: e.condicao || 'Regular',
+          situacao: e.situacao || 'Definitiva',
+          motivoSituacao: e.motivo_situacao || undefined,
+          dtInicioInscProvisoria: e.dt_inicio_insc_provisoria || undefined,
+          dtVencInscProvisoria: e.dt_venc_insc_provisoria || undefined,
+          dataConversaoDefinitiva: e.data_conversao_definitiva || undefined,
+          capitalSocial: Number(e.capital_social) || 0,
+          assistenciaPlena: e.assistencia_plena !== undefined && e.assistencia_plena !== null ? Boolean(e.assistencia_plena) : true,
+          isentoAnuidade: Boolean(e.isento_anuidade),
+          anuidadeReduzida: Boolean(e.anuidade_reduzida),
+          recadastrado: Boolean(e.recadastrado),
+          dataRecadastramento: e.data_recadastramento || undefined,
+          isentoTaxaCertificado: Boolean(e.isento_taxa_certificado),
+          horarioPlantao: e.horario_plantao || undefined,
+          horasTolerancia: e.horas_tolerancia || undefined,
+          dataInscricao: e.data_inscricao || '',
+          validadeCRT: e.validade_crt || undefined,
+          numeroCRT: e.numero_crt || undefined,
+          numeroProcesso: e.numero_processo || undefined,
+          endereco: e.endereco || '',
+          complemento: e.complemento || undefined,
+          bairro: e.bairro || '',
+          cidade: e.cidade || '',
+          uf: e.uf || 'AM',
+          cep: e.cep || '',
+          zona: e.zona || undefined,
+          rota: e.rota || undefined,
+          area: e.area || undefined,
+          telefone: e.telefone || '',
+          email: e.email || '',
+          statusFinanceiro: e.status_financeiro || 'Adimplente',
+          latitude: e.latitude ? Number(e.latitude) : undefined,
+          longitude: e.longitude ? Number(e.longitude) : undefined,
+          ultimaFiscalizacao: e.ultima_fiscalizacao || undefined,
+          resultadoUltimaFiscalizacao: e.resultado_ultima_fiscalizacao || undefined,
+          socios: e.socios || [],
+          responsaveisTecnicos: e.responsaveis_tecnicos || [],
+          horariosFuncionamento: e.horarios_funcionamento || [],
+          horariosAssistencia: e.horarios_assistencia || [],
+          cargaHorariaFuncionamentoSemanal: Number(e.carga_horaria_funcionamento_semanal) || 0,
+          cargaHorariaAssistenciaSemanal: Number(e.carga_horaria_assistencia_semanal) || 0,
+          justificativaCondicao: e.justificativa_condicao || '',
+          regraAssistenciaAplicada: e.regra_assistencia_aplicada || '',
+          bloqueado: Boolean(e.bloqueado),
+          motivoBloqueio: e.motivo_bloqueio || undefined,
+          dataBloqueio: e.data_bloqueio || undefined,
+          dataDesbloqueioPrevista: e.data_desbloqueio_prevista || undefined,
+          usuarioBloqueio: e.usuario_bloqueio || undefined,
+          observacoesBloqueio: e.observacoes_bloqueio || undefined,
+          senhaHash: e.senha_hash || undefined,
+          primeiroAcessoPendente: e.primeiro_acesso_pendente !== undefined && e.primeiro_acesso_pendente !== null ? Boolean(e.primeiro_acesso_pendente) : undefined,
+          zerarSenhaPendente: Boolean(e.zerar_senha_pendente),
+          tokenPrimeiroAcesso: e.token_primeiro_acesso || undefined,
+          expiracaoTokenPrimeiroAcesso: e.expiracao_token_primeiro_acesso || undefined,
+          ultimoAcesso: e.ultimo_acesso || undefined
+        };
+        const idx = this.empresas.findIndex(item => item.id === mapped.id);
+        if (idx >= 0) this.empresas[idx] = mapped;
+        else this.empresas.unshift(mapped);
+        safeSetLocalStorage(STORAGE_KEYS.EMPRESAS, this.empresas);
+        this.notify();
+        return;
+      }
+
+      if (table === 'profissionais') {
+        const { data: p } = await supabase.from('profissionais').select('*').eq('id', id).maybeSingle();
+        if (!p) return;
+        const mapped: Profissional = {
+          id: p.id,
+          inscricao: p.inscricao,
+          nome: p.nome,
+          cpf: p.cpf,
+          rg: p.rg || '',
+          orgaoExpeditor: p.orgao_expeditor || '',
+          dataNascimento: p.data_nascimento || '',
+          sexo: p.sexo || 'M',
+          nacionalidade: p.nacionalidade || 'BRASILEIRA',
+          naturalidade: p.naturalidade || '',
+          nomeMae: p.nome_mae || '',
+          nomePai: p.nome_pai || undefined,
+          situacao: p.situacao,
+          motivoSituacao: p.motivo_situacao || undefined,
+          tipoAssociado: p.tipo_associado,
+          habilitacoes: p.habilitacoes || [],
+          dataInscricao: p.data_inscricao || '',
+          dataColacaoGrau: p.data_colacao_grau || '',
+          dataExpDiploma: p.data_exp_diploma || '',
+          faculdade: p.faculdade || '',
+          emailComercial: p.email_comercial || '',
+          emailPessoal: p.email_pessoal || '',
+          telefone: p.telefone || '',
+          celular: p.celular || '',
+          endereco: p.endereco || '',
+          complemento: p.complemento || undefined,
+          bairro: p.bairro || '',
+          cidade: p.cidade || '',
+          uf: p.uf || 'AM',
+          cep: p.cep || '',
+          statusFinanceiro: p.status_financeiro || 'Adimplente',
+          carteiraProfissional: p.carteira_profissional || undefined,
+          fotoUrl: p.foto_url || undefined,
+          observacoes: p.observacoes || undefined,
+          inscricaoAnterior: p.inscricao_anterior || undefined,
+          dtInicioInscProvisoria: p.dt_inicio_insc_provisoria || undefined,
+          dtVencInscProvisoria: p.dt_venc_insc_provisoria || undefined,
+          dataSolicitacaoBaixa: p.data_solicitacao_baixa || undefined,
+          dataReabilitacao: p.data_reabilitacao || undefined,
+          dataConversaoDefinitiva: p.data_conversao_definitiva || undefined,
+          inscricaoDefinitivaAnterior: p.inscricao_definitiva_anterior || undefined,
+          anuidadeReduzida: Boolean(p.anuidade_reduzida),
+          isentoAnuidade: Boolean(p.isento_anuidade),
+          eVotante: p.e_votante !== undefined ? Boolean(p.e_votante) : true,
+          eMilitar: Boolean(p.e_militar),
+          recadastrado: Boolean(p.recadastrado),
+          dataRecadastramento: p.data_recadastramento || undefined,
+          estadoCivil: p.estado_civil || undefined,
+          transferidoOutroRegional: Boolean(p.transferido_outro_regional),
+          nrInscricaoRegionalOrigem: p.nr_inscricao_regional_origem || undefined,
+          anuidRefAnoInscricaoEmDia: Boolean(p.anuid_ref_ano_insc_em_dia),
+          ufRegionalOrigem: p.uf_regional_origem || undefined,
+          dtVenctoMilitar: p.dt_vencto_militar || undefined,
+          dataMandatoSeguranca: p.data_mandato_seguranca || undefined,
+          orgaoMandatoSeguranca: p.orgao_mandato_seguranca || undefined,
+          observacaoMandato: p.observacao_mandato || undefined,
+          formaEnvioBoletoParcelamento: p.forma_envio_boleto_parcelamento || undefined,
+          grupoSanguineo: p.grupo_sanguineo || undefined,
+          fatorRH: p.fator_rh || undefined,
+          doadorOrgaosTecidos: Boolean(p.doador_orgaos_tecidos),
+          participouCursoQualifarma: p.participou_curso_qualifarma || undefined,
+          rgDataExpedicao: p.rg_data_expedicao || undefined,
+          rgDataVencimento: p.rg_data_vencimento || undefined,
+          tituloEleitoral: p.titulo_eleitoral || undefined,
+          tituloZona: p.titulo_zona || undefined,
+          tituloSecao: p.titulo_secao || undefined,
+          tituloUfExp: p.titulo_uf_exp || undefined,
+          reservista: p.reservista || undefined,
+          cartTrabalho: p.cart_trabalho || undefined,
+          cartTrabalhoSerie: p.cart_trabalho_serie || undefined,
+          cartTrabalhoUfExp: p.cart_trabalho_uf_exp || undefined,
+          cartTrabalhoDataExp: p.cart_trabalho_data_exp || undefined,
+          nomeSocial: p.nome_social || undefined,
+          bloqueado: Boolean(p.bloqueado),
+          motivoBloqueio: p.motivo_bloqueio || undefined,
+          dataBloqueio: p.data_bloqueio || undefined,
+          dataDesbloqueioPrevista: p.data_desbloqueio_prevista || undefined,
+          usuarioBloqueio: p.usuario_bloqueio || undefined,
+          observacoesBloqueio: p.observacoes_bloqueio || undefined,
+          senhaHash: p.senha_hash || undefined,
+          primeiroAcessoPendente: p.primeiro_acesso_pendente !== undefined && p.primeiro_acesso_pendente !== null ? Boolean(p.primeiro_acesso_pendente) : undefined,
+          zerarSenhaPendente: Boolean(p.zerar_senha_pendente),
+          tokenPrimeiroAcesso: p.token_primeiro_acesso || undefined,
+          expiracaoTokenPrimeiroAcesso: p.expiracao_token_primeiro_acesso || undefined,
+          ultimoAcesso: p.ultimo_acesso || undefined
+        };
+        const idx = this.customProfissionais.findIndex(item => item.id === mapped.id);
+        if (idx >= 0) this.customProfissionais[idx] = mapped;
+        else this.customProfissionais.unshift(mapped);
+        safeSetLocalStorage(STORAGE_KEYS.PROFISSIONAIS, this.customProfissionais);
+        this.notify();
+        return;
+      }
+
+      if (table === 'funcionarios') {
+        const { data: f } = await supabase.from('funcionarios').select('*').eq('id', id).maybeSingle();
+        if (!f) return;
+        const mapped: Funcionario = {
+          id: f.id,
+          nome: f.nome,
+          cpf: f.cpf,
+          rg: f.rg || '',
+          matricula: f.matricula || ('FUNC-' + (f.id || '').slice(-4)),
+          email: f.email || '',
+          telefone: f.telefone || '',
+          celular: f.celular || '',
+          fotoUrl: f.foto_url || undefined,
+          cargoId: f.cargo_id || '',
+          cargoNome: f.cargo_nome || f.cargo || '',
+          setorId: f.setor_id || '',
+          setorNome: f.setor_nome || f.setor || '',
+          permissoesModulos: f.permissoes_modulos || [],
+          ativo: f.ativo ?? true,
+          dataAdmissao: f.data_admissao || '',
+          senhaHash: f.senha_hash || undefined,
+          primeiroAcessoPendente: Boolean(f.primeiro_acesso_pendente),
+          zerarSenhaPendente: Boolean(f.zerar_senha_pendente),
+          tokenPrimeiroAcesso: f.token_primeiro_acesso || undefined,
+          expiracaoTokenPrimeiroAcesso: f.expiracao_token_primeiro_acesso || undefined,
+          ultimoAcesso: f.ultimo_acesso || 'Nunca acessou',
+          observacoes: f.observacoes || '',
+          possuiInscricaoProfissional: Boolean(f.possui_inscricao_profissional),
+          numeroInscricaoProfissional: f.numero_inscricao_profissional || '',
+          setorPermissaoProtocolos: f.setor_permissao_protocolos || 'APENAS_MEU',
+          setoresPermitidosProtocolos: f.setores_permitidos_protocolos || [],
+          responsavelPermissaoProtocolos: f.responsavel_permissao_protocolos || 'TODOS'
+        };
+        const idx = this.funcionarios.findIndex(item => item.id === mapped.id);
+        if (idx >= 0) this.funcionarios[idx] = mapped;
+        else this.funcionarios.unshift(mapped);
+        safeSetLocalStorage(STORAGE_KEYS.FUNCIONARIOS, this.funcionarios);
+        this.notify();
+      }
+    } catch {
+      // Silencioso em erro transitório de busca pontual
+    }
+  }
+
+  private deleteSingleRowFromRemote(table: string, id: string) {
+    if (!id) return;
+    this.lastSeenRemoteUpdatedAt.delete(`${table}:${id}`);
+
+    if (table === 'termos_fiscalizacao') {
+      if (this.offlineQueue.some(q => q.id === id)) return; // Protege termo offline pendente
+      const hadTermo = this.termosFiscalizacao.some(t => t.id === id);
+      const hadLinkedPaf = this.pafs.some(p => p.termoId === id);
+      if (!hadTermo && !hadLinkedPaf) return;
+      this.termosFiscalizacao = this.termosFiscalizacao.filter(t => t.id !== id);
+      if (hadLinkedPaf) {
+        const linkedPafIds = new Set(this.pafs.filter(p => p.termoId === id).map(p => p.id));
+        this.pafs = this.pafs.filter(p => p.termoId !== id);
+        this.pautasPlenariaPaf = this.pautasPlenariaPaf.map(pt => ({
+          ...pt,
+          pafIds: (pt.pafIds || []).filter(pid => !linkedPafIds.has(pid))
+        }));
+        safeSetLocalStorage(STORAGE_KEYS.PAFS, this.pafs);
+        safeSetLocalStorage(STORAGE_KEYS.PAF_PAUTAS_PLENARIA, this.pautasPlenariaPaf);
+      }
+      safeSetLocalStorage(STORAGE_KEYS.TERMOS_FISCALIZACAO, this.termosFiscalizacao);
+      this.notify();
+      return;
+    }
+
+    if (table === 'processos_administrativos_fiscais') {
+      const target = this.pafs.find(p => p.id === id);
+      if (!target) return;
+      this.pafs = this.pafs.filter(p => p.id !== id);
+      this.pautasPlenariaPaf = this.pautasPlenariaPaf.map(pt => ({
+        ...pt,
+        pafIds: (pt.pafIds || []).filter(pid => pid !== id)
+      }));
+      if (target.termoId && !this.offlineQueue.some(q => q.id === target.termoId)) {
+        this.termosFiscalizacao = this.termosFiscalizacao.filter(t => t.id !== target.termoId);
+        safeSetLocalStorage(STORAGE_KEYS.TERMOS_FISCALIZACAO, this.termosFiscalizacao);
+      }
+      safeSetLocalStorage(STORAGE_KEYS.PAFS, this.pafs);
+      safeSetLocalStorage(STORAGE_KEYS.PAF_PAUTAS_PLENARIA, this.pautasPlenariaPaf);
+      this.notify();
+      return;
+    }
+
+    if (table === 'protocolos_processos') {
+      if (!this.protocolos.some(p => p.id === id)) return;
+      this.protocolos = this.protocolos.filter(p => p.id !== id);
+      safeSetLocalStorage(STORAGE_KEYS.PROTOCOLOS, this.protocolos);
+      this.notify();
+      return;
+    }
+
+    if (table === 'respostas_formularios') {
+      if (!this.respostasForms.some(r => r.id === id)) return;
+      this.respostasForms = this.respostasForms.filter(r => r.id !== id);
+      safeSetLocalStorage(STORAGE_KEYS.RESPOSTAS_FORMS, this.respostasForms);
+      this.notify();
+      return;
+    }
+
+    if (table === 'formularios_dinamicos') {
+      if (!this.formularios.some(f => f.id === id)) return;
+      this.formularios = this.formularios.filter(f => f.id !== id);
+      safeSetLocalStorage(STORAGE_KEYS.FORMULARIOS, this.formularios);
+      this.notify();
+      return;
+    }
+
+    if (table === 'conselheiros_diretoria') {
+      if (!this.mandatosConselheiroDiretoria.some(m => m.id === id)) return;
+      this.mandatosConselheiroDiretoria = this.mandatosConselheiroDiretoria.filter(m => m.id !== id);
+      safeSetLocalStorage(STORAGE_KEYS.CONSELHEIROS_DIRETORIA, this.mandatosConselheiroDiretoria);
+      this.notify();
+      return;
+    }
+
+    if (table === 'paf_pautas_plenaria') {
+      if (!this.pautasPlenariaPaf.some(p => p.id === id)) return;
+      this.pautasPlenariaPaf = this.pautasPlenariaPaf.filter(p => p.id !== id);
+      safeSetLocalStorage(STORAGE_KEYS.PAF_PAUTAS_PLENARIA, this.pautasPlenariaPaf);
+      this.notify();
+      return;
+    }
+
+    if (table === 'empresas') {
+      if (!this.empresas.some(e => e.id === id)) return;
+      this.empresas = this.empresas.filter(e => e.id !== id);
+      safeSetLocalStorage(STORAGE_KEYS.EMPRESAS, this.empresas);
+      this.notify();
+      return;
+    }
+
+    if (table === 'profissionais') {
+      if (!this.customProfissionais.some(p => p.id === id)) return;
+      this.customProfissionais = this.customProfissionais.filter(p => p.id !== id);
+      safeSetLocalStorage(STORAGE_KEYS.PROFISSIONAIS, this.customProfissionais);
+      this.notify();
+      return;
+    }
+
+    if (table === 'funcionarios') {
+      if (!this.funcionarios.some(f => f.id === id)) return;
+      this.funcionarios = this.funcionarios.filter(f => f.id !== id);
+      safeSetLocalStorage(STORAGE_KEYS.FUNCIONARIOS, this.funcionarios);
+      this.notify();
+    }
+  }
+
+  private async deltaSyncHotTables() {
+    if (!this.isOnline || !this.isSupabaseConnected || this.isSupabaseSyncing || this.isDeltaSyncRunning) return;
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+
+    this.isDeltaSyncRunning = true;
+    try {
+      const offlineTermoIds = new Set(this.offlineQueue.map(q => q.id));
+      const hotTables = [
+        'processos_administrativos_fiscais',
+        'termos_fiscalizacao',
+        'protocolos_processos',
+        'respostas_formularios',
+        'paf_pautas_plenaria'
+      ] as const;
+
+      await Promise.all(
+        hotTables.map(async (table) => {
+          try {
+            const { data: metaRows, error } = await supabase
+              .from(table)
+              .select('id, updated_at');
+
+            if (error || !Array.isArray(metaRows)) return;
+
+            const remoteIds = new Set<string>();
+            const changedIds: string[] = [];
+
+            for (const row of metaRows) {
+              const id = String(row.id || '');
+              if (!id) continue;
+              remoteIds.add(id);
+              if (this.isPendingDelete(table, id)) continue;
+              if (table === 'termos_fiscalizacao' && offlineTermoIds.has(id)) continue;
+
+              const key = `${table}:${id}`;
+              const prevUpdatedAt = this.lastSeenRemoteUpdatedAt.get(key);
+              const nextUpdatedAt = String(row.updated_at || '');
+              const existsLocally =
+                table === 'processos_administrativos_fiscais'
+                  ? this.pafs.some(x => x.id === id)
+                  : table === 'termos_fiscalizacao'
+                  ? this.termosFiscalizacao.some(x => x.id === id)
+                  : table === 'protocolos_processos'
+                  ? this.protocolos.some(x => x.id === id)
+                  : table === 'respostas_formularios'
+                  ? this.respostasForms.some(x => x.id === id)
+                  : this.pautasPlenariaPaf.some(x => x.id === id);
+
+              if (!existsLocally || (nextUpdatedAt && prevUpdatedAt !== nextUpdatedAt)) {
+                if (!this.isRecentLocalMutation(table, id, 6000)) {
+                  changedIds.push(id);
+                } else if (nextUpdatedAt) {
+                  this.lastSeenRemoteUpdatedAt.set(key, nextUpdatedAt);
+                }
+              }
+            }
+
+            if (changedIds.length > 0) {
+              const { data: fullRows } = await supabase
+                .from(table)
+                .select('*')
+                .in('id', changedIds.slice(0, 50));
+              if (Array.isArray(fullRows)) {
+                fullRows.forEach(r => this.upsertSingleRowFromRemote(table, r, true));
+              }
+            }
+
+            // Detecta registros excluídos remotamente sem re-baixar tabelas inteiras
+            if (this.initialFetchCompleted) {
+              if (table === 'processos_administrativos_fiscais') {
+                const toRemove = this.pafs.filter(
+                  lp => !remoteIds.has(lp.id) && !offlineTermoIds.has(lp.termoId) && !this.isRecentLocalMutation(table, lp.id, 15000)
+                );
+                toRemove.forEach(lp => this.deleteSingleRowFromRemote(table, lp.id));
+              } else if (table === 'termos_fiscalizacao') {
+                const toRemove = this.termosFiscalizacao.filter(
+                  lt => !remoteIds.has(lt.id) && !offlineTermoIds.has(lt.id) && lt.sincronizado !== false && lt.statusSincronizacao !== 'Pendente Offline' && !this.isRecentLocalMutation(table, lt.id, 15000)
+                );
+                toRemove.forEach(lt => this.deleteSingleRowFromRemote(table, lt.id));
+              } else if (table === 'protocolos_processos') {
+                const toRemove = this.protocolos.filter(
+                  lp => !remoteIds.has(lp.id) && !this.isRecentLocalMutation(table, lp.id, 15000)
+                );
+                toRemove.forEach(lp => this.deleteSingleRowFromRemote(table, lp.id));
+              } else if (table === 'respostas_formularios') {
+                const toRemove = this.respostasForms.filter(
+                  lr => !remoteIds.has(lr.id) && !this.isRecentLocalMutation(table, lr.id, 15000)
+                );
+                toRemove.forEach(lr => this.deleteSingleRowFromRemote(table, lr.id));
+              } else if (table === 'paf_pautas_plenaria') {
+                const toRemove = this.pautasPlenariaPaf.filter(
+                  lp => !remoteIds.has(lp.id) && !this.isRecentLocalMutation(table, lp.id, 15000)
+                );
+                toRemove.forEach(lp => this.deleteSingleRowFromRemote(table, lp.id));
+              }
+            }
+          } catch {
+            // Silencioso por tabela
+          }
+        })
+      );
+    } finally {
+      this.isDeltaSyncRunning = false;
+    }
+  }
+
+  public async refreshPafsAndTermosFromSupabase(): Promise<void> {
+    if (!this.isOnline || !this.isSupabaseConnected) return;
+    try {
+      const offlineIds = new Set(this.offlineQueue.map(q => q.id));
+      const [termoRes, pafRes] = await Promise.all([
+        supabase.from('termos_fiscalizacao').select('*'),
+        supabase.from('processos_administrativos_fiscais').select('*')
+      ]);
+
+      let changed = false;
+
+      if (!termoRes.error && Array.isArray(termoRes.data)) {
+        const remoteTermos = termoRes.data
+          .filter((t: any) => !this.isPendingDelete('termos_fiscalizacao', t.id))
+          .map((t: any) => {
+            if (t.updated_at) this.lastSeenRemoteUpdatedAt.set(`termos_fiscalizacao:${t.id}`, String(t.updated_at));
+            return this.mapTermoRow(t);
+          });
+        const remoteMap = new Map(remoteTermos.map(t => [t.id, t]));
+        // Preserva estritamente itens offline/locais pendentes sem sobrescrevê-los
+        const mergedTermos = remoteTermos.map(rt => {
+          if (offlineIds.has(rt.id)) {
+            return this.offlineQueue.find(q => q.id === rt.id) || rt;
+          }
+          return rt;
+        });
+        const pendingLocalTermos = this.termosFiscalizacao.filter(
+          lt => !remoteMap.has(lt.id) && (offlineIds.has(lt.id) || lt.sincronizado === false || lt.statusSincronizacao === 'Pendente Offline' || this.isRecentLocalMutation('termos_fiscalizacao', lt.id, 15000))
+        );
+        this.termosFiscalizacao = [...pendingLocalTermos, ...mergedTermos];
+        safeSetLocalStorage(STORAGE_KEYS.TERMOS_FISCALIZACAO, this.termosFiscalizacao);
+        changed = true;
+      }
+
+      if (!pafRes.error && Array.isArray(pafRes.data)) {
+        const remotePafs = pafRes.data
+          .filter((r: any) => !this.isPendingDelete('processos_administrativos_fiscais', r.id))
+          .map((r: any) => {
+            if (r.updated_at) this.lastSeenRemoteUpdatedAt.set(`processos_administrativos_fiscais:${r.id}`, String(r.updated_at));
+            return this.mapPafRow(r);
+          });
+        const remoteIds = new Set(remotePafs.map(rp => rp.id));
+        const pendingLocalPafs = this.pafs.filter(
+          lp => !remoteIds.has(lp.id) && (offlineIds.has(lp.termoId) || this.isRecentLocalMutation('processos_administrativos_fiscais', lp.id, 15000))
+        );
+        this.pafs = [...pendingLocalPafs, ...remotePafs];
+        safeSetLocalStorage(STORAGE_KEYS.PAFS, this.pafs);
+        changed = true;
+      }
+
+      if (changed) {
+        this.notify();
+      }
+    } catch (e) {
+      console.warn('Aviso ao atualizar PAFs e Termos:', e);
+    }
+  }
+
+  private handleStorageSyncEvent(e: StorageEvent) {
+    if (!e.key || !e.newValue) return;
+    try {
+      const parsed = JSON.parse(e.newValue);
+      if (!Array.isArray(parsed)) return;
+
+      if (e.key === STORAGE_KEYS.PAFS) {
+        const prevMap = new Map(this.pafs.map(p => [p.id, p]));
+        this.pafs = parsed;
+        parsed.forEach((p: ProcessoAdministrativoFiscal) => {
+          const prev = prevMap.get(p.id);
+          if (p.defesaPendenteAcao && (!prev || !prev.defesaPendenteAcao || prev.defesaRespostaFormularioId !== p.defesaRespostaFormularioId)) {
+            this.emitRemoteMovementToast('PAF_DEFESA', p);
+          } else if (!prev && p.novoAutoPendenteAcao) {
+            this.emitRemoteMovementToast('PAF_NOVO_AUTO', p);
+          } else if (prev && (prev.faseAtual !== p.faseAtual || (p.movimentacoes?.length || 0) > (prev.movimentacoes?.length || 0))) {
+            this.emitRemoteMovementToast('PAF_MOVIMENTACAO', p);
+          }
+        });
+        this.notify();
+      } else if (e.key === STORAGE_KEYS.TERMOS_FISCALIZACAO) {
+        this.termosFiscalizacao = parsed;
+        this.notify();
+      } else if (e.key === STORAGE_KEYS.OFFLINE_QUEUE) {
+        this.offlineQueue = parsed;
+        this.notify();
+      } else if (e.key === STORAGE_KEYS.PROTOCOLOS) {
+        const prevMap = new Map(this.protocolos.map(p => [p.id, p]));
+        this.protocolos = parsed;
+        parsed.forEach((p: ProtocoloProcesso) => {
+          const prev = prevMap.get(p.id);
+          if (!prev) this.emitRemoteMovementToast('PROTOCOLO_NOVO', p);
+          else if (prev.status !== p.status || prev.setorAtual !== p.setorAtual || (p.historico?.length || 0) > (prev.historico?.length || 0)) {
+            this.emitRemoteMovementToast('PROTOCOLO_ATUALIZADO', p);
+          }
+        });
+        this.notify();
+      } else if (e.key === STORAGE_KEYS.RESPOSTAS_FORMS) {
+        this.respostasForms = parsed;
+        this.notify();
+      } else if (e.key === STORAGE_KEYS.FORMULARIOS) {
+        this.formularios = parsed;
+        this.notify();
+      } else if (e.key === STORAGE_KEYS.PAF_PAUTAS_PLENARIA) {
+        this.pautasPlenariaPaf = parsed;
+        this.notify();
+      } else if (e.key === STORAGE_KEYS.CONSELHEIROS_DIRETORIA) {
+        this.mandatosConselheiroDiretoria = parsed;
+        this.notify();
+      } else if (e.key === STORAGE_KEYS.EMPRESAS) {
+        this.empresas = parsed;
+        this.notify();
+      } else if (e.key === STORAGE_KEYS.PROFISSIONAIS) {
+        this.customProfissionais = parsed;
+        this.notify();
+      }
+    } catch {
+      // Ignora JSON inválido de storage externo
+    }
   }
 
   private setupRealtimeSubscription() {
@@ -1374,15 +2686,57 @@ class StorageService {
       } catch (e) {}
       this.realtimeChannel = null;
     }
+    if (this.deltaSyncInterval) {
+      clearInterval(this.deltaSyncInterval);
+      this.deltaSyncInterval = null;
+    }
     try {
-      this.realtimeChannel = supabase.channel('siscon-global-realtime')
+      this.realtimeChannel = supabase
+        .channel('siscon-global-realtime', {
+          config: { broadcast: { self: false } }
+        })
         .on('postgres_changes', { event: '*', schema: 'public' }, (payload: any) => {
-          if (payload?.table === 'termos_fiscalizacao') {
-            return; // Exclui fiscalizações eletrônicas da sincronização automática em tempo real
+          const table = payload?.table as string;
+          const eventType = payload?.eventType as 'INSERT' | 'UPDATE' | 'DELETE';
+          if (!table || !eventType) return;
+
+          if (eventType === 'DELETE') {
+            const id = payload?.old?.id;
+            if (id && this.markRemoteEventProcessed(table, 'DELETE', id)) {
+              this.deleteSingleRowFromRemote(table, id);
+            }
+            return;
           }
-          this.debouncedFetchFromSupabase();
+
+          const row = payload?.new;
+          if (!row?.id) return;
+          if (!this.markRemoteEventProcessed(table, eventType, row.id)) return;
+
+          if (table === 'paf_diligencia_relator' || table.startsWith('paf_modelo_')) {
+            void this.fetchSingleTableIncremental(table, row.id);
+            return;
+          }
+          this.upsertSingleRowFromRemote(table, row, true);
+        })
+        .on('broadcast', { event: 'db-sync' }, (msg: any) => {
+          const pl = msg?.payload;
+          if (!pl || pl.senderId === this.clientInstanceId) return;
+          const { table, eventType, id } = pl;
+          if (!table || !eventType || !id) return;
+          if (!this.markRemoteEventProcessed(table, eventType, id)) return;
+
+          if (eventType === 'DELETE') {
+            this.deleteSingleRowFromRemote(table, id);
+          } else {
+            void this.fetchSingleTableIncremental(table, id);
+          }
         })
         .subscribe();
+
+      // Fallback leve e de alta performance (consulta apenas id, updated_at em tabelas operacionais enquanto aba está visível)
+      this.deltaSyncInterval = setInterval(() => {
+        void this.deltaSyncHotTables();
+      }, 10000);
     } catch (e) {
       console.warn('Aviso ao iniciar Supabase Realtime channel:', e);
     }
@@ -1420,6 +2774,9 @@ class StorageService {
       window.addEventListener('offline', () => {
         this.isOnline = false;
         this.notify();
+      });
+      window.addEventListener('storage', (e) => {
+        this.handleStorageSyncEvent(e);
       });
       setTimeout(() => {
         this.testAndSyncSupabase();
@@ -2371,123 +3728,39 @@ class StorageService {
         if (termoErr) {
           console.warn('Erro ao carregar termos_fiscalizacao do Supabase:', termoErr.message);
         } else if (termoData && Array.isArray(termoData)) {
-          const remoteTermos: TermoFiscalizacao[] = termoData.map(t => ({
-            id: t.id,
-            numeroTermo: t.numero_termo,
-            numeroAutoInfracao: t.numero_auto_infracao || undefined,
-            tipoTermo: t.tipo_termo || undefined,
-            tipoVisita: t.tipo_visita || undefined,
-            empresaId: t.empresa_id,
-            empresaInscricao: t.empresa_inscricao || undefined,
-            empresaRazaoSocial: t.empresa_razao_social || undefined,
-            razaoSocial: t.empresa_razao_social || undefined,
-            empresaNome: t.empresa_nome || undefined,
-            empresaCnpj: t.empresa_cnpj || undefined,
-            cnpj: t.cnpj || t.empresa_cnpj || undefined,
-            endereco: t.endereco || undefined,
-            bairro: t.bairro || undefined,
-            cidade: t.cidade || undefined,
-            rota: t.rota || undefined,
-            dataFiscalizacao: t.data_fiscalizacao || undefined,
-            horaFiscalizacao: t.hora_fiscalizacao || undefined,
-            dataHora: t.data_hora || undefined,
-            dataEdicao: t.data_edicao || undefined,
-            editadoPor: t.editado_por || undefined,
-            fiscalId: t.fiscal_id || undefined,
-            fiscalNome: t.fiscal_nome || undefined,
-            fiscalMatricula: t.fiscal_matricula || t.matricula_fiscal || undefined,
-            matriculaFiscal: t.matricula_fiscal || t.fiscal_matricula || undefined,
-            fiscalAssinanteNome: t.fiscal_assinante_nome || undefined,
-            fiscalAssinanteMatricula: t.fiscal_assinante_matricula || undefined,
-            latitude: Number(t.latitude) || 0,
-            longitude: Number(t.longitude) || 0,
-            enderecoGeo: t.endereco_geo || undefined,
-            presencaRT: Boolean(t.presenca_rt),
-            rtPresente: Boolean(t.rt_presente),
-            rtNomePresente: t.rt_nome_presente || t.rt_presente_nome || undefined,
-            rtPresenteNome: t.rt_presente_nome || t.rt_nome_presente || undefined,
-            rtCrfPresente: t.rt_crf_presente || t.rt_presente_inscricao || undefined,
-            rtPresenteInscricao: t.rt_presente_inscricao || t.rt_crf_presente || undefined,
-            motivoAusenciaRT: t.motivo_ausencia_rt || undefined,
-            documentosVerificados: t.documentos_verificados || {},
-            relatoFiscal: t.relato_fiscal || undefined,
-            irregularidadesConstatadas: t.irregularidades_constatadas || [],
-            infracoesIdentificadas: t.infracoes_identificadas || [],
-            artigosIncorridos: t.artigos_incorridos || [],
-            autoInfracaoGerado: Boolean(t.auto_infracao_gerado),
-            valorMultaPrevisto: Number(t.valor_multa_previsto) || 0,
-            orientacoesFiscais: t.orientacoes_fiscais || undefined,
-            observacoesNotificado: t.observacoes_notificado || undefined,
-            prazoRegularizacaoDias: t.prazo_regularizacao_dias || undefined,
-            notificacaoPrazoDias: t.notificacao_prazo_dias || undefined,
-            status: t.status || 'Concluído e Assinado',
-            statusSincronizacao: t.status_sincronizacao || 'Sincronizado',
-            assinaturaFiscal: t.assinatura_fiscal || undefined,
-            assinaturaFiscalDataHora: t.assinatura_fiscal_data_hora || undefined,
-            assinaturaResponsavel: t.assinatura_responsavel || undefined,
-            assinaturaNotificado: t.assinatura_notificado || undefined,
-            assinaturaNotificadoDataHora: t.assinatura_notificado_data_hora || undefined,
-            recusaAssinatura: Boolean(t.recusa_assinatura),
-            motivoRecusa: t.motivo_recusa || undefined,
-            observacaoRecusa: t.observacao_recusa || undefined,
-            tipoSignatarioNotificado: t.tipo_signatario_notificado || undefined,
-            nomeSignatarioNotificado: t.nome_signatario_notificado || undefined,
-            documentoSignatarioNotificado: t.documento_signatario_notificado || undefined,
-            inscricaoSignatarioNotificado: t.inscricao_signatario_notificado || undefined,
-            cargoSignatarioNotificado: t.cargo_signatario_notificado || undefined,
-            motivoAssinaturaTerceiro: t.motivo_assinatura_terceiro || undefined,
-            encontrava: t.encontrava || undefined,
-            motivoFechada: t.motivo_fechada || undefined,
-            rtSituacao: t.rt_situacao || undefined,
-            respTecnicoSelecionadoNome: t.resp_tecnico_selecionado_nome || undefined,
-            respTecnicoSelecionadoTipo: t.resp_tecnico_selecionado_tipo || undefined,
-            respTecnicoSelecionadoInscricao: t.resp_tecnico_selecionado_inscricao || undefined,
-            rtPresenteMomentoNome: t.rt_presente_momento_nome || undefined,
-            outrasObservacoesGerais: t.outras_observacoes_gerais || undefined,
-            observacao: t.observacao || t.outras_observacoes_gerais || undefined,
-            notificacaoAtiva: Boolean(t.notificacao_ativa),
-            numeroNotificacao: t.numero_notificacao || undefined,
-            notificacaoTexto: t.notificacao_texto || undefined,
-            notificacaoObservacoes: t.notificacao_observacoes || undefined,
-            intimacaoAtiva: Boolean(t.intimacao_ativa),
-            numeroIntimacao: t.numero_intimacao || undefined,
-            intimacaoCrtAtualizada: Boolean(t.intimacao_crt_atualizada),
-            intimacaoCrtLocalVisivel: Boolean(t.intimacao_crt_local_visivel),
-            intimacaoAlteracaoSocial: Boolean(t.intimacao_alteracao_social),
-            intimacaoOutrasObservacoes: t.intimacao_outras_observacoes || undefined,
-            autuacaoAtiva: Boolean(t.autuacao_ativa),
-            autuacaoAusente: Boolean(t.autuacao_ausente),
-            autuacaoSemRt: Boolean(t.autuacao_sem_rt),
-            autuacaoChi: Boolean(t.autuacao_chi),
-            autuacaoSemSubstituto: Boolean(t.autuacao_sem_substituto),
-            autuacaoIlegal: Boolean(t.autuacao_ilegal),
-            autuacaoPrivativas: Boolean(t.autuacao_privativas),
-            autuacaoOutrasObservacoes: t.autuacao_outras_observacoes || undefined,
-            atendenteCargo: t.atendente_cargo || undefined,
-            atendenteNome: t.atendente_nome || undefined,
-            atendenteRg: t.atendente_rg || undefined,
-            atendenteCpf: t.atendente_cpf || undefined,
-            atendenteInscricao: t.atendente_inscricao || undefined,
-            assinaturaEstabelecimento: t.assinatura_estabelecimento || undefined,
-            assinaturaEstabelecimentoDataHora: t.assinatura_estabelecimento_data_hora || undefined,
-            hashValidacaoDigital: t.hash_validacao_digital || undefined,
-            fotosComprovantes: t.fotos_comprovantes || [],
-            fotoEvidencias: t.foto_evidencias || [],
-            sincronizado: Boolean(t.sincronizado),
-            incluirPerfilNoTermo: Boolean(t.incluir_perfil_no_termo),
-            perfilAssistenciaResumo: t.perfil_assistencia_resumo || undefined
-          }));
+          const offlineIds = new Set(this.offlineQueue.map(q => q.id));
+          const remoteTermos: TermoFiscalizacao[] = termoData
+            .filter(t => !this.isPendingDelete('termos_fiscalizacao', t.id))
+            .map(t => {
+              if (t.updated_at) this.lastSeenRemoteUpdatedAt.set(`termos_fiscalizacao:${t.id}`, String(t.updated_at));
+              return this.mapTermoRow(t);
+            });
 
-          // MERGE CRÍTICO: Não descartar termos criados localmente que ainda não estão no Supabase
           const remoteIds = new Set(remoteTermos.map(rt => rt.id));
-          const localOnly = this.termosFiscalizacao.filter(lt => !remoteIds.has(lt.id));
+          // Preserva apenas termos pendentes na fila offline ou criados localmente há poucos segundos (sem ressuscitar excluídos)
+          const mergedRemote = remoteTermos.map(rt => {
+            if (offlineIds.has(rt.id)) {
+              return this.offlineQueue.find(q => q.id === rt.id) || rt;
+            }
+            return rt;
+          });
+          const localOnly = this.termosFiscalizacao.filter(
+            lt =>
+              !remoteIds.has(lt.id) &&
+              (offlineIds.has(lt.id) ||
+                lt.sincronizado === false ||
+                lt.statusSincronizacao === 'Pendente Offline' ||
+                this.isRecentLocalMutation('termos_fiscalizacao', lt.id, 15000))
+          );
 
-          this.termosFiscalizacao = [...localOnly, ...remoteTermos];
+          this.termosFiscalizacao = [...localOnly, ...mergedRemote];
           safeSetLocalStorage(STORAGE_KEYS.TERMOS_FISCALIZACAO, this.termosFiscalizacao);
 
-          // Tentar re-sincronizar termos locais pendentes
+          // EXCEÇÃO OFFLINE: Nunca auto-enviar itens da offlineQueue; eles aguardam clique no botão Sincronização
           if (localOnly.length > 0 && this.isOnline) {
-            localOnly.forEach(locTermo => this.syncSingleTermoToSupabase(locTermo));
+            localOnly
+              .filter(locTermo => !offlineIds.has(locTermo.id) && locTermo.sincronizado !== false && locTermo.statusSincronizacao !== 'Pendente Offline')
+              .forEach(locTermo => this.syncSingleTermoToSupabase(locTermo));
           }
         }
       } catch (e) {
@@ -2500,148 +3773,27 @@ class StorageService {
         if (pafErr) {
           console.warn('Erro ao carregar processos_administrativos_fiscais do Supabase:', pafErr.message);
         } else if (pafData && Array.isArray(pafData)) {
-          const remotePafs: ProcessoAdministrativoFiscal[] = pafData.map((r: any) => ({
-            id: r.id,
-            numeroProcessoFisc: r.numero_processo_fisc,
-            anoProcesso: Number(r.ano_processo) || new Date().getFullYear(),
-            sequencialNumero: Number(r.sequencial_numero) || 1,
-            termoId: r.termo_id,
-            numeroTermo: r.numero_termo || '',
-            numeroAutoInfracao: r.numero_auto_infracao || '',
-            empresaId: r.empresa_id,
-            empresaInscricao: r.empresa_inscricao || '',
-            empresaRazaoSocial: r.empresa_razao_social || '',
-            empresaNomeFantasia: r.empresa_nome_fantasia || undefined,
-            empresaCnpj: r.empresa_cnpj || '',
-            empresaCidade: r.empresa_cidade || '',
-            empresaUf: r.empresa_uf || 'AM',
-            empresaZona: r.empresa_zona || undefined,
-            empresaEndereco: r.empresa_endereco || undefined,
-            empresaBairro: r.empresa_bairro || undefined,
-            empresaCep: r.empresa_cep || undefined,
-            empresaEmail: r.empresa_email || undefined,
-            isInterior: Boolean(r.is_interior),
-            rtNome: r.rt_nome || undefined,
-            rtInscricao: r.rt_inscricao || undefined,
-            fiscalId: r.fiscal_id || undefined,
-            fiscalNome: r.fiscal_nome || '',
-            fiscalMatricula: r.fiscal_matricula || undefined,
-            dataInfracao: r.data_infracao || '',
-            dataInstauracao: r.data_instauracao || '',
-            naturezaInfracao: r.natureza_infracao || '',
-            motivosInfracao: Array.isArray(r.motivos_infracao) ? r.motivos_infracao : [],
-            dataInicioPrazoDefesa: r.data_inicio_prazo_defesa || '',
-            dataFimPrazoDefesa: r.data_fim_prazo_defesa || '',
-            prazoInstrucaoDias: Number(r.prazo_instrucao_dias) || 15,
-            dataLimiteInstrucao: r.data_limite_instrucao || '',
-            classificacaoDefesa: (r.classificacao_defesa as any) || 'AGUARDANDO_PRAZO',
-            justificativaDefesa: (r.justificativa_defesa as any) || 'PENDENTE',
-            defesaProtocoloId: r.defesa_protocolo_id || undefined,
-            defesaProtocoloNumero: r.defesa_protocolo_numero || undefined,
-            defesaDataProtocolo: r.defesa_data_protocolo || undefined,
-            defesaRepresentanteLegal: r.defesa_representante_legal || undefined,
-            defesaProcuracaoAnexada: Boolean(r.defesa_procuracao_anexada),
-            defesaProfissionalNome: r.defesa_profissional_nome || undefined,
-            defesaProfissionalInscricao: r.defesa_profissional_inscricao || undefined,
-            defesaMotivosFatoDireito: r.defesa_motivos_fato_direito || undefined,
-            defesaPedidoDiligencias: r.defesa_pedido_diligencias || undefined,
-            defesaAnexos: Array.isArray(r.defesa_anexos) ? r.defesa_anexos : [],
-            defesaPendenteAcao: Boolean(r.defesa_pendente_acao),
-            defesaRecebidaEm: r.defesa_recebida_em || undefined,
-            defesaRespostaFormularioId: r.defesa_resposta_formulario_id || undefined,
-            dataInstrucao: r.data_instrucao || undefined,
-            instruidoPor: r.instruido_por || undefined,
-            parecerJuridicoTexto: r.parecer_juridico_texto || undefined,
-            parecerJuridicoData: r.parecer_juridico_data || undefined,
-            parecerJuridicoResponsavel: r.parecer_juridico_responsavel || undefined,
-            parecerJuridicoSugestao: r.parecer_juridico_sugestao || undefined,
-            diligenciasDeterminadas: r.diligencias_determinadas || undefined,
-            diligenciasRelator: Array.isArray(r.diligencias_relator) ? r.diligencias_relator : undefined,
-            diligenciaAtivaId: r.diligencia_ativa_id || undefined,
-            conselheiroRelatorId: r.conselheiro_relator_id || undefined,
-            conselheiroRelatorCpf: r.conselheiro_relator_cpf || undefined,
-            conselheiroRelatorInscricao: r.conselheiro_relator_inscricao || undefined,
-            conselheiroRelatorNome: r.conselheiro_relator_nome || undefined,
-            conselheiroRelatorDataDesignacao: r.conselheiro_relator_data_designacao || undefined,
-            folhaVotoNumero: r.folha_voto_numero || undefined,
-            votoRelatorTexto: r.voto_relator_texto || undefined,
-            tipoDecisao: (r.tipo_decisao as any) || 'PENDENTE',
-            resultadoJulgamento: (r.resultado_julgamento as any) || 'PENDENTE',
-            dataPlenaria: r.data_plenaria || undefined,
-            numeroReuniaoPlenaria: r.numero_reuniao_plenaria || undefined,
-            pautaPlenariaId: r.pauta_plenaria_id || undefined,
-            dataRetornoFiscalizacao: r.data_retorno_fiscalizacao || undefined,
-            prazoNotificacaoMultaLimite: r.prazo_notificacao_multa_limite || undefined,
-            passoAtual: r.passo_atual !== null && r.passo_atual !== undefined ? Number(r.passo_atual) : undefined,
-            suspensaoDiretoriaArt32: r.suspensao_diretoria_art32 || undefined,
-            modeloA: r.modelo_a_data || undefined,
-            modeloB: r.modelo_b_data || undefined,
-            modeloC: r.modelo_c_data || undefined,
-            modeloD: r.modelo_d_data || undefined,
-            modeloE: r.modelo_e_data || undefined,
-            modeloF: r.modelo_f_data || undefined,
-            modeloG: r.modelo_g_data || undefined,
-            reincidenciaVerificada: Boolean(r.reincidencia_verificada),
-            quantidadeMultas5Anos: Number(r.quantidade_multas_5_anos) || 0,
-            grauMulta: r.grau_multa ? Number(r.grau_multa) : undefined,
-            numeroAutoMulta: r.numero_auto_multa || undefined,
-            dataEmissaoAutoMulta: r.data_emissao_auto_multa || undefined,
-            valorMulta: r.valor_multa !== null && r.valor_multa !== undefined ? Number(r.valor_multa) : undefined,
-            complementoAutoMulta: r.complemento_auto_multa || undefined,
-            observacaoPadraoSiscon: r.observacao_padrao_siscon || undefined,
-            notificacaoMultaEnviadaEm: r.notificacao_multa_enviada_em || undefined,
-            notificacaoMultaVia: r.notificacao_multa_via || undefined,
-            codigoRastreamentoNotificacao: r.codigo_rastreamento_notificacao || undefined,
-            qrCodePixPayload: r.qr_code_pix_payload || undefined,
-            arNumeroRegistro: r.ar_numero_registro || undefined,
-            arDataPostagem: r.ar_data_postagem || undefined,
-            arDataJuntada: r.ar_data_juntada || undefined,
-            prazoRecursoCffLimite: r.prazo_recurso_cff_limite || undefined,
-            confissaoDividaSolicitada: Boolean(r.confissao_divida_solicitada),
-            confissaoDividaData: r.confissao_divida_data || undefined,
-            confissaoDividaResponsavel: r.confissao_divida_responsavel || undefined,
-            recursoCffProtocolado: Boolean(r.recurso_cff_protocolado),
-            recursoCffNumeroProtocolo: r.recurso_cff_numero_protocolo || undefined,
-            recursoCffDataProtocolo: r.recurso_cff_data_protocolo || undefined,
-            recursoCffTempestivo: r.recurso_cff_tempestivo ?? undefined,
-            recursoCffPorteRemessaValor: r.recurso_cff_porte_remessa_valor !== null && r.recurso_cff_porte_remessa_valor !== undefined ? Number(r.recurso_cff_porte_remessa_valor) : undefined,
-            recursoCffPorteRemessaPago: Boolean(r.recurso_cff_porte_remessa_pago),
-            recursoCffDataRemessa: r.recurso_cff_data_remessa || undefined,
-            recursoCffPrazoRemessaLimite: r.recurso_cff_prazo_remessa_limite || undefined,
-            recursoCffResultado: r.recurso_cff_resultado || undefined,
-            lancamentoFinanceiroId: r.lancamento_financeiro_id || undefined,
-            boletoDataEmissao: r.boleto_data_emissao || undefined,
-            boletoDataVencimento: r.boleto_data_vencimento || undefined,
-            boletoValor: r.boleto_valor !== null && r.boleto_valor !== undefined ? Number(r.boleto_valor) : undefined,
-            boletoPago: Boolean(r.boleto_pago),
-            boletoDataPagamento: r.boleto_data_pagamento || undefined,
-            processoCobrancaId: r.processo_cobranca_id || undefined,
-            dataLimiteDividaAtiva: r.data_limite_divida_ativa || undefined,
-            dataEncaminhamentoDividaAtiva: r.data_encaminhamento_divida_ativa || undefined,
-            dataArquivamento: r.data_arquivamento || undefined,
-            motivoArquivamento: r.motivo_arquivamento || undefined,
-            novoAutoPendenteAcao: Boolean(r.novo_auto_pendente_acao),
-            novoAutoCriadoEm: r.novo_auto_criado_em || undefined,
-            origemInstauracao: r.origem_instauracao || undefined,
-            regrasAplicadas: Array.isArray(r.regras_aplicadas) ? r.regras_aplicadas : undefined,
-            alertaRegraTexto: r.alerta_regra_texto || undefined,
-            setorAtribuidoRegra: r.setor_atribuido_regra || undefined,
-            faseAtual: (r.fase_atual as any) || 'PRAZO_DEFESA',
-            statusGeral: r.status_geral || 'EM TRÂMITE',
-            pecasProcessuais: Array.isArray(r.pecas_processuais) ? r.pecas_processuais : [],
-            movimentacoes: Array.isArray(r.movimentacoes) ? r.movimentacoes : [],
-            etapasStatus: r.etapas_status || undefined,
-            devolucoesAlteracao: Array.isArray(r.devolucoes_alteracao) ? r.devolucoes_alteracao : undefined,
-            updatedAt: r.updated_at_local || undefined
-          }));
+          const offlineIds = new Set(this.offlineQueue.map(q => q.id));
+          const remotePafs: ProcessoAdministrativoFiscal[] = pafData
+            .filter((r: any) => !this.isPendingDelete('processos_administrativos_fiscais', r.id))
+            .map((r: any) => {
+              if (r.updated_at) this.lastSeenRemoteUpdatedAt.set(`processos_administrativos_fiscais:${r.id}`, String(r.updated_at));
+              return this.mapPafRow(r);
+            });
 
           const remoteIds = new Set(remotePafs.map(rp => rp.id));
-          const localOnly = this.pafs.filter(lp => !remoteIds.has(lp.id));
+          const localOnly = this.pafs.filter(
+            lp =>
+              !remoteIds.has(lp.id) &&
+              (offlineIds.has(lp.termoId) || this.isRecentLocalMutation('processos_administrativos_fiscais', lp.id, 15000))
+          );
           this.pafs = [...localOnly, ...remotePafs];
           safeSetLocalStorage(STORAGE_KEYS.PAFS, this.pafs);
 
           if (localOnly.length > 0 && this.isOnline) {
-            localOnly.forEach(lp => this.syncSinglePafToSupabase(lp));
+            localOnly
+              .filter(lp => !offlineIds.has(lp.termoId))
+              .forEach(lp => this.syncSinglePafToSupabase(lp));
           }
         }
       } catch (e) {
@@ -2654,27 +3806,13 @@ class StorageService {
         if (cdErr) {
           console.warn('Erro ao carregar conselheiros_diretoria:', cdErr.message);
         } else if (cdData && Array.isArray(cdData)) {
-          const remoteMandatos: MandatoConselheiroDiretoria[] = cdData.map((r: any) => ({
-            id: r.id,
-            profissionalId: r.profissional_id,
-            profissionalNome: r.profissional_nome || '',
-            profissionalCpf: r.profissional_cpf || '',
-            profissionalInscricao: r.profissional_inscricao || '',
-            profissionalEmail: r.profissional_email || undefined,
-            tipoMandato: r.tipo_mandato || 'CONSELHEIRO_REGIONAL',
-            cargoDiretoria: r.cargo_diretoria || undefined,
-            naturezaMandato: r.natureza_mandato || (r.tipo_mandato === 'DIRETORIA' ? 'BIENIO' : 'QUADRIENIO'),
-            dataInicio: r.data_inicio || '',
-            dataFim: r.data_fim || '',
-            ativo: r.ativo !== false,
-            acessoPortalConselheiro: Boolean(r.acesso_portal_conselheiro),
-            acessoPortalDiretoria: Boolean(r.acesso_portal_diretoria),
-            observacoes: r.observacoes || undefined,
-            createdAt: r.created_at || undefined,
-            updatedAt: r.updated_at || undefined
-          }));
+          const remoteMandatos: MandatoConselheiroDiretoria[] = cdData
+            .filter((r: any) => !this.isPendingDelete('conselheiros_diretoria', r.id))
+            .map((r: any) => this.mapMandatoRow(r));
           const remoteIds = new Set(remoteMandatos.map(rm => rm.id));
-          const localOnly = this.mandatosConselheiroDiretoria.filter(lm => !remoteIds.has(lm.id));
+          const localOnly = this.mandatosConselheiroDiretoria.filter(
+            lm => !remoteIds.has(lm.id) && this.isRecentLocalMutation('conselheiros_diretoria', lm.id, 15000)
+          );
           this.mandatosConselheiroDiretoria = [...localOnly, ...remoteMandatos];
           safeSetLocalStorage(STORAGE_KEYS.CONSELHEIROS_DIRETORIA, this.mandatosConselheiroDiretoria);
           if (localOnly.length > 0 && this.isOnline) {
@@ -2691,23 +3829,16 @@ class StorageService {
         if (ppErr) {
           console.warn('Erro ao carregar paf_pautas_plenaria:', ppErr.message);
         } else if (ppData && Array.isArray(ppData)) {
-          const remotePautas: PautaPlenariaPAF[] = ppData.map((r: any) => ({
-            id: r.id,
-            numeroReuniao: r.numero_reuniao || '',
-            tipoReuniao: r.tipo_reuniao || 'ORDINARIA',
-            dataSessao: r.data_sessao || '',
-            horaInicio: r.hora_inicio || undefined,
-            localSessao: r.local_sessao || undefined,
-            presidenteSessao: r.presidente_sessao || undefined,
-            secretarioSessao: r.secretario_sessao || undefined,
-            status: r.status || 'ABERTA',
-            pafIds: Array.isArray(r.paf_ids) ? r.paf_ids : [],
-            observacoes: r.observacoes || undefined,
-            createdAt: r.created_at || undefined,
-            updatedAt: r.updated_at || undefined
-          }));
+          const remotePautas: PautaPlenariaPAF[] = ppData
+            .filter((r: any) => !this.isPendingDelete('paf_pautas_plenaria', r.id))
+            .map((r: any) => {
+              if (r.updated_at) this.lastSeenRemoteUpdatedAt.set(`paf_pautas_plenaria:${r.id}`, String(r.updated_at));
+              return this.mapPautaRow(r);
+            });
           const remoteIds = new Set(remotePautas.map(rp => rp.id));
-          const localOnly = this.pautasPlenariaPaf.filter(lp => !remoteIds.has(lp.id));
+          const localOnly = this.pautasPlenariaPaf.filter(
+            lp => !remoteIds.has(lp.id) && this.isRecentLocalMutation('paf_pautas_plenaria', lp.id, 15000)
+          );
           this.pautasPlenariaPaf = [...localOnly, ...remotePautas];
           safeSetLocalStorage(STORAGE_KEYS.PAF_PAUTAS_PLENARIA, this.pautasPlenariaPaf);
           if (localOnly.length > 0 && this.isOnline) {
@@ -2724,41 +3855,20 @@ class StorageService {
         if (protErr) {
           console.warn('Erro ao carregar protocolos_processos do Supabase:', protErr.message);
         } else if (protData && Array.isArray(protData)) {
-          const remoteProtocolos: ProtocoloProcesso[] = protData.map(p => ({
-            id: p.id,
-            numeroProtocolo: p.numero_protocolo,
-            tipo: p.tipo,
-            assunto: p.assunto || undefined,
-            interessado: p.interessado,
-            documentoInteressado: p.documento_interessado,
-            tipoInteressado: p.tipo_interessado || undefined,
-            vinculoId: p.vinculo_id || undefined,
-            vinculoInscricao: p.vinculo_inscricao || undefined,
-            vinculoDetalhes: p.vinculo_detalhes || undefined,
-            contatoEmail: p.contato_email || undefined,
-            contatoTelefone: p.contato_telefone || undefined,
-            dataInscricao: p.data_inscricao || '',
-            dataAbertura: p.data_abertura,
-            dataUltimaAtualizacao: p.data_ultima_atualizacao || '',
-            prazoResposta: p.prazo_resposta || '',
-            status: p.status || 'Em Análise',
-            setorAtual: p.setor_atual || 'Secretaria Geral',
-            conselheiroRelator: p.conselheiro_relator || undefined,
-            parecerRelator: p.parecer_relator || undefined,
-            decisaoPlenario: p.decisao_plenario || undefined,
-            anexos: p.anexos || [],
-            anexosDetalhados: p.anexos_detalhados || [],
-            conteudoCompletoFormulario: p.conteudo_completo_formulario || undefined,
-            historico: p.historico || []
-          }));
+          const remoteProtocolos: ProtocoloProcesso[] = protData
+            .filter(p => !this.isPendingDelete('protocolos_processos', p.id))
+            .map(p => {
+              if (p.updated_at) this.lastSeenRemoteUpdatedAt.set(`protocolos_processos:${p.id}`, String(p.updated_at));
+              return this.mapProtocoloRow(p);
+            });
 
-          // MERGE CRÍTICO: Não descartar protocolos criados localmente que ainda não foram persistidos no Supabase
           const remoteIds = new Set(remoteProtocolos.map(rp => rp.id));
-          const localOnly = this.protocolos.filter(lp => !remoteIds.has(lp.id));
+          const localOnly = this.protocolos.filter(
+            lp => !remoteIds.has(lp.id) && this.isRecentLocalMutation('protocolos_processos', lp.id, 15000)
+          );
           this.protocolos = [...localOnly, ...remoteProtocolos];
           safeSetLocalStorage(STORAGE_KEYS.PROTOCOLOS, this.protocolos);
 
-          // Tentar sincronizar protocolos locais pendentes com o Supabase
           if (localOnly.length > 0 && this.isOnline) {
             localOnly.forEach(locProt => this.syncSingleProtocoloToSupabase(locProt));
           }
@@ -2773,38 +3883,14 @@ class StorageService {
         if (formErr) {
           console.warn('Erro ao carregar formularios_dinamicos do Supabase:', formErr.message);
         } else if (formData && Array.isArray(formData)) {
-          const remoteForms: FormularioDinamico[] = formData.map(f => ({
-            id: f.id,
-            titulo: f.titulo,
-            categoria: f.categoria,
-            descricao: f.descricao || '',
-            publicoAlvo: f.publico_alvo || 'Ambos',
-            versao: f.versao ?? '1.0',
-            ativo: f.ativo ?? true,
-            campos: f.campos || [],
-            respostasRecebidas: f.respostas_recebidas || 0,
-            dataCriacao: f.data_criacao || '',
-            publicarProfissional: Boolean(f.publicar_profissional ?? f.publicarProfissional ?? false),
-            publicarEmpresa: Boolean(f.publicar_empresa ?? f.publicarEmpresa ?? false),
-            publicarSite: Boolean(f.publicar_site ?? f.publicarSite ?? false),
-            permiteAnexos: Boolean(f.permite_anexos ?? f.permiteAnexos ?? false),
-            tiposAnexosPermitidos: f.tipos_anexos_permitidos || f.tiposAnexosPermitidos || ['.pdf', '.docx', '.jpg', '.png'],
-            tamanhoMaximoMb: Number(f.tamanho_maximo_mb ?? f.tamanhoMaximoMb ?? 15),
-            instrucoesAnexo: f.instrucoes_anexo || f.instrucoesAnexo || '',
-            setorTramitacaoId: f.setor_tramitacao_id || f.setorTramitacaoId || undefined,
-            setorTramitacaoNome: f.setor_tramitacao_nome || f.setorTramitacaoNome || undefined,
-            statusProtocoloInicial: f.status_protocolo_inicial || f.statusProtocoloInicial || undefined,
-            prazoDiasConclusao: Number(f.prazo_dias_conclusao ?? f.prazoDiasConclusao ?? 15),
-            permiteAnonimo: Boolean(f.permite_anonimo ?? f.permiteAnonimo ?? false),
-            vincularEmpresasProfissional: Boolean(f.vincular_empresas_profissional ?? f.vincularEmpresasProfissional ?? false),
-            vincularProfissionaisEmpresa: Boolean(f.vincular_profissionais_empresa ?? f.vincularProfissionaisEmpresa ?? false),
-            integracaoPafDefesa: Boolean(f.integracao_paf_defesa ?? f.schema_json?.metadata?.integracaoPafDefesa ?? false),
-            schemaJson: f.schema_json || f.schemaJson || undefined
-          }));
+          const remoteForms: FormularioDinamico[] = formData
+            .filter(f => !this.isPendingDelete('formularios_dinamicos', f.id))
+            .map(f => this.mapFormularioRow(f));
 
-          // MERGE CRÍTICO: Não descartar formulários criados localmente
           const remoteIds = new Set(remoteForms.map(rf => rf.id));
-          const localOnly = this.formularios.filter(lf => !remoteIds.has(lf.id));
+          const localOnly = this.formularios.filter(
+            lf => !remoteIds.has(lf.id) && (remoteForms.length === 0 || this.isRecentLocalMutation('formularios_dinamicos', lf.id, 15000))
+          );
           this.formularios = [...localOnly, ...remoteForms];
           safeSetLocalStorage(STORAGE_KEYS.FORMULARIOS, this.formularios);
 
@@ -2822,27 +3908,17 @@ class StorageService {
         if (respErr) {
           console.warn('Erro ao carregar respostas_formularios do Supabase:', respErr.message);
         } else if (respData && Array.isArray(respData)) {
-          const remoteRespostas: RespostaFormulario[] = respData.map(r => ({
-            id: r.id,
-            formularioId: r.formulario_id,
-            formularioTitulo: r.formulario_titulo,
-            autorNome: r.autor_nome,
-            autorDocumento: r.autor_documento,
-            autorEmail: r.autor_email || '',
-            autorTelefone: r.autor_telefone || '',
-            canalOrigem: r.canal_origem || 'PROFISSIONAL',
-            protocoloGerado: r.protocolo_gerado,
-            dataEnvio: r.data_envio,
-            respostas: r.respostas || {},
-            dadosCampos: r.dados_campos || {},
-            anexos: r.anexos || [],
-            status: r.status || 'Em Análise',
-            setorDestinoResolvido: r.setor_destino_resolvido || r.setorDestinoResolvido || undefined
-          }));
+          const remoteRespostas: RespostaFormulario[] = respData
+            .filter(r => !this.isPendingDelete('respostas_formularios', r.id))
+            .map(r => {
+              if (r.updated_at) this.lastSeenRemoteUpdatedAt.set(`respostas_formularios:${r.id}`, String(r.updated_at));
+              return this.mapRespostaFormRow(r);
+            });
 
-          // MERGE CRÍTICO: Não descartar respostas salvas localmente e re-sincronizar pendentes
           const remoteIds = new Set(remoteRespostas.map(rr => rr.id));
-          const localOnly = this.respostasForms.filter(lr => !remoteIds.has(lr.id));
+          const localOnly = this.respostasForms.filter(
+            lr => !remoteIds.has(lr.id) && this.isRecentLocalMutation('respostas_formularios', lr.id, 15000)
+          );
           this.respostasForms = [...localOnly, ...remoteRespostas];
           safeSetLocalStorage(STORAGE_KEYS.RESPOSTAS_FORMS, this.respostasForms);
 
@@ -3140,6 +4216,7 @@ class StorageService {
     } catch (err) {
       console.warn('Supabase fetch failed, continuing with local dataset', err);
     } finally {
+      this.initialFetchCompleted = true;
       this.isSupabaseSyncing = false;
       this.notify();
     }
@@ -7098,12 +8175,33 @@ class StorageService {
         const { error } = await supabase.from('termos_fiscalizacao').upsert(payload, { onConflict: 'id' });
         if (error) {
           console.warn('Aviso Supabase ao salvar termo de fiscalização:', error.message);
+        } else {
+          this.broadcastRealtimeChange('termos_fiscalizacao', 'UPDATE', termo.id);
         }
       })()
     );
   }
 
   public saveTermoFiscalizacao(termo: TermoFiscalizacao) {
+    const isOfflinePending =
+      !this.isOnline ||
+      termo.sincronizado === false ||
+      termo.statusSincronizacao === 'Pendente Offline' ||
+      this.offlineQueue.some(q => q.id === termo.id);
+
+    if (isOfflinePending) {
+      termo.sincronizado = false;
+      termo.statusSincronizacao = 'Pendente Offline';
+      const qIdx = this.offlineQueue.findIndex(q => q.id === termo.id);
+      if (qIdx >= 0) this.offlineQueue[qIdx] = termo;
+      else this.offlineQueue.push(termo);
+      safeSetLocalStorage(STORAGE_KEYS.OFFLINE_QUEUE, this.offlineQueue);
+    } else {
+      termo.sincronizado = true;
+      termo.statusSincronizacao = 'Sincronizado';
+    }
+
+    this.markLocalMutation('termos_fiscalizacao', termo.id);
     const idx = this.termosFiscalizacao.findIndex(t => t.id === termo.id);
     if (idx >= 0) {
       this.termosFiscalizacao[idx] = termo;
@@ -7111,7 +8209,7 @@ class StorageService {
       this.termosFiscalizacao.unshift(termo);
     }
     safeSetLocalStorage(STORAGE_KEYS.TERMOS_FISCALIZACAO, this.termosFiscalizacao);
-    if (this.isOnline) {
+    if (this.isOnline && !isOfflinePending) {
       this.syncSingleTermoToSupabase(termo);
     }
     if (termo.autoInfracaoGerado) {
@@ -7124,17 +8222,49 @@ class StorageService {
     return this.termosFiscalizacao.filter(t => t.empresaId === empresaId);
   }
 
-  public deleteTermoFiscalizacao(id: string) {
+  public deleteTermoFiscalizacao(
+    id: string,
+    cascadePaf = true
+  ): { deletedTermo: boolean; deletedPafsCount: number; deletedPafNumbers: string[] } {
+    const linkedPafs = cascadePaf ? this.pafs.filter(p => p.termoId === id) : [];
+    const hadTermo = this.termosFiscalizacao.some(t => t.id === id) || this.offlineQueue.some(t => t.id === id);
+
+    this.markLocalMutation('termos_fiscalizacao', id);
+    this.markPendingDelete('termos_fiscalizacao', id);
+    this.lastSeenRemoteUpdatedAt.delete(`termos_fiscalizacao:${id}`);
+
     this.termosFiscalizacao = this.termosFiscalizacao.filter(t => t.id !== id);
     this.offlineQueue = this.offlineQueue.filter(t => t.id !== id);
     safeSetLocalStorage(STORAGE_KEYS.TERMOS_FISCALIZACAO, this.termosFiscalizacao);
     safeSetLocalStorage(STORAGE_KEYS.OFFLINE_QUEUE, this.offlineQueue);
+
     if (this.isOnline) {
       runBackgroundSupabase(
-        supabase.from('termos_fiscalizacao').delete().eq('id', id)
+        (async () => {
+          const { error } = await supabase.from('termos_fiscalizacao').delete().eq('id', id);
+          if (!error) {
+            this.broadcastRealtimeChange('termos_fiscalizacao', 'DELETE', id);
+          }
+          return { error };
+        })(),
+        'deleteTermoFiscalizacao'
       );
     }
+
+    const deletedPafNumbers: string[] = [];
+    if (cascadePaf && linkedPafs.length > 0) {
+      linkedPafs.forEach(lp => {
+        deletedPafNumbers.push(lp.numeroProcessoFisc);
+        this.deletePaf(lp.id, false);
+      });
+    }
+
     this.notify();
+    return {
+      deletedTermo: hadTermo,
+      deletedPafsCount: deletedPafNumbers.length,
+      deletedPafNumbers
+    };
   }
 
   public submitTermoFiscalizacao(termo: any): { success: boolean; offline: boolean } {
@@ -7144,18 +8274,8 @@ class StorageService {
     termo.sincronizado = !isCurrentlyOffline;
 
     // Salva o termo SEMPRE no repositório local de termos e instaura PAF se houver Auto de Infração
+    // Quando offline, saveTermoFiscalizacao mantém na offlineQueue e NÃO envia para o Supabase até clicar em Sincronização
     this.saveTermoFiscalizacao(termo);
-
-    // Se estiver offline, adiciona ou atualiza também na fila offline
-    if (isCurrentlyOffline) {
-      const idx = this.offlineQueue.findIndex(t => t.id === termo.id);
-      if (idx >= 0) this.offlineQueue[idx] = termo;
-      else this.offlineQueue.push(termo);
-
-      try {
-        localStorage.setItem(STORAGE_KEYS.OFFLINE_QUEUE, JSON.stringify(this.offlineQueue));
-      } catch (e) {}
-    }
 
     const emp = this.empresas.find(e => e.id === termo.empresaId);
     if (emp) {
@@ -7369,6 +8489,9 @@ class StorageService {
 
         // Sincronização em paralelo para tabelas normalizadas dos Modelos A–G (resiliente se SQL ainda não tiver sido rodado)
         await this.syncNormalizedPafModelosToSupabase(paf);
+        if (!error) {
+          this.broadcastRealtimeChange('processos_administrativos_fiscais', 'UPDATE', paf.id);
+        }
       })()
     );
   }
@@ -7569,6 +8692,7 @@ class StorageService {
       ...paf,
       updatedAt: new Date().toLocaleString('pt-BR')
     };
+    this.markLocalMutation('processos_administrativos_fiscais', updated.id);
     const idx = this.pafs.findIndex(p => p.id === updated.id);
     if (idx >= 0) {
       this.pafs[idx] = updated;
@@ -7576,21 +8700,74 @@ class StorageService {
       this.pafs.unshift(updated);
     }
     safeSetLocalStorage(STORAGE_KEYS.PAFS, this.pafs);
-    if (this.isOnline) {
+    const isLinkedOfflineTermo = Boolean(updated.termoId && this.offlineQueue.some(q => q.id === updated.termoId));
+    if (this.isOnline && !isLinkedOfflineTermo) {
       this.syncSinglePafToSupabase(updated);
     }
     this.notify();
   }
 
-  public deletePaf(id: string) {
+  public deletePaf(
+    id: string,
+    cascadeTermo = true
+  ): { deletedPaf: boolean; deletedTermo: boolean; deletedTermoNumero?: string } {
+    const targetPaf = this.pafs.find(p => p.id === id);
+    this.markLocalMutation('processos_administrativos_fiscais', id);
+    this.markPendingDelete('processos_administrativos_fiscais', id);
+    this.lastSeenRemoteUpdatedAt.delete(`processos_administrativos_fiscais:${id}`);
+
     this.pafs = this.pafs.filter(p => p.id !== id);
     safeSetLocalStorage(STORAGE_KEYS.PAFS, this.pafs);
+
+    // Remove eventual referência em Pautas de Plenária
+    const pautasAtualizadas: PautaPlenariaPAF[] = [];
+    this.pautasPlenariaPaf = this.pautasPlenariaPaf.map(pt => {
+      if (Array.isArray(pt.pafIds) && pt.pafIds.includes(id)) {
+        const nextPt = { ...pt, pafIds: pt.pafIds.filter(pid => pid !== id) };
+        pautasAtualizadas.push(nextPt);
+        return nextPt;
+      }
+      return pt;
+    });
+    if (pautasAtualizadas.length > 0) {
+      safeSetLocalStorage(STORAGE_KEYS.PAF_PAUTAS_PLENARIA, this.pautasPlenariaPaf);
+      if (this.isOnline) {
+        pautasAtualizadas.forEach(pt => this.syncSinglePautaPlenariaToSupabase(pt));
+      }
+    }
+
     if (this.isOnline) {
       runBackgroundSupabase(
-        supabase.from('processos_administrativos_fiscais').delete().eq('id', id)
+        (async () => {
+          const { error } = await supabase.from('processos_administrativos_fiscais').delete().eq('id', id);
+          if (!error) {
+            this.broadcastRealtimeChange('processos_administrativos_fiscais', 'DELETE', id);
+          }
+          return { error };
+        })(),
+        'deletePaf'
       );
     }
+
+    let deletedTermo = false;
+    let deletedTermoNumero: string | undefined = targetPaf?.numeroAutoInfracao || targetPaf?.numeroTermo;
+    if (cascadeTermo && targetPaf?.termoId) {
+      const linkedTermo =
+        this.termosFiscalizacao.find(t => t.id === targetPaf.termoId) ||
+        this.offlineQueue.find(t => t.id === targetPaf.termoId);
+      if (linkedTermo) {
+        deletedTermoNumero = linkedTermo.numeroAutoInfracao || linkedTermo.numeroTermo;
+      }
+      const resTermo = this.deleteTermoFiscalizacao(targetPaf.termoId, false);
+      deletedTermo = resTermo.deletedTermo;
+    }
+
     this.notify();
+    return {
+      deletedPaf: Boolean(targetPaf),
+      deletedTermo,
+      deletedTermoNumero
+    };
   }
 
   private generateNextPafNumeroFisc(anoAlvo?: number): {
@@ -8287,17 +9464,21 @@ class StorageService {
     if (!this.isOnline || this.offlineQueue.length === 0) return 0;
     const itemsToSync = [...this.offlineQueue];
     this.offlineQueue = [];
-    
+    safeSetLocalStorage(STORAGE_KEYS.OFFLINE_QUEUE, this.offlineQueue);
+
     itemsToSync.forEach(item => {
       item.sincronizado = true;
       item.status = 'Concluído e Assinado';
       item.statusSincronizacao = 'Sincronizado';
       this.saveTermoFiscalizacao(item);
+      if (item.autoInfracaoGerado) {
+        const linkedPaf = this.pafs.find(p => p.termoId === item.id);
+        if (linkedPaf) {
+          this.syncSinglePafToSupabase(linkedPaf);
+        }
+      }
     });
 
-    try {
-      localStorage.setItem(STORAGE_KEYS.OFFLINE_QUEUE, JSON.stringify(this.offlineQueue));
-    } catch (e) {}
     this.notify();
     return itemsToSync.length;
   }
@@ -8424,6 +9605,7 @@ class StorageService {
         return false;
       }
 
+      this.broadcastRealtimeChange('protocolos_processos', 'UPDATE', prot.id);
       return true;
     } catch (err: any) {
       console.error('[Supabase - Protocolo] exceção:', err);
@@ -8433,6 +9615,7 @@ class StorageService {
   }
 
   public saveProtocolo(prot: any) {
+    this.markLocalMutation('protocolos_processos', prot.id);
     const idx = this.protocolos.findIndex(p => p.id === prot.id);
     if (idx >= 0) {
       this.protocolos[idx] = prot;
@@ -8447,6 +9630,7 @@ class StorageService {
   }
 
   public async saveProtocoloAsync(prot: any): Promise<boolean> {
+    this.markLocalMutation('protocolos_processos', prot.id);
     const idx = this.protocolos.findIndex(p => p.id === prot.id);
     if (idx >= 0) {
       this.protocolos[idx] = prot;
@@ -8460,11 +9644,18 @@ class StorageService {
   }
 
   public deleteProtocolo(id: string) {
+    this.markLocalMutation('protocolos_processos', id);
+    this.markPendingDelete('protocolos_processos', id);
+    this.lastSeenRemoteUpdatedAt.delete(`protocolos_processos:${id}`);
     this.protocolos = this.protocolos.filter(p => p.id !== id);
     safeSetLocalStorage(STORAGE_KEYS.PROTOCOLOS, this.protocolos);
     if (this.isOnline) {
       runBackgroundSupabase(
-        supabase.from('protocolos_processos').delete().eq('id', id),
+        (async () => {
+          const { error } = await supabase.from('protocolos_processos').delete().eq('id', id);
+          if (!error) this.broadcastRealtimeChange('protocolos_processos', 'DELETE', id);
+          return { error };
+        })(),
         'deleteProtocolo'
       );
     }
@@ -8548,6 +9739,7 @@ class StorageService {
         this.addSyncError('Formulários Dinâmicos', form.titulo, error.message);
         return false;
       }
+      this.broadcastRealtimeChange('formularios_dinamicos', 'UPDATE', form.id);
       return true;
     } catch (err: any) {
       console.error('[Supabase - Formulários] exceção:', err);
@@ -8557,6 +9749,7 @@ class StorageService {
   }
 
   public saveFormulario(form: FormularioDinamico) {
+    this.markLocalMutation('formularios_dinamicos', form.id);
     const idx = this.formularios.findIndex(f => f.id === form.id);
     if (idx >= 0) {
       this.formularios[idx] = form;
@@ -8571,11 +9764,17 @@ class StorageService {
   }
 
   public deleteFormulario(id: string) {
+    this.markLocalMutation('formularios_dinamicos', id);
+    this.markPendingDelete('formularios_dinamicos', id);
     this.formularios = this.formularios.filter(f => f.id !== id);
     safeSetLocalStorage(STORAGE_KEYS.FORMULARIOS, this.formularios);
     if (this.isOnline) {
       runBackgroundSupabase(
-        supabase.from('formularios_dinamicos').delete().eq('id', id),
+        (async () => {
+          const { error } = await supabase.from('formularios_dinamicos').delete().eq('id', id);
+          if (!error) this.broadcastRealtimeChange('formularios_dinamicos', 'DELETE', id);
+          return { error };
+        })(),
         'deleteFormulario'
       );
     }
@@ -8635,6 +9834,7 @@ class StorageService {
         return false;
       }
 
+      this.broadcastRealtimeChange('respostas_formularios', 'UPDATE', resposta.id);
       return true;
     } catch (err: any) {
       console.error('[Supabase - Respostas Formulários] exceção:', err);
@@ -8782,7 +9982,7 @@ class StorageService {
   }> {
     if (this.isOnline && this.isSupabaseConnected) {
       try {
-        await this.fetchDataFromSupabase();
+        await this.refreshPafsAndTermosFromSupabase();
       } catch (e) {}
     }
 
@@ -8798,10 +9998,12 @@ class StorageService {
       resposta.protocoloGerado = await this.generateUniqueProtocoloNumeroAsync(origem);
     }
 
+    this.markLocalMutation('respostas_formularios', resposta.id);
     this.respostasForms.unshift(resposta);
     safeSetLocalStorage(STORAGE_KEYS.RESPOSTAS_FORMS, this.respostasForms);
 
     const novoProt = this.buildProtocoloFromFormResponse(resposta);
+    this.markLocalMutation('protocolos_processos', novoProt.id);
     const pafVinculado = this.vincularDefesaFormularioAoPaf(resposta, novoProt);
     if (pafVinculado) {
       novoProt.historico.push({
@@ -11260,23 +12462,27 @@ class StorageService {
     if (!this.isOnline) return Promise.resolve();
     return Promise.resolve(
       runBackgroundSupabase(
-        supabase.from('conselheiros_diretoria').upsert({
-          id: mandato.id,
-          profissional_id: mandato.profissionalId,
-          profissional_nome: mandato.profissionalNome,
-          profissional_cpf: mandato.profissionalCpf,
-          profissional_inscricao: mandato.profissionalInscricao,
-          profissional_email: mandato.profissionalEmail || null,
-          tipo_mandato: mandato.tipoMandato,
-          cargo_diretoria: mandato.cargoDiretoria || null,
-          natureza_mandato: mandato.naturezaMandato,
-          data_inicio: mandato.dataInicio,
-          data_fim: mandato.dataFim,
-          ativo: Boolean(mandato.ativo),
-          acesso_portal_conselheiro: Boolean(mandato.acessoPortalConselheiro),
-          acesso_portal_diretoria: Boolean(mandato.acessoPortalDiretoria),
-          observacoes: mandato.observacoes || null
-        }, { onConflict: 'id' }),
+        (async () => {
+          const { error } = await supabase.from('conselheiros_diretoria').upsert({
+            id: mandato.id,
+            profissional_id: mandato.profissionalId,
+            profissional_nome: mandato.profissionalNome,
+            profissional_cpf: mandato.profissionalCpf,
+            profissional_inscricao: mandato.profissionalInscricao,
+            profissional_email: mandato.profissionalEmail || null,
+            tipo_mandato: mandato.tipoMandato,
+            cargo_diretoria: mandato.cargoDiretoria || null,
+            natureza_mandato: mandato.naturezaMandato,
+            data_inicio: mandato.dataInicio,
+            data_fim: mandato.dataFim,
+            ativo: Boolean(mandato.ativo),
+            acesso_portal_conselheiro: Boolean(mandato.acessoPortalConselheiro),
+            acesso_portal_diretoria: Boolean(mandato.acessoPortalDiretoria),
+            observacoes: mandato.observacoes || null
+          }, { onConflict: 'id' });
+          if (!error) this.broadcastRealtimeChange('conselheiros_diretoria', 'UPDATE', mandato.id);
+          return { error };
+        })(),
         'conselheiros_diretoria'
       )
     );
@@ -11291,6 +12497,7 @@ class StorageService {
       createdAt: mandato.createdAt || nowIso,
       updatedAt: nowIso
     };
+    this.markLocalMutation('conselheiros_diretoria', normalized.id);
     const idx = this.mandatosConselheiroDiretoria.findIndex(m => m.id === normalized.id);
     if (idx >= 0) {
       this.mandatosConselheiroDiretoria[idx] = normalized;
@@ -11306,10 +12513,19 @@ class StorageService {
   }
 
   public deleteMandatoConselheiroDiretoria(id: string): void {
+    this.markLocalMutation('conselheiros_diretoria', id);
+    this.markPendingDelete('conselheiros_diretoria', id);
     this.mandatosConselheiroDiretoria = this.mandatosConselheiroDiretoria.filter(m => m.id !== id);
     safeSetLocalStorage(STORAGE_KEYS.CONSELHEIROS_DIRETORIA, this.mandatosConselheiroDiretoria);
     if (this.isOnline) {
-      runBackgroundSupabase(supabase.from('conselheiros_diretoria').delete().eq('id', id), 'deleteConselheiroDiretoria');
+      runBackgroundSupabase(
+        (async () => {
+          const { error } = await supabase.from('conselheiros_diretoria').delete().eq('id', id);
+          if (!error) this.broadcastRealtimeChange('conselheiros_diretoria', 'DELETE', id);
+          return { error };
+        })(),
+        'deleteConselheiroDiretoria'
+      );
     }
     this.notify();
   }
@@ -11324,19 +12540,23 @@ class StorageService {
     if (!this.isOnline) return Promise.resolve();
     return Promise.resolve(
       runBackgroundSupabase(
-        supabase.from('paf_pautas_plenaria').upsert({
-          id: pauta.id,
-          numero_reuniao: pauta.numeroReuniao,
-          tipo_reuniao: pauta.tipoReuniao,
-          data_sessao: pauta.dataSessao,
-          hora_inicio: pauta.horaInicio || null,
-          local_sessao: pauta.localSessao || null,
-          presidente_sessao: pauta.presidenteSessao || null,
-          secretario_sessao: pauta.secretarioSessao || null,
-          status: pauta.status,
-          paf_ids: pauta.pafIds || [],
-          observacoes: pauta.observacoes || null
-        }, { onConflict: 'id' }),
+        (async () => {
+          const { error } = await supabase.from('paf_pautas_plenaria').upsert({
+            id: pauta.id,
+            numero_reuniao: pauta.numeroReuniao,
+            tipo_reuniao: pauta.tipoReuniao,
+            data_sessao: pauta.dataSessao,
+            hora_inicio: pauta.horaInicio || null,
+            local_sessao: pauta.localSessao || null,
+            presidente_sessao: pauta.presidenteSessao || null,
+            secretario_sessao: pauta.secretarioSessao || null,
+            status: pauta.status,
+            paf_ids: pauta.pafIds || [],
+            observacoes: pauta.observacoes || null
+          }, { onConflict: 'id' });
+          if (!error) this.broadcastRealtimeChange('paf_pautas_plenaria', 'UPDATE', pauta.id);
+          return { error };
+        })(),
         'paf_pautas_plenaria'
       )
     );
@@ -11351,6 +12571,7 @@ class StorageService {
       createdAt: pauta.createdAt || nowIso,
       updatedAt: nowIso
     };
+    this.markLocalMutation('paf_pautas_plenaria', normalized.id);
     const idx = this.pautasPlenariaPaf.findIndex(p => p.id === normalized.id);
     if (idx >= 0) {
       this.pautasPlenariaPaf[idx] = normalized;
@@ -11366,10 +12587,20 @@ class StorageService {
   }
 
   public deletePautaPlenariaPaf(id: string): void {
+    this.markLocalMutation('paf_pautas_plenaria', id);
+    this.markPendingDelete('paf_pautas_plenaria', id);
+    this.lastSeenRemoteUpdatedAt.delete(`paf_pautas_plenaria:${id}`);
     this.pautasPlenariaPaf = this.pautasPlenariaPaf.filter(p => p.id !== id);
     safeSetLocalStorage(STORAGE_KEYS.PAF_PAUTAS_PLENARIA, this.pautasPlenariaPaf);
     if (this.isOnline) {
-      runBackgroundSupabase(supabase.from('paf_pautas_plenaria').delete().eq('id', id), 'deletePautaPlenaria');
+      runBackgroundSupabase(
+        (async () => {
+          const { error } = await supabase.from('paf_pautas_plenaria').delete().eq('id', id);
+          if (!error) this.broadcastRealtimeChange('paf_pautas_plenaria', 'DELETE', id);
+          return { error };
+        })(),
+        'deletePautaPlenaria'
+      );
     }
     this.notify();
   }

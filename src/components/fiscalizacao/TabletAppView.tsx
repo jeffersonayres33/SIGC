@@ -4027,55 +4027,79 @@ export const TabletAppView: React.FC<TabletAppViewProps> = ({
       />
 
       {/* Modal de Confirmação de Exclusão do Último Termo */}
-      {termoParaExcluirHistorico && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150"
-          onClick={() => setTermoParaExcluirHistorico(null)}
-        >
+      {termoParaExcluirHistorico && (() => {
+        const linkedPaf = storageService.getPafByTermoId(termoParaExcluirHistorico.id);
+        const isAutoInfracao = Boolean(
+          termoParaExcluirHistorico.autoInfracaoGerado ||
+          termoParaExcluirHistorico.numeroAutoInfracao ||
+          linkedPaf
+        );
+        return (
           <div
-            className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-slate-200 overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150"
+            onClick={() => setTermoParaExcluirHistorico(null)}
           >
-            <div className="p-5 space-y-3 text-xs">
-              <div className="w-11 h-11 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center">
-                <Trash2 className="w-5 h-5" />
+            <div
+              className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-slate-200 overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="p-5 space-y-3 text-xs">
+                <div className="w-11 h-11 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <h3 className="text-base font-black text-slate-900">
+                  {isAutoInfracao ? 'Confirmar Exclusão do Auto de Infração e PAF' : 'Confirmar Exclusão do Termo'}
+                </h3>
+                <p className="text-slate-600 leading-relaxed">
+                  Tem certeza que deseja excluir o Termo nº <strong className="font-mono text-slate-900">{termoParaExcluirHistorico.numeroTermo}</strong>
+                  {termoParaExcluirHistorico.numeroAutoInfracao ? (
+                    <> / Auto de Infração nº <strong className="font-mono text-slate-900">{termoParaExcluirHistorico.numeroAutoInfracao}</strong></>
+                  ) : null} ({termoParaExcluirHistorico.empresaNome})? Esta ação não poderá ser desfeita.
+                </p>
+                {isAutoInfracao && (
+                  <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-900 flex items-start space-x-2.5">
+                    <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    <div className="leading-relaxed">
+                      <span className="font-black block uppercase text-[11px] text-rose-800">
+                        Atenção: Exclusão Conjunta de PAF
+                      </span>
+                      Ao excluir este Auto de Infração, o <strong>Processo Administrativo Fiscal (PAF{linkedPaf ? ` nº ${linkedPaf.numeroProcessoFisc}` : ''})</strong> vinculado também será excluído permanentemente do sistema.
+                    </div>
+                  </div>
+                )}
               </div>
-              <h3 className="text-base font-black text-slate-900">
-                Confirmar Exclusão do Termo
-              </h3>
-              <p className="text-slate-600 leading-relaxed">
-                Tem certeza que deseja excluir o Termo nº <strong className="font-mono text-slate-900">{termoParaExcluirHistorico.numeroTermo}</strong> ({termoParaExcluirHistorico.empresaNome})? Esta ação não poderá ser desfeita.
-              </p>
-            </div>
-            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end space-x-2 text-xs">
-              <button
-                type="button"
-                onClick={() => setTermoParaExcluirHistorico(null)}
-                className="px-4 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-xl font-bold cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  storageService.deleteTermoFiscalizacao(termoParaExcluirHistorico.id);
-                  if (selectedTermoParaVisualizar?.id === termoParaExcluirHistorico.id) {
-                    setSelectedTermoParaVisualizar(null);
-                  }
-                  toastService.success(
-                    'Termo Excluído',
-                    `Termo ${termoParaExcluirHistorico.numeroTermo} excluído com sucesso.`
-                  );
-                  setTermoParaExcluirHistorico(null);
-                }}
-                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-bold cursor-pointer"
-              >
-                Confirmar Exclusão
-              </button>
+              <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end space-x-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setTermoParaExcluirHistorico(null)}
+                  className="px-4 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-xl font-bold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const res = storageService.deleteTermoFiscalizacao(termoParaExcluirHistorico.id);
+                    if (selectedTermoParaVisualizar?.id === termoParaExcluirHistorico.id) {
+                      setSelectedTermoParaVisualizar(null);
+                    }
+                    toastService.success(
+                      res.deletedPafsCount > 0 ? 'Auto de Infração e PAF Excluídos' : 'Termo Excluído',
+                      res.deletedPafsCount > 0
+                        ? `Termo ${termoParaExcluirHistorico.numeroTermo} e PAF (${res.deletedPafNumbers.join(', ')}) excluídos com sucesso.`
+                        : `Termo ${termoParaExcluirHistorico.numeroTermo} excluído com sucesso.`
+                    );
+                    setTermoParaExcluirHistorico(null);
+                  }}
+                  className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-bold cursor-pointer"
+                >
+                  {isAutoInfracao ? 'Excluir Auto e PAF' : 'Confirmar Exclusão'}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Modal de Download em PDF e Envio por E-mail */}
       <ModalEnviarTermoEmail

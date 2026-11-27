@@ -628,6 +628,44 @@ BEGIN
         EXECUTE format('CREATE POLICY "Public access %I" ON public.%I FOR ALL USING (true) WITH CHECK (true);', tbl, tbl);
         EXECUTE format('DROP TRIGGER IF EXISTS trg_update_%I ON public.%I;', tbl, tbl);
         EXECUTE format('CREATE TRIGGER trg_update_%I BEFORE UPDATE ON public.%I FOR EACH ROW EXECUTE FUNCTION public.handle_updated_at();', tbl, tbl);
+        BEGIN
+            EXECUTE format('ALTER TABLE public.%I REPLICA IDENTITY FULL;', tbl);
+        EXCEPTION WHEN OTHERS THEN
+            NULL;
+        END;
+        BEGIN
+            EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I;', tbl);
+        EXCEPTION WHEN duplicate_object OR invalid_parameter_value THEN
+            -- Já adicionado ou publication não existe
+        WHEN OTHERS THEN
+            NULL;
+        END;
+    END LOOP;
+END $$;
+
+DO $$
+DECLARE
+    tbl text;
+    extra_tables text[] := ARRAY[
+        'termos_fiscalizacao', 'protocolos_processos', 'formularios_dinamicos',
+        'respostas_formularios', 'empresas', 'profissionais'
+    ];
+BEGIN
+    FOREACH tbl IN ARRAY extra_tables LOOP
+        IF to_regclass(format('public.%I', tbl)) IS NOT NULL THEN
+            BEGIN
+                EXECUTE format('ALTER TABLE public.%I REPLICA IDENTITY FULL;', tbl);
+            EXCEPTION WHEN OTHERS THEN
+                NULL;
+            END;
+            BEGIN
+                EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I;', tbl);
+            EXCEPTION WHEN duplicate_object OR invalid_parameter_value THEN
+                NULL;
+            WHEN OTHERS THEN
+                NULL;
+            END;
+        END IF;
     END LOOP;
 END $$;
 

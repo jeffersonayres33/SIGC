@@ -1155,4 +1155,41 @@ BEGIN
     END LOOP;
 END $$;
 
+-- SUPABASE REALTIME PUBLICATION & REPLICA IDENTITY (AUTO-SYNC NOTIFICATIONS & MOVEMENTS)
+DO $$
+DECLARE
+    tbl text;
+    tables text[] := ARRAY[
+        'council_config', 'cadastros_basicos', 'regras_assistencia',
+        'profissionais', 'empresas', 'lancamentos_financeiros',
+        'processos_cobranca', 'termos_fiscalizacao', 'processos_administrativos_fiscais',
+        'conselheiros_diretoria', 'paf_pautas_plenaria', 'paf_diligencia_relator',
+        'paf_modelo_a_ad_referendum', 'paf_modelo_b_ficha_instrucao', 'paf_modelo_c_despacho_diretoria',
+        'paf_modelo_d_folha_voto', 'paf_modelo_e_certidao_plenaria', 'paf_modelo_f_certidao_recurso',
+        'paf_modelo_g_despacho_cobranca_divida',
+        'protocolos_processos', 'formularios_dinamicos', 'respostas_formularios',
+        'historico_vinculos_profissionais', 'historico_auditoria', 'funcionarios',
+        'perfis_permissoes_usuario', 'website_config', 'website_noticias',
+        'website_banners', 'transparencia_documentos'
+    ];
+BEGIN
+    FOREACH tbl IN ARRAY tables
+    LOOP
+        IF to_regclass(format('public.%I', tbl)) IS NOT NULL THEN
+            BEGIN
+                EXECUTE format('ALTER TABLE public.%I REPLICA IDENTITY FULL;', tbl);
+            EXCEPTION WHEN OTHERS THEN
+                NULL;
+            END;
+            BEGIN
+                EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I;', tbl);
+            EXCEPTION WHEN duplicate_object OR invalid_parameter_value THEN
+                -- Já adicionado ou publication não existe
+            WHEN OTHERS THEN
+                NULL;
+            END;
+        END IF;
+    END LOOP;
+END $$;
+
 NOTIFY pgrst, 'reload schema';`;

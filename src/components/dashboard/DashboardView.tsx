@@ -34,7 +34,7 @@ import { storageService } from '../../services/storageService';
 import { MainSection } from '../Sidebar';
 
 interface DashboardViewProps {
-  onNavigate: (section: MainSection) => void;
+  onNavigate: (section: MainSection, subTab?: string) => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
@@ -102,8 +102,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
 
           <div className="flex flex-wrap items-center gap-2.5">
             <button
-              onClick={() => onNavigate('fiscalizacao')}
-              className="flex items-center space-x-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm shadow-emerald-600/20 transition-all"
+              onClick={() => onNavigate('fiscalizacao', 'eletronica')}
+              className="flex items-center space-x-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm shadow-emerald-600/20 transition-all cursor-pointer"
             >
               <Compass className="w-4 h-4" />
               <span>Modo Fiscal GPS</span>
@@ -189,7 +189,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
 
         {/* Card 4: Fiscalizações & Vistorias */}
         <div 
-          onClick={() => onNavigate('fiscalizacao')}
+          onClick={() => onNavigate('fiscalizacao', 'eletronica')}
           className="bg-white border border-slate-200 rounded-2xl p-5 hover:border-emerald-300 hover:shadow-md cursor-pointer transition-all group shadow-xs"
         >
           <div className="flex items-center justify-between">

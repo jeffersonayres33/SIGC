@@ -304,7 +304,14 @@ export default function App() {
             ) : (
               <>
                 {activeSection === 'dashboard' && (
-                  <DashboardView onNavigate={(sec) => setActiveSection(sec)} />
+                  <DashboardView
+                    onNavigate={(sec, subTab) => {
+                      setActiveSection(sec);
+                      if (sec === 'fiscalizacao') {
+                        setFiscalizacaoSubTab((subTab as FiscalizacaoSubTab) || 'eletronica');
+                      }
+                    }}
+                  />
                 )}
 
                 {activeSection === 'profissionais' && (

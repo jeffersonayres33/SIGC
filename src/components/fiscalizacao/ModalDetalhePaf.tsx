@@ -2424,8 +2424,14 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
       toastService.error('Permissão Negada', 'Apenas a Administração Geral pode excluir um PAF.');
       return;
     }
-    storageService.deletePaf(paf.id);
-    toastService.success('PAF Excluído', `O processo ${paf.numeroProcessoFisc} foi removido.`);
+    const res = storageService.deletePaf(paf.id);
+    toastService.success(
+      res.deletedTermo ? 'PAF e Auto de Infração Excluídos' : 'PAF Excluído',
+      res.deletedTermo
+        ? `O processo ${paf.numeroProcessoFisc} e o Auto de Infração/Termo ${res.deletedTermoNumero || paf.numeroAutoInfracao || ''} foram removidos.`
+        : `O processo ${paf.numeroProcessoFisc} foi removido.`
+    );
+    setConfirmDelete(false);
     onDeleted?.();
     onClose();
   };
@@ -2593,34 +2599,14 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
               <span>Imprimir Dossiê ({paf.pecasProcessuais?.length || 0} fls)</span>
             </button>
             {userAccess.canDeletePaf && (
-              !confirmDelete ? (
-                <button
-                  type="button"
-                  onClick={() => setConfirmDelete(true)}
-                  className="p-1.5 sm:p-2 rounded-lg bg-white/10 hover:bg-rose-600 text-slate-200 hover:text-white transition-colors cursor-pointer"
-                  title="Excluir PAF"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              ) : (
-                <div className="flex items-center gap-1 bg-rose-900/90 px-2 py-1 rounded-lg border border-rose-400">
-                  <span className="text-[11px] font-bold text-white">Confirmar?</span>
-                  <button
-                    type="button"
-                    onClick={handleDelete}
-                    className="px-2 py-0.5 bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold rounded cursor-pointer"
-                  >
-                    Sim
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDelete(false)}
-                    className="px-2 py-0.5 bg-slate-700 hover:bg-slate-600 text-white text-[11px] rounded cursor-pointer"
-                  >
-                    Não
-                  </button>
-                </div>
-              )
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(true)}
+                className="p-1.5 sm:p-2 rounded-lg bg-white/10 hover:bg-rose-600 text-slate-200 hover:text-white transition-colors cursor-pointer"
+                title="Excluir PAF e Auto de Infração vinculado"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
             )}
             <button
               type="button"
@@ -5338,6 +5324,62 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Modal de Confirmação de Exclusão Conjunta (PAF + Auto de Infração) */}
+      {confirmDelete && (() => {
+        const linkedTermo = paf.termoId
+          ? storageService.getTermosFiscalizacao().find(t => t.id === paf.termoId)
+          : undefined;
+        const aiDisplay = paf.numeroAutoInfracao || linkedTermo?.numeroAutoInfracao || paf.numeroTermo || linkedTermo?.numeroTermo;
+        return (
+          <div
+            className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs animate-in fade-in duration-150"
+            onClick={() => setConfirmDelete(false)}
+          >
+            <div
+              className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-slate-200 overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="p-5 space-y-3 text-xs">
+                <div className="w-11 h-11 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <h3 className="text-base font-black text-slate-900">
+                  Confirmar Exclusão do PAF e Auto de Infração
+                </h3>
+                <p className="text-slate-600 leading-relaxed">
+                  Tem certeza que deseja excluir o PAF nº <strong className="font-mono text-slate-900">{paf.numeroProcessoFisc}</strong> ({paf.empresaRazaoSocial})? Esta ação não poderá ser desfeita.
+                </p>
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-900 flex items-start space-x-2.5">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <div className="leading-relaxed">
+                    <span className="font-black block uppercase text-[11px] text-rose-800">
+                      Atenção: Exclusão Conjunta de Auto de Infração
+                    </span>
+                    Ao excluir este PAF, o <strong>Auto de Infração / Termo de Fiscalização{aiDisplay ? ` (${aiDisplay})` : ''}</strong> vinculado também será excluído permanentemente da Fiscalização Eletrônica e da seção Termos de Inspeção/Visita.
+                  </div>
+                </div>
+              </div>
+              <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end space-x-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(false)}
+                  className="px-4 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-xl font-bold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDelete}
+                  className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-bold cursor-pointer"
+                >
+                  Excluir PAF e Auto de Infração
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

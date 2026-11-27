@@ -1830,7 +1830,7 @@ BEGIN
     END IF;
 END $$;
 
--- 17. SUPABASE REALTIME PUBLICATION (AUTO-SYNC NOTIFICATIONS & MOVEMENTS)
+-- 17. SUPABASE REALTIME PUBLICATION & REPLICA IDENTITY (AUTO-SYNC NOTIFICATIONS & MOVEMENTS)
 DO $$
 DECLARE
     tbl text;
@@ -1848,15 +1848,22 @@ DECLARE
         'website_banners', 'transparencia_documentos'
     ];
 BEGIN
-    FOR tbl IN ARRAY tables
+    FOREACH tbl IN ARRAY tables
     LOOP
-        BEGIN
-            EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I;', tbl);
-        EXCEPTION WHEN duplicate_object OR invalid_parameter_value THEN
-            -- Já adicionado ou publication não existe
-        WHEN OTHERS THEN
-            NULL;
-        END;
+        IF to_regclass(format('public.%I', tbl)) IS NOT NULL THEN
+            BEGIN
+                EXECUTE format('ALTER TABLE public.%I REPLICA IDENTITY FULL;', tbl);
+            EXCEPTION WHEN OTHERS THEN
+                NULL;
+            END;
+            BEGIN
+                EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I;', tbl);
+            EXCEPTION WHEN duplicate_object OR invalid_parameter_value THEN
+                -- Já adicionado ou publication não existe
+            WHEN OTHERS THEN
+                NULL;
+            END;
+        END IF;
     END LOOP;
 END $$;
 

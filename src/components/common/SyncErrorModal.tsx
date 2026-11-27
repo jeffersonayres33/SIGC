@@ -847,6 +847,18 @@ BEGIN
             EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY;', tbl);
             EXECUTE format('DROP POLICY IF EXISTS "Public access %I" ON public.%I;', tbl, tbl);
             EXECUTE format('CREATE POLICY "Public access %I" ON public.%I FOR ALL USING (true) WITH CHECK (true);', tbl, tbl);
+            BEGIN
+                EXECUTE format('ALTER TABLE public.%I REPLICA IDENTITY FULL;', tbl);
+            EXCEPTION WHEN OTHERS THEN
+                NULL;
+            END;
+            BEGIN
+                EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I;', tbl);
+            EXCEPTION WHEN duplicate_object OR invalid_parameter_value THEN
+                -- Já adicionado ou publication não existe
+            WHEN OTHERS THEN
+                NULL;
+            END;
         END IF;
     END LOOP;
 END $$;
