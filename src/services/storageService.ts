@@ -8780,6 +8780,12 @@ class StorageService {
     pafVinculado?: ProcessoAdministrativoFiscal | null;
     error?: string;
   }> {
+    if (this.isOnline && this.isSupabaseConnected) {
+      try {
+        await this.fetchDataFromSupabase();
+      } catch (e) {}
+    }
+
     if (!resposta.id) {
       resposta.id = `resp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     }
