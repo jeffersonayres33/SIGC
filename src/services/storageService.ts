@@ -1355,6 +1355,38 @@ class StorageService {
   private lastSupabaseStatus: SupabaseHealthCheck | null = null;
   private listeners: Set<() => void> = new Set();
   private syncErrors: { id: string; target: string; recordName: string; fieldName?: string; errorMessage: string; timestamp: string }[] = [];
+  private realtimeChannel: any = null;
+  private fetchDebounceTimer: any = null;
+
+  private debouncedFetchFromSupabase() {
+    if (this.fetchDebounceTimer) clearTimeout(this.fetchDebounceTimer);
+    this.fetchDebounceTimer = setTimeout(() => {
+      if (this.isOnline && this.isSupabaseConnected) {
+        this.fetchDataFromSupabase();
+      }
+    }, 400);
+  }
+
+  private setupRealtimeSubscription() {
+    if (this.realtimeChannel) {
+      try {
+        supabase.removeChannel(this.realtimeChannel);
+      } catch (e) {}
+      this.realtimeChannel = null;
+    }
+    try {
+      this.realtimeChannel = supabase.channel('siscon-global-realtime')
+        .on('postgres_changes', { event: '*', schema: 'public' }, (payload: any) => {
+          if (payload?.table === 'termos_fiscalizacao') {
+            return; // Exclui fiscalizações eletrônicas da sincronização automática em tempo real
+          }
+          this.debouncedFetchFromSupabase();
+        })
+        .subscribe();
+    } catch (e) {
+      console.warn('Aviso ao iniciar Supabase Realtime channel:', e);
+    }
+  }
 
   public getSyncErrors() {
     return this.syncErrors;
@@ -1957,6 +1989,7 @@ class StorageService {
     this.isSupabaseConnected = status.connected;
     if (status.connected && !status.error) {
       this.fetchDataFromSupabase();
+      this.setupRealtimeSubscription();
     }
     this.notify();
     return status;
