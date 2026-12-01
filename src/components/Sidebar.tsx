@@ -1105,7 +1105,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           type="button"
                           onClick={() => toggleGroup('configuracaoMenu')}
                           className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                            activeSection === 'configuracoes' && (activeSubTab === 'geral' || activeSubTab === 'fiscalizacao' || activeSubTab === 'protocolo' || !activeSubTab)
+                            activeSection === 'configuracoes' &&
+                            (activeSubTab === 'geral' ||
+                              activeSubTab === 'fiscalizacao' ||
+                              activeSubTab === 'protocolo' ||
+                              activeSubTab === 'inscrito' ||
+                              activeSubTab === 'inscrito_pf' ||
+                              activeSubTab === 'inscrito_pj' ||
+                              activeSubTab === 'inscrito_conselheiros_diretores' ||
+                              !activeSubTab)
                               ? 'bg-blue-50/80 text-blue-800'
                               : 'text-slate-700 hover:bg-slate-100'
                           }`}
@@ -1165,27 +1173,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               <span>Protocolo</span>
                             </button>
 
-                            {/* Submenu 4: PAF (Permissões de Acesso & Parâmetros) */}
-                            <button
-                              type="button"
-                              onClick={() => handleSelect('configuracoes', 'paf_permissoes')}
-                              className={`w-full flex items-center space-x-2 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                                activeSection === 'configuracoes' && activeSubTab === 'paf_permissoes'
-                                  ? 'bg-blue-600 text-white font-bold shadow-xs'
-                                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                              }`}
-                            >
-                              <Scale className="w-3 h-3 text-indigo-500" />
-                              <span>PAF (Permissões)</span>
-                            </button>
-
-                            {/* Submenu 3: Inscrito (com subdivisões Pessoa Física e Pessoa Jurídica) */}
+                            {/* Submenu 4: Inscrito (PF, PJ e Conselheiros e Diretores) */}
                             <div className="space-y-0.5 pt-0.5">
                               <button
                                 type="button"
                                 onClick={() => toggleGroup('inscritoMenu')}
                                 className={`w-full flex items-center justify-between px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                                  activeSection === 'configuracoes' && (activeSubTab === 'inscrito' || activeSubTab === 'inscrito_pf' || activeSubTab === 'inscrito_pj')
+                                  activeSection === 'configuracoes' &&
+                                  (activeSubTab === 'inscrito' ||
+                                    activeSubTab === 'inscrito_pf' ||
+                                    activeSubTab === 'inscrito_pj' ||
+                                    activeSubTab === 'inscrito_conselheiros_diretores')
                                     ? 'bg-indigo-50 text-indigo-900 font-bold'
                                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                                 }`}
@@ -1213,7 +1211,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                     }`}
                                   >
                                     <User className="w-2.5 h-2.5" />
-                                    <span>Pessoa Física</span>
+                                    <span>Pessoa Física (PF)</span>
                                   </button>
                                   <button
                                     type="button"
@@ -1225,7 +1223,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                     }`}
                                   >
                                     <Building2 className="w-2.5 h-2.5" />
-                                    <span>Pessoa Jurídica</span>
+                                    <span>Pessoa Jurídica (PJ)</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSelect('configuracoes', 'inscrito_conselheiros_diretores')}
+                                    className={`w-full flex items-center space-x-1.5 px-2 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer ${
+                                      activeSection === 'configuracoes' && activeSubTab === 'inscrito_conselheiros_diretores'
+                                        ? 'bg-indigo-600 text-white font-bold shadow-2xs'
+                                        : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'
+                                    }`}
+                                  >
+                                    <Landmark className="w-2.5 h-2.5" />
+                                    <span>Conselheiros e Diretores</span>
                                   </button>
                                 </div>
                               )}

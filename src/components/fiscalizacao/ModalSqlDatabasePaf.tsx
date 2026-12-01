@@ -30,6 +30,7 @@ ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS paf_valor_multa_2 NUM
 ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS paf_valor_multa_3 NUMERIC(12,2) DEFAULT 2640.00;
 ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS paf_valor_porte_remessa_cff NUMERIC(12,2) DEFAULT 93.80;
 ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS paf_regras_visuais JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS acessos_conselheiros_diretores JSONB DEFAULT '{}'::jsonb;
 
 -- 2. Tabela principal: processos_administrativos_fiscais (Autos Digitais Paginados)
 CREATE TABLE IF NOT EXISTS public.processos_administrativos_fiscais (
@@ -219,6 +220,7 @@ CREATE TABLE IF NOT EXISTS public.conselheiros_diretoria (
     ativo BOOLEAN DEFAULT TRUE,
     acesso_portal_conselheiro BOOLEAN DEFAULT TRUE,
     acesso_portal_diretoria BOOLEAN DEFAULT FALSE,
+    acesso_processo_integral_paf BOOLEAN DEFAULT FALSE,
     observacoes TEXT,
     created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
     updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
@@ -227,6 +229,7 @@ CREATE TABLE IF NOT EXISTS public.conselheiros_diretoria (
 CREATE INDEX IF NOT EXISTS idx_conselheiros_prof ON public.conselheiros_diretoria(profissional_id);
 CREATE INDEX IF NOT EXISTS idx_conselheiros_cpf ON public.conselheiros_diretoria(profissional_cpf);
 CREATE INDEX IF NOT EXISTS idx_conselheiros_tipo ON public.conselheiros_diretoria(tipo_mandato);
+ALTER TABLE public.conselheiros_diretoria ADD COLUMN IF NOT EXISTS acesso_processo_integral_paf BOOLEAN DEFAULT FALSE;
 
 -- 4. Pautas de Julgamento do Plenário
 CREATE TABLE IF NOT EXISTS public.paf_pautas_plenaria (

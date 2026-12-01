@@ -30,7 +30,8 @@ import {
   RotateCcw,
   ShieldCheck,
   QrCode,
-  MessageSquareMore
+  MessageSquareMore,
+  FileStack
 } from 'lucide-react';
 import {
   ProcessoAdministrativoFiscal,
@@ -96,7 +97,9 @@ import {
   printNotificacaoMultaPaf,
   printPecaIndividualPaf
 } from '../../utils/printPafDocumento';
+import { hasPafProcessoIntegralAccess } from '../../utils/permissionUtils';
 import { PafAssinaturaBox } from './PafAssinaturaBox';
+import { ModalProcessoIntegralPaf } from './ModalProcessoIntegralPaf';
 
 const PafQrCodeSvg: React.FC<{ payload: string; size?: number }> = ({ payload, size = 112 }) => {
   const rects = useMemo(() => {
@@ -154,6 +157,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
   const [tick, setTick] = useState(0);
   const [activeTab, setActiveTab] = useState<ModalTab>('tramitacao');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [showProcessoIntegralModal, setShowProcessoIntegralModal] = useState(false);
 
   useEffect(() => {
     return storageService.subscribe(() => setTick(t => t + 1));
@@ -195,6 +199,22 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
       }),
     [currentUser, currentRole, viewerContext, funcionarios, mandatosUsuario]
   );
+
+  const canViewProcessoIntegral = useMemo(
+    () => hasPafProcessoIntegralAccess(currentUser, currentRole, funcionarios, mandatosUsuario),
+    [currentUser, currentRole, funcionarios, mandatosUsuario]
+  );
+
+  const handleOpenProcessoIntegral = () => {
+    if (!canViewProcessoIntegral) {
+      toastService.warning(
+        'Acesso não liberado',
+        'O acesso ao Processo Integral do PAF precisa ser liberado pelo Administrador (Cadastro de Funcionário para servidores ou Configuração > Inscrito > Conselheiros e Diretores).'
+      );
+      return;
+    }
+    setShowProcessoIntegralModal(true);
+  };
 
   const empresa = useMemo(
     () => (paf ? empresas.find(e => e.id === paf.empresaId) : undefined),
@@ -2592,8 +2612,29 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
           <div className="flex flex-wrap items-center gap-2 shrink-0 justify-end">
             <button
               type="button"
+              onClick={handleOpenProcessoIntegral}
+              title={
+                canViewProcessoIntegral
+                  ? 'Abrir Processo Integral (Ficha PJ, Teor do AI, Defesa com Anexos e Decisões)'
+                  : 'Acesso ao Processo Integral requer liberação prévia pelo Administrador'
+              }
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg text-[11px] sm:text-xs font-bold shadow-xs transition-colors whitespace-nowrap cursor-pointer ${
+                canViewProcessoIntegral
+                  ? 'bg-sky-600 hover:bg-sky-500 text-white'
+                  : 'bg-white/10 hover:bg-white/20 text-slate-300 border border-white/15'
+              }`}
+            >
+              {canViewProcessoIntegral ? (
+                <FileStack className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>Processo Integral</span>
+            </button>
+            <button
+              type="button"
               onClick={() => printDossieCompletoPaf(paf, council)}
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-[11px] sm:text-xs font-bold shadow-xs transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-[11px] sm:text-xs font-bold shadow-xs transition-colors whitespace-nowrap cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5 shrink-0" />
               <span>Imprimir Dossiê ({paf.pecasProcessuais?.length || 0} fls)</span>
@@ -3262,13 +3303,27 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                         Processo sem defesa ou com defesa intempestiva. Registre a decisão da Presidência/Diretoria com assinatura digital.
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => printModeloAPaf(paf, council, diretoriaDocs)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-bold cursor-pointer"
-                    >
-                      <Printer className="w-3.5 h-3.5" /> Imprimir Modelo A
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleOpenProcessoIntegral}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer ${
+                          canViewProcessoIntegral
+                            ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                            : 'bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-500'
+                        }`}
+                      >
+                        {canViewProcessoIntegral ? <FileStack className="w-3.5 h-3.5 shrink-0" /> : <Lock className="w-3.5 h-3.5 shrink-0" />}
+                        <span>Consultar Processo Integral</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => printModeloAPaf(paf, council, diretoriaDocs)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-bold whitespace-nowrap cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5" /> Imprimir Modelo A
+                      </button>
+                    </div>
                   </div>
 
                   <fieldset disabled={!lockAdRef.canActNow} className={`space-y-4 ${!lockAdRef.canActNow ? 'opacity-70' : ''}`}>
@@ -3346,13 +3401,27 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
               {paf.faseAtual === 'AGUARDANDO_PARECER_JURIDICO' && (
                 <div className="bg-white rounded-xl border border-purple-200 p-5 space-y-4 shadow-xs">
                   {renderStageAccessBanner('ETAPA_PARECER_JURIDICO', lockJuridico)}
-                  <div className="border-b border-purple-100 pb-3">
-                    <h3 className="font-bold text-sm text-slate-900">
-                      Setor Jurídico — Análise da Defesa Tempestiva e Parecer (ANEXO IV)
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      Defesa registrada (Prot. {paf.defesaProtocoloNumero}). Razões alegadas: <em>"{paf.defesaMotivosFatoDireito || '---'}"</em>
-                    </p>
+                  <div className="border-b border-purple-100 pb-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-bold text-sm text-slate-900">
+                        Setor Jurídico — Análise da Defesa Tempestiva e Parecer (ANEXO IV)
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Defesa registrada (Prot. {paf.defesaProtocoloNumero}). Razões alegadas: <em>"{paf.defesaMotivosFatoDireito || '---'}"</em>
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleOpenProcessoIntegral}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer ${
+                        canViewProcessoIntegral
+                          ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                          : 'bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-500'
+                      }`}
+                    >
+                      {canViewProcessoIntegral ? <FileStack className="w-3.5 h-3.5 shrink-0" /> : <Lock className="w-3.5 h-3.5 shrink-0" />}
+                      <span>Consultar Processo Integral (AI + Defesa + Anexos)</span>
+                    </button>
                   </div>
 
                   <fieldset disabled={!lockJuridico.canActNow} className={`space-y-4 ${!lockJuridico.canActNow ? 'opacity-70' : ''}`}>
@@ -3411,13 +3480,27 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                         Selecione um Conselheiro ativo cadastrado em "Conselheiros e Diretoria".
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => printModeloCPaf(paf, council, diretoriaDocs)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-xs font-bold cursor-pointer"
-                    >
-                      <Printer className="w-3.5 h-3.5" /> Imprimir Modelo C
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleOpenProcessoIntegral}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer ${
+                          canViewProcessoIntegral
+                            ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                            : 'bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-500'
+                        }`}
+                      >
+                        {canViewProcessoIntegral ? <FileStack className="w-3.5 h-3.5 shrink-0" /> : <Lock className="w-3.5 h-3.5 shrink-0" />}
+                        <span>Consultar Processo Integral</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => printModeloCPaf(paf, council, diretoriaDocs)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-xs font-bold whitespace-nowrap cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5" /> Imprimir Modelo C
+                      </button>
+                    </div>
                   </div>
 
                   <fieldset disabled={!lockDirRelator.canActNow} className={`space-y-4 ${!lockDirRelator.canActNow ? 'opacity-70' : ''}`}>
@@ -3529,13 +3612,27 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                           )}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => printModeloDPaf(paf, council)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-900 text-xs font-bold cursor-pointer"
-                      >
-                        <Printer className="w-3.5 h-3.5" /> Imprimir Mod. D
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleOpenProcessoIntegral}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer ${
+                            canViewProcessoIntegral
+                              ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                              : 'bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-500'
+                          }`}
+                        >
+                          {canViewProcessoIntegral ? <FileStack className="w-3.5 h-3.5 shrink-0" /> : <Lock className="w-3.5 h-3.5 shrink-0" />}
+                          <span>Consultar Processo Integral (Ficha PJ + AI + Defesa + Anexos)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => printModeloDPaf(paf, council)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-900 text-xs font-bold whitespace-nowrap cursor-pointer"
+                        >
+                          <Printer className="w-3.5 h-3.5" /> Imprimir Mod. D
+                        </button>
+                      </div>
                     </div>
 
                     {lastAnsweredDiligencia && (
@@ -5380,6 +5477,14 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
           </div>
         );
       })()}
+
+      {showProcessoIntegralModal && (
+        <ModalProcessoIntegralPaf
+          paf={paf}
+          currentRole={currentRole}
+          onClose={() => setShowProcessoIntegralModal(false)}
+        />
+      )}
     </div>
   );
 };

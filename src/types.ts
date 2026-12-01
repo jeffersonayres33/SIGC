@@ -940,6 +940,24 @@ export interface RegraAcessoInscrito {
   };
 }
 
+export interface RegraAcessoConselheirosDiretores {
+  permiteAcessoPortalConselheiro: boolean;
+  permiteAcessoPortalDiretoria: boolean;
+  recursosConselheiro: {
+    processoIntegralPaf: boolean;
+    emitirVotoModeloD: boolean;
+    solicitarDiligencias: boolean;
+    devolverParaAlteracao: boolean;
+  };
+  recursosDiretoria: {
+    processoIntegralPaf: boolean;
+    despacharAdReferendumModeloA: boolean;
+    designarRelatorModeloC: boolean;
+    suspenderDecisaoArt32: boolean;
+    devolverParaAlteracao: boolean;
+  };
+}
+
 export interface Funcionario {
   id: string;
   nome: string;
@@ -1473,6 +1491,7 @@ export interface MandatoConselheiroDiretoria {
   ativo: boolean;
   acessoPortalConselheiro: boolean;
   acessoPortalDiretoria: boolean;
+  acessoProcessoIntegralPaf?: boolean;
   observacoes?: string;
   createdAt?: string;
   updatedAt?: string;

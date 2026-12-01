@@ -15,7 +15,9 @@ import {
   Filter,
   GitBranch,
   Bell,
-  Gavel
+  Gavel,
+  FileStack,
+  Lock
 } from 'lucide-react';
 import { AuthUser, FasePAF, PafRegraVisual, ProcessoAdministrativoFiscal, UserRole } from '../../types';
 import { storageService } from '../../services/storageService';
@@ -31,7 +33,7 @@ import {
   resolveUserPafCompetencias,
   ymdToBr
 } from '../../utils/pafUtils';
-import { hasModulePermission } from '../../utils/permissionUtils';
+import { hasModulePermission, hasPafProcessoIntegralAccess } from '../../utils/permissionUtils';
 import {
   DEFAULT_PAF_REGRAS_VISUAIS,
   PAF_ROW_COLOR_STYLES,
@@ -41,6 +43,7 @@ import {
 import { printDossieCompletoPaf } from '../../utils/printPafDocumento';
 import { openDocumentInPrintTab } from '../../utils/printDocumentInNewTab';
 import { ModalDetalhePaf } from './ModalDetalhePaf';
+import { ModalProcessoIntegralPaf } from './ModalProcessoIntegralPaf';
 import { ModalSqlDatabasePaf } from './ModalSqlDatabasePaf';
 import { PafMotorRegrasVisual } from './PafMotorRegrasVisual';
 import { PafPlenariaPautaView } from './PafPlenariaPautaView';
@@ -70,6 +73,7 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
   const [tick, setTick] = useState(0);
   const [mainViewTab, setMainViewTab] = useState<'processos' | 'plenaria'>('processos');
   const [selectedPaf, setSelectedPaf] = useState<ProcessoAdministrativoFiscal | null>(null);
+  const [selectedIntegralPaf, setSelectedIntegralPaf] = useState<ProcessoAdministrativoFiscal | null>(null);
   const [showSqlModal, setShowSqlModal] = useState(false);
   const [showConfigModal, setShowConfigModal] = useState(false);
   const [configModalTab, setConfigModalTab] = useState<'parametros' | 'motor_regras'>('parametros');
@@ -108,8 +112,20 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
     [effectiveAuthUser, currentRole, funcionarios]
   );
   const canConfigPaf = hasModulePermission(effectiveAuthUser, 'paf_parametros', currentRole);
+  const canViewProcessoIntegral = hasPafProcessoIntegralAccess(effectiveAuthUser, currentRole, funcionarios);
   const canSyncAutos =
     userPafAccess.isFullAdminOverride || userPafAccess.competencias.includes('FISCALIZACAO');
+
+  const handleOpenProcessoIntegral = (paf: ProcessoAdministrativoFiscal) => {
+    if (!canViewProcessoIntegral) {
+      toastService.warning(
+        'Acesso não liberado',
+        'O acesso ao Processo Integral do PAF exige liberação prévia pelo Administrador em Cadastro de Funcionário > Login, Senha & Módulos da Plataforma.'
+      );
+      return;
+    }
+    setSelectedIntegralPaf(paf);
+  };
 
   const evaluationsByPafId = useMemo(() => {
     const map = new Map<string, PafRuleEvaluationResult>();
@@ -122,6 +138,10 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
   const activeSelectedPaf = useMemo(
     () => (selectedPaf ? allPafs.find(p => p.id === selectedPaf.id) || selectedPaf : null),
     [selectedPaf, allPafs]
+  );
+  const activeSelectedIntegralPaf = useMemo(
+    () => (selectedIntegralPaf ? allPafs.find(p => p.id === selectedIntegralPaf.id) || selectedIntegralPaf : null),
+    [selectedIntegralPaf, allPafs]
   );
 
   // Auto-open if initialPafId provided
@@ -546,7 +566,7 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
                 setShowConfigModal(true);
               }}
               className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold border border-slate-200 cursor-pointer"
-              title="Configurar Parâmetros, Multas e Motor de Regras Visual (Permissão do Painel do Administrador)"
+              title="Configurar Parâmetros, Multas e Motor de Regras Visual (Permissão em Cadastro de Funcionário > Módulos da Plataforma)"
             >
               <Sliders className="w-3.5 h-3.5" />
               Parâmetros & Multas
@@ -1083,8 +1103,29 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
                       <td className="px-4 py-3 text-right whitespace-nowrap" onClick={e => e.stopPropagation()}>
                         <div className="inline-flex items-center gap-1.5">
                           <button
+                            type="button"
+                            onClick={() => handleOpenProcessoIntegral(paf)}
+                            title={
+                              canViewProcessoIntegral
+                                ? 'Consultar Processo Integral (Ficha PJ, Auto, Defesa com Anexos e Decisões)'
+                                : 'Acesso ao Processo Integral requer liberação prévia do Administrador'
+                            }
+                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap cursor-pointer ${
+                              canViewProcessoIntegral
+                                ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                : 'bg-slate-100 hover:bg-slate-200 text-slate-500 border border-slate-200'
+                            }`}
+                          >
+                            {canViewProcessoIntegral ? (
+                              <FileStack className="w-3.5 h-3.5 shrink-0" />
+                            ) : (
+                              <Lock className="w-3.5 h-3.5 shrink-0" />
+                            )}
+                            <span>Integral</span>
+                          </button>
+                          <button
                             onClick={() => setSelectedPaf(paf)}
-                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer ${
+                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap cursor-pointer ${
                               isPendenteAcao
                                 ? 'bg-amber-500 hover:bg-amber-600 text-slate-950 shadow-xs'
                                 : isNovoAutoAzul
@@ -1123,6 +1164,15 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
           viewerContext="INTERNO"
           onClose={() => setSelectedPaf(null)}
           onDeleted={() => setSelectedPaf(null)}
+        />
+      )}
+
+      {/* Modal Processo Integral do PAF */}
+      {activeSelectedIntegralPaf && (
+        <ModalProcessoIntegralPaf
+          paf={activeSelectedIntegralPaf}
+          currentRole={currentRole}
+          onClose={() => setSelectedIntegralPaf(null)}
         />
       )}
 

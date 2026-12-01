@@ -1,7 +1,16 @@
 import QRCode from 'qrcode';
-import { PecaProcessualPAF, ProcessoAdministrativoFiscal } from '../types';
+import {
+  Empresa,
+  PecaProcessualPAF,
+  ProcessoAdministrativoFiscal,
+  Profissional,
+  ProtocoloProcesso,
+  RespostaFormulario,
+  TermoFiscalizacao
+} from '../types';
 import { CouncilConfig } from '../services/storageService';
 import { openDocumentInPrintTab } from './printDocumentInNewTab';
+import { maskCNPJ, maskCPF } from './documentUtils';
 import {
   AnaliseReincidenciaResultado,
   gerarCodigoRastreamentoNotificacaoPAF,
@@ -824,6 +833,342 @@ export function printLoteModeloEPauta(
     pages,
     council
   );
+}
+
+export interface ProcessoIntegralPrintParams {
+  paf: ProcessoAdministrativoFiscal;
+  termo?: TermoFiscalizacao;
+  empresa?: Empresa;
+  profissionais?: Profissional[];
+  council: CouncilConfig;
+  reincidencia?: AnaliseReincidenciaResultado | null;
+  protocoloDefesa?: ProtocoloProcesso;
+  respostaDefesa?: RespostaFormulario;
+  diretoriaDocs?: DiretoriaNomesDocs;
+}
+
+export function printProcessoIntegralPaf({
+  paf,
+  termo,
+  empresa,
+  profissionais = [],
+  council,
+  reincidencia,
+  protocoloDefesa,
+  respostaDefesa,
+  diretoriaDocs
+}: ProcessoIntegralPrintParams) {
+  const capaHtml = buildHtmlCapaPAF(paf, council);
+
+  const diasFuncionamentoDefault = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo', 'Feriados'];
+  const fichaEmpresaHtml = empresa
+    ? `
+      <div style="page-break-before: always; margin-top: 24px;">
+        ${buildCabecalhoConselho(council, 'FICHA COMPLETA DO ESTABELECIMENTO (CADASTRO PJ)')}
+        <div style="margin-bottom: 10px; padding: 10px; border: 1px solid ${empresa.condicao === 'Regular' ? '#86efac' : '#fda4af'}; background: ${empresa.condicao === 'Regular' ? '#f0fdf4' : '#fff1f2'}; border-radius: 6px; font-size: 9pt;">
+          <strong>${escapeHtml(empresa.razaoSocial)}</strong> • Inscrição: <strong>${escapeHtml(empresa.inscricao)}</strong> • CNPJ: <strong>${escapeHtml(maskCNPJ(empresa.cnpj))}</strong> • Condição: <strong>${escapeHtml(empresa.condicao)}</strong>${empresa.situacao ? ` • Situação: ${escapeHtml(empresa.situacao)}` : ''}<br/>
+          Funcionamento: <strong>${empresa.cargaHorariaFuncionamentoSemanal || 0}h/sem</strong> • Assistência RTs: <strong>${empresa.cargaHorariaAssistenciaSemanal || 0}h/sem</strong><br/>
+          <span>${escapeHtml(empresa.justificativaCondicao || (empresa.condicao === 'Regular' ? `O estabelecimento cumpre integralmente as exigências de assistência farmacêutica para ${empresa.cidade}.` : 'Carga horária de assistência farmacêutica insuficiente ou sem farmacêutico RT habilitado.'))}</span>
+        </div>
+
+        ${empresa.bloqueado ? `
+          <div style="margin-bottom: 10px; padding: 10px; border: 1px solid #f87171; background: #fef2f2; border-radius: 6px; font-size: 9pt; color: #7f1d1d;">
+            <strong>ESTABELECIMENTO COM BLOQUEIO CADASTRAL ATIVO</strong><br/>
+            Motivo: <strong>${escapeHtml(empresa.motivoBloqueio || 'NÃO INFORMADO')}</strong> • Data: ${escapeHtml(empresa.dataBloqueio || '-')} • Previsão Desbloqueio: ${escapeHtml(empresa.dataDesbloqueioPrevista || 'NÃO INFORMADA')} • Responsável: ${escapeHtml(empresa.usuarioBloqueio || '-')}
+            ${empresa.observacoesBloqueio ? `<br/>Justificativa: ${escapeHtml(empresa.observacoesBloqueio)}` : ''}
+          </div>
+        ` : ''}
+
+        <table style="width: 100%; border-collapse: collapse; font-size: 8.5pt; margin-bottom: 10px;">
+          <tr>
+            <td style="padding: 5px; border: 1px solid #cbd5e1; background: #f8fafc; font-weight: 700; width: 22%;">Nome Fantasia</td>
+            <td style="padding: 5px; border: 1px solid #cbd5e1; width: 28%;">${escapeHtml(empresa.nomeFantasia || '-')}</td>
+            <td style="padding: 5px; border: 1px solid #cbd5e1; background: #f8fafc; font-weight: 700; width: 22%;">Número / Validade CRT</td>
+            <td style="padding: 5px; border: 1px solid #cbd5e1; width: 28%;">${escapeHtml(empresa.numeroCRT || '-')} (Val: ${escapeHtml(empresa.validadeCRT || '-')})</td>
+          </tr>
+          <tr>
+            <td style="padding: 5px; border: 1px solid #cbd5e1; background: #f8fafc; font-weight: 700;">Ramo / Tipo Estab.</td>
+            <td style="padding: 5px; border: 1px solid #cbd5e1;">${escapeHtml(empresa.tipoEstabelecimento || '-')} / ${escapeHtml(empresa.tipoEmpresa || '-')}</td>
+            <td style="padding: 5px; border: 1px solid #cbd5e1; background: #f8fafc; font-weight: 700;">Processo / Assistência</td>
+            <td style="padding: 5px; border: 1px solid #cbd5e1;">${escapeHtml(empresa.numeroProcesso || '-')} • ${empresa.assistenciaPlena ? 'SIM (COBERTURA INTEGRAL)' : 'PARCIAL'}</td>
+          </tr>
+          <tr>
+            <td style="padding: 5px; border: 1px solid #cbd5e1; background: #f8fafc; font-weight: 700;">Categoria / Natureza</td>
+            <td style="padding: 5px; border: 1px solid #cbd5e1;">${escapeHtml(empresa.categoriaEmpresa || empresa.categoria || '-')} • ${escapeHtml(empresa.naturezaAtividade || 'NÃO INFORMADA')}</td>
+            <td style="padding: 5px; border: 1px solid #cbd5e1; background: #f8fafc; font-weight: 700;">Contato</td>
+            <td style="padding: 5px; border: 1px solid #cbd5e1;">Tel: ${escapeHtml(empresa.telefone || '-')} • E-mail: ${escapeHtml(empresa.email || '-')}</td>
+          </tr>
+          <tr>
+            <td style="padding: 5px; border: 1px solid #cbd5e1; background: #f8fafc; font-weight: 700;">Capital Social</td>
+            <td style="padding: 5px; border: 1px solid #cbd5e1;">R$ ${Number(empresa.capitalSocial || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</td>
+            <td style="padding: 5px; border: 1px solid #cbd5e1; background: #f8fafc; font-weight: 700;">Parâmetros Fiscais</td>
+            <td style="padding: 5px; border: 1px solid #cbd5e1;">Isento Anuidade: ${empresa.isentoAnuidade ? 'SIM' : 'NÃO'} • Reduzida: ${empresa.anuidadeReduzida ? 'SIM' : 'NÃO'} • Isento Certif.: ${empresa.isentoTaxaCertificado ? 'SIM' : 'NÃO'} • Recadastro: ${empresa.recadastrado ? `SIM (${escapeHtml(empresa.dataRecadastramento || '-')})` : 'NÃO'}</td>
+          </tr>
+          <tr>
+            <td style="padding: 5px; border: 1px solid #cbd5e1; background: #f8fafc; font-weight: 700;">Endereço Completo</td>
+            <td style="padding: 5px; border: 1px solid #cbd5e1;">${escapeHtml(empresa.endereco)}, ${escapeHtml(empresa.bairro)} - ${escapeHtml(empresa.cidade)}/${escapeHtml(empresa.uf)} (CEP: ${escapeHtml(empresa.cep)})${empresa.zona ? ` • Zona: ${escapeHtml(empresa.zona)}` : ''}${empresa.complemento ? ` • Compl: ${escapeHtml(empresa.complemento)}` : ''}</td>
+            <td style="padding: 5px; border: 1px solid #cbd5e1; background: #f8fafc; font-weight: 700;">Plantão / Tolerância</td>
+            <td style="padding: 5px; border: 1px solid #cbd5e1;">${escapeHtml(empresa.horarioPlantao || 'NÃO CONFIGURADO')} • Tolerância: ${empresa.horasTolerancia || 0}h</td>
+          </tr>
+        </table>
+
+        <div style="margin-bottom: 10px;">
+          <div style="font-weight: 800; font-size: 8.5pt; text-transform: uppercase; color: #334155; margin-bottom: 4px;">Horário de Funcionamento (${empresa.cargaHorariaFuncionamentoSemanal || 0}h/semana)</div>
+          <table style="width: 100%; border-collapse: collapse; font-size: 8pt; text-align: center;">
+            <tr style="background: #f1f5f9;">
+              ${diasFuncionamentoDefault.map(d => `<th style="padding: 4px; border: 1px solid #cbd5e1;">${escapeHtml(d)}</th>`).join('')}
+            </tr>
+            <tr>
+              ${diasFuncionamentoDefault.map(d => {
+                const hf = (empresa.horariosFuncionamento || []).find(h => h.dia.toLowerCase().slice(0, 3) === d.toLowerCase().slice(0, 3));
+                const ativo = hf && hf.ativo !== false && (hf.inicio1 || hf.inicio2);
+                const label = ativo
+                  ? [hf?.inicio1 && hf?.fim1 ? `${hf.inicio1}-${hf.fim1}` : '', hf?.inicio2 && hf?.fim2 ? `${hf.inicio2}-${hf.fim2}` : ''].filter(Boolean).join('<br/>')
+                  : 'FECHADO';
+                return `<td style="padding: 4px; border: 1px solid #cbd5e1;">${label}</td>`;
+              }).join('')}
+            </tr>
+          </table>
+        </div>
+
+        <div style="margin-bottom: 10px;">
+          <div style="font-weight: 800; font-size: 8.5pt; text-transform: uppercase; color: #334155; margin-bottom: 4px;">Quadro de Farmacêuticos &amp; Assistência Técnica (${empresa.responsaveisTecnicos?.length || 0})</div>
+          ${(!empresa.responsaveisTecnicos || empresa.responsaveisTecnicos.length === 0)
+            ? '<div style="font-size: 8.5pt; color: #b91c1c; font-weight: 700;">ESTABELECIMENTO SEM RESPONSÁVEL TÉCNICO VINCULADO.</div>'
+            : `<table style="width: 100%; border-collapse: collapse; font-size: 8pt;">
+                <thead>
+                  <tr style="background: #f1f5f9;">
+                    <th style="padding: 4px; border: 1px solid #cbd5e1; text-align: left;">Profissional / Inscrição</th>
+                    <th style="padding: 4px; border: 1px solid #cbd5e1; text-align: left;">Função / Vínculo</th>
+                    <th style="padding: 4px; border: 1px solid #cbd5e1; text-align: left;">CH Semanal</th>
+                    <th style="padding: 4px; border: 1px solid #cbd5e1; text-align: left;">Horários de Assistência</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${empresa.responsaveisTecnicos.map(rt => {
+                    const prof = profissionais.find(p => p.id === rt.profissionalId || p.inscricao === rt.profissionalInscricao);
+                    const bloqueadoOuImpedido = Boolean(prof && (prof.bloqueado || (prof.situacao && prof.situacao !== 'Ativo' && prof.situacao !== 'Regular')));
+                    const diasRt = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map(dia => {
+                      const h = rt.horarios?.find(item => item.dia.toLowerCase().startsWith(dia.toLowerCase()));
+                      return h && h.ativo !== false && h.inicio1 ? `${dia}: ${h.inicio1}-${h.fim1}` : null;
+                    }).filter(Boolean).join(' • ');
+                    return `
+                      <tr>
+                        <td style="padding: 4px; border: 1px solid #cbd5e1;"><strong>${escapeHtml(rt.profissionalNome)}</strong><br/>Insc: ${escapeHtml(rt.profissionalInscricao)}${bloqueadoOuImpedido ? ' <strong style="color:#b91c1c;">[BLOQUEADO/IMPEDIDO]</strong>' : ''}</td>
+                        <td style="padding: 4px; border: 1px solid #cbd5e1;">${escapeHtml(rt.cargo)} • ${escapeHtml(rt.situacaoVinculo || 'CTPS')}</td>
+                        <td style="padding: 4px; border: 1px solid #cbd5e1;">${bloqueadoOuImpedido ? '0h (Não computada)' : `${rt.cargaHorariaSemanal}h/sem`}</td>
+                        <td style="padding: 4px; border: 1px solid #cbd5e1;">${escapeHtml(diasRt || 'Conforme cadastro')}</td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>`}
+        </div>
+
+        <div style="margin-bottom: 10px;">
+          <div style="font-weight: 800; font-size: 8.5pt; text-transform: uppercase; color: #334155; margin-bottom: 4px;">Quadro de Sócios e Administradores (${empresa.socios?.length || 0})</div>
+          ${(!empresa.socios || empresa.socios.length === 0)
+            ? '<div style="font-size: 8.5pt; color: #64748b;">Nenhum sócio informado.</div>'
+            : `<ul style="margin: 0; padding-left: 18px; font-size: 8.5pt;">${empresa.socios.map(s => `<li><strong>${escapeHtml(s.nome)}</strong> • CPF: ${escapeHtml(maskCPF(s.cpf))} • Tipo: ${escapeHtml(s.tipo)} • Participação: ${s.participacaoPct}%</li>`).join('')}</ul>`}
+        </div>
+      </div>
+    `
+    : '';
+
+  // Teor integral do Auto de Infração / Termo de Inspeção
+  const autuacaoFlags: string[] = [];
+  if (termo?.autuacaoSemRt) autuacaoFlags.push('Estabelecimento sem Responsável Técnico');
+  if (termo?.autuacaoAusente) autuacaoFlags.push('Ausência de RT no momento da inspeção');
+  if (termo?.autuacaoChi) autuacaoFlags.push('Carga horária / Assistência insuficiente');
+  if (termo?.autuacaoSemSubstituto) autuacaoFlags.push('Sem farmacêutico substituto');
+  if (termo?.autuacaoIlegal) autuacaoFlags.push('Exercício irregular / ilegal');
+  if (termo?.autuacaoPrivativas) autuacaoFlags.push('Atividades privativas sem assistência');
+
+  const infracoes = [
+    ...(termo?.infracoesIdentificadas || []),
+    ...(termo?.irregularidadesConstatadas || []),
+    ...(paf.motivosInfracao || [])
+  ].filter((v, i, arr) => v && arr.indexOf(v) === i);
+
+  const artigos = (termo?.artigosIncorridos || []).filter(Boolean);
+
+  const fotosAuto = [
+    ...(termo?.fotosComprovantes || []),
+    ...(termo?.fotoEvidencias || [])
+  ].filter(Boolean);
+
+  const docsVerificados = termo?.documentosVerificados
+    ? Object.entries(termo.documentosVerificados)
+        .filter(([, val]) => val !== undefined)
+        .map(([k, val]) => `${escapeHtml(k)}: <strong>${val ? 'Sim' : 'Não'}</strong>`)
+        .join(' • ')
+    : '';
+
+  const teorAutoHtml = `
+    <div style="page-break-before: always; margin-top: 24px;">
+      ${buildCabecalhoConselho(council, '1. TEOR INTEGRAL DO AUTO DE INFRAÇÃO E TERMO DE INSPEÇÃO')}
+      <table style="width: 100%; border-collapse: collapse; font-size: 9pt; margin-bottom: 10px;">
+        <tr>
+          <td style="padding: 6px; border: 1px solid #cbd5e1; background: #f8fafc; font-weight: 700; width: 28%;">Auto de Infração / Termo</td>
+          <td style="padding: 6px; border: 1px solid #cbd5e1;">AI nº <strong>${escapeHtml(termo?.numeroAutoInfracao || paf.numeroAutoInfracao || '---')}</strong> • Termo nº <strong>${escapeHtml(termo?.numeroTermo || paf.numeroTermo || '---')}</strong></td>
+        </tr>
+        <tr>
+          <td style="padding: 6px; border: 1px solid #cbd5e1; background: #f8fafc; font-weight: 700;">Data / Hora / Fiscal</td>
+          <td style="padding: 6px; border: 1px solid #cbd5e1;">${escapeHtml(termo?.dataFiscalizacao || paf.dataInfracao)} ${termo?.horaFiscalizacao ? `às ${escapeHtml(termo.horaFiscalizacao)}` : ''} • Fiscal: ${escapeHtml(termo?.fiscalNome || paf.fiscalNome)} (Mat. ${escapeHtml(termo?.fiscalMatricula || paf.fiscalMatricula || '---')})</td>
+        </tr>
+        <tr>
+          <td style="padding: 6px; border: 1px solid #cbd5e1; background: #f8fafc; font-weight: 700;">Situação / Presença de RT</td>
+          <td style="padding: 6px; border: 1px solid #cbd5e1;">
+            Estabelecimento: <strong>${escapeHtml(termo?.encontrava || 'Aberta')}</strong> ${termo?.motivoFechada ? `(${escapeHtml(termo.motivoFechada)})` : ''} •
+            RT: <strong>${escapeHtml(termo?.rtSituacao || (termo?.presencaRT ? 'Presente' : 'Ausente / Conforme Auto'))}</strong>
+            ${termo?.rtNomePresente || termo?.rtPresenteNome || paf.rtNome ? ` (${escapeHtml(termo?.rtNomePresente || termo?.rtPresenteNome || paf.rtNome)})` : ''}
+            ${termo?.motivoAusenciaRT ? `<br/>Motivo da ausência: ${escapeHtml(termo.motivoAusenciaRT)}` : ''}
+          </td>
+        </tr>
+        <tr>
+          <td style="padding: 6px; border: 1px solid #cbd5e1; background: #f8fafc; font-weight: 700;">Natureza / Enquadramento</td>
+          <td style="padding: 6px; border: 1px solid #cbd5e1;">
+            <strong>${escapeHtml(paf.naturezaInfracao)}</strong>
+            ${autuacaoFlags.length > 0 ? `<br/>Ocorrências: ${autuacaoFlags.map(escapeHtml).join('; ')}` : ''}
+            ${infracoes.length > 0 ? `<br/>Infrações: ${infracoes.map(escapeHtml).join('; ')}` : ''}
+            ${artigos.length > 0 ? `<br/>Base Legal: ${artigos.map(escapeHtml).join(', ')}` : ''}
+          </td>
+        </tr>
+        ${docsVerificados ? `
+        <tr>
+          <td style="padding: 6px; border: 1px solid #cbd5e1; background: #f8fafc; font-weight: 700;">Documentos Verificados</td>
+          <td style="padding: 6px; border: 1px solid #cbd5e1;">${docsVerificados}</td>
+        </tr>` : ''}
+      </table>
+
+      <div style="border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px; background: #ffffff; font-size: 9.5pt; line-height: 1.55; margin-bottom: 10px;">
+        <div style="font-weight: 800; text-transform: uppercase; font-size: 8.5pt; color: #334155; margin-bottom: 4px;">Relato Integral da Fiscalização (Teor do Auto)</div>
+        <p>${escapeHtml(termo?.relatoFiscal || termo?.observacao || termo?.outrasObservacoesGerais || 'Auto lavrado conforme capitulação registrada nos autos.')}</p>
+        ${termo?.autuacaoOutrasObservacoes ? `<p style="margin-top: 6px;"><strong>Observações da Autuação:</strong> ${escapeHtml(termo.autuacaoOutrasObservacoes)}</p>` : ''}
+        ${termo?.orientacoesFiscais ? `<p style="margin-top: 6px;"><strong>Orientações Fiscais:</strong> ${escapeHtml(termo.orientacoesFiscais)}</p>` : ''}
+        ${termo?.notificacaoTexto ? `<p style="margin-top: 6px;"><strong>Notificação:</strong> ${escapeHtml(termo.notificacaoTexto)}</p>` : ''}
+        ${termo?.recusaAssinatura ? `<p style="margin-top: 6px; color: #b91c1c;"><strong>Recusa de Assinatura pelo Notificado:</strong> ${escapeHtml(termo.motivoRecusa || termo.observacaoRecusa || 'Recusou assinar o termo.')}</p>` : ''}
+      </div>
+
+      ${fotosAuto.length > 0 ? `
+      <div style="margin-top: 10px;">
+        <div style="font-weight: 800; font-size: 8.5pt; color: #334155; text-transform: uppercase; margin-bottom: 6px;">Evidências Fotográficas do Auto (${fotosAuto.length})</div>
+        <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+          ${fotosAuto.slice(0, 8).map((src, i) => `<img src="${src}" alt="Evidência ${i + 1}" style="max-height: 150px; border: 1px solid #cbd5e1; border-radius: 4px;" />`).join('')}
+        </div>
+      </div>` : ''}
+    </div>
+  `;
+
+  // Defesa Administrativa + Respostas + Relação de Anexos
+  const anexosMap = new Map<string, { nome: string; tipo?: string; tamanho?: number }>();
+  for (const ax of paf.defesaAnexos || []) {
+    anexosMap.set(`${ax.nome}::${ax.url || ''}`, ax);
+  }
+  for (const peca of paf.pecasProcessuais || []) {
+    if (peca.codigoAnexo === 'ANEXO I' && Array.isArray(peca.anexosArquivos)) {
+      for (const ax of peca.anexosArquivos) {
+        anexosMap.set(`${ax.nome}::${ax.url || ''}`, ax);
+      }
+    }
+  }
+  for (const ax of protocoloDefesa?.anexosDetalhados || []) {
+    anexosMap.set(`${ax.nome}::${ax.url || ''}`, ax);
+  }
+  for (const ax of respostaDefesa?.anexos || []) {
+    anexosMap.set(`${ax.nome}::${ax.url || ''}`, ax);
+  }
+  const todosAnexos = Array.from(anexosMap.values());
+
+  const camposForm = respostaDefesa?.respostas || respostaDefesa?.dadosCampos || protocoloDefesa?.conteudoCompletoFormulario || {};
+  const camposExtrasHtml = Object.entries(camposForm)
+    .filter(([, v]) => v !== undefined && v !== null && String(v).trim() !== '' && typeof v !== 'object')
+    .map(([k, v]) => `<div><strong>${escapeHtml(k)}:</strong> ${escapeHtml(String(v))}</div>`)
+    .join('');
+
+  const defesaHtml = `
+    <div style="page-break-before: always; margin-top: 24px;">
+      ${buildCabecalhoConselho(council, '2. DEFESA ADMINISTRATIVA (ANEXO I) E ANEXOS COMPROBATÓRIOS')}
+      <table style="width: 100%; border-collapse: collapse; font-size: 9pt; margin-bottom: 10px;">
+        <tr>
+          <td style="padding: 6px; border: 1px solid #cbd5e1; background: #f8fafc; font-weight: 700; width: 28%;">Classificação / Prazo</td>
+          <td style="padding: 6px; border: 1px solid #cbd5e1;"><strong>${escapeHtml(paf.classificacaoDefesa)}</strong> • Prazo de defesa: ${escapeHtml(ymdToBr(paf.dataInicioPrazoDefesa))} a ${escapeHtml(ymdToBr(paf.dataFimPrazoDefesa))}</td>
+        </tr>
+        <tr>
+          <td style="padding: 6px; border: 1px solid #cbd5e1; background: #f8fafc; font-weight: 700;">Protocolo da Defesa</td>
+          <td style="padding: 6px; border: 1px solid #cbd5e1;">${escapeHtml(paf.defesaProtocoloNumero || protocoloDefesa?.numeroProtocolo || 'Não protocolada')} ${paf.defesaDataProtocolo ? `em ${escapeHtml(ymdToBr(paf.defesaDataProtocolo))}` : ''}</td>
+        </tr>
+        <tr>
+          <td style="padding: 6px; border: 1px solid #cbd5e1; background: #f8fafc; font-weight: 700;">Representante / Procuração</td>
+          <td style="padding: 6px; border: 1px solid #cbd5e1;">${escapeHtml(paf.defesaRepresentanteLegal || '---')} • Procuração anexada: <strong>${paf.defesaProcuracaoAnexada ? 'Sim' : 'Não'}</strong></td>
+        </tr>
+      </table>
+
+      <div style="border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px; font-size: 9.5pt; line-height: 1.55; margin-bottom: 10px;">
+        <div style="font-weight: 800; text-transform: uppercase; font-size: 8.5pt; color: #334155; margin-bottom: 4px;">Razões de Fato e de Direito</div>
+        <p>${escapeHtml(paf.defesaMotivosFatoDireito || 'Nenhuma defesa administrativa registrada até o momento.')}</p>
+        ${paf.defesaPedidoDiligencias ? `<p style="margin-top: 8px;"><strong>Pedidos / Diligências Requeridas:</strong> ${escapeHtml(paf.defesaPedidoDiligencias)}</p>` : ''}
+        ${camposExtrasHtml ? `<div style="margin-top: 8px; padding-top: 8px; border-top: 1px dashed #cbd5e1; font-size: 8.5pt;">${camposExtrasHtml}</div>` : ''}
+      </div>
+
+      <div style="border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px; font-size: 9pt;">
+        <div style="font-weight: 800; text-transform: uppercase; font-size: 8.5pt; color: #334155; margin-bottom: 4px;">Anexos da Defesa (${todosAnexos.length})</div>
+        ${todosAnexos.length === 0
+          ? '<div style="color: #64748b;">Nenhum arquivo anexo juntado à defesa.</div>'
+          : `<ul style="margin: 0; padding-left: 18px;">${todosAnexos.map(ax => `<li><strong>${escapeHtml(ax.nome)}</strong> (${escapeHtml(ax.tipo || 'Arquivo')})</li>`).join('')}</ul>`}
+      </div>
+    </div>
+  `;
+
+  const instrucaoHtml = reincidencia
+    ? `<div style="page-break-before: always; margin-top: 24px;">${buildHtmlModeloB(paf, council, reincidencia)}</div>`
+    : '';
+
+  const modelosHtml = [
+    paf.modeloA ? `<div style="page-break-before: always; margin-top: 24px;">${buildHtmlModeloA(paf, council, diretoriaDocs)}</div>` : '',
+    paf.modeloC ? `<div style="page-break-before: always; margin-top: 24px;">${buildHtmlModeloC(paf, council, diretoriaDocs)}</div>` : '',
+    paf.modeloD ? `<div style="page-break-before: always; margin-top: 24px;">${buildHtmlModeloD(paf, council)}</div>` : '',
+    paf.modeloE ? `<div style="page-break-before: always; margin-top: 24px;">${buildHtmlModeloE(paf, council, diretoriaDocs)}</div>` : '',
+    paf.modeloF ? `<div style="page-break-before: always; margin-top: 24px;">${buildHtmlModeloF(paf, council)}</div>` : '',
+    paf.modeloG ? `<div style="page-break-before: always; margin-top: 24px;">${buildHtmlModeloG(paf, council, diretoriaDocs)}</div>` : ''
+  ].filter(Boolean).join('');
+
+  const tramitacoesHtml = `
+    <div style="page-break-before: always; margin-top: 24px;">
+      ${buildCabecalhoConselho(council, 'HISTÓRICO COMPLETO DE MOVIMENTAÇÕES')}
+      <table style="width: 100%; border-collapse: collapse; font-size: 8.5pt; margin-top: 10px;">
+        <thead>
+          <tr style="background: #f1f5f9;">
+            <th style="padding: 6px; border: 1px solid #cbd5e1; text-align: left;">Seq</th>
+            <th style="padding: 6px; border: 1px solid #cbd5e1; text-align: left;">Data/Hora</th>
+            <th style="padding: 6px; border: 1px solid #cbd5e1; text-align: left;">Origem → Destino</th>
+            <th style="padding: 6px; border: 1px solid #cbd5e1; text-align: left;">Descrição</th>
+            <th style="padding: 6px; border: 1px solid #cbd5e1; text-align: left;">Responsável</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${[...(paf.movimentacoes || [])].sort((a, b) => a.seq - b.seq).map(m => `
+            <tr>
+              <td style="padding: 6px; border: 1px solid #cbd5e1;">${m.seq}</td>
+              <td style="padding: 6px; border: 1px solid #cbd5e1;">${escapeHtml(m.dataHora)}</td>
+              <td style="padding: 6px; border: 1px solid #cbd5e1;">${escapeHtml(m.setorOrigem)} → ${escapeHtml(m.setorDestino)}</td>
+              <td style="padding: 6px; border: 1px solid #cbd5e1;">${escapeHtml(m.descricao)}</td>
+              <td style="padding: 6px; border: 1px solid #cbd5e1;">${escapeHtml(m.usuario)}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+
+  openDocumentInPrintTab({
+    title: `Processo Integral PAF ${paf.numeroProcessoFisc}`,
+    subtitle: `AI ${paf.numeroAutoInfracao} • ${paf.empresaRazaoSocial}`,
+    councilSigla: council.sigla,
+    councilNome: council.nomeCompleto,
+    bodyHtml: capaHtml + fichaEmpresaHtml + teorAutoHtml + defesaHtml + instrucaoHtml + modelosHtml + tramitacoesHtml,
+    autoPrint: false
+  });
 }
 
 export { buildCabecalhoConselho, escapeHtml };

@@ -18,7 +18,7 @@ import {
   UserRole
 } from '../types';
 import { CouncilConfig } from '../services/storageService';
-import { isMasterDeveloper } from './permissionUtils';
+import { getAcessosConselheirosDiretoresGlobal, isMasterDeveloper } from './permissionUtils';
 
 export const NATUREZAS_INFRACAO_POP = [
   '1 - Sem Responsável Técnico (Sem RT)',
@@ -882,17 +882,22 @@ export function resolveUserPafCompetencias(params: {
     };
   }
 
-  // Profissional PF (Portal do Inscrito): só tem competência conforme seus mandatos vigentes
+  // Regra global configurada pelo Administrador em Configuração > Inscrito > Conselheiros e Diretores
+  const regraCD = getAcessosConselheirosDiretoresGlobal();
+
+  // Profissional PF (Portal do Inscrito): competência global para todos com mandato vigente
   if (authUser.tipo === 'PROFISSIONAL' || effectiveRole === 'PORTAL_PROFISSIONAL') {
     const comps: PafCompetenciaSetor[] = [];
-    if (mandatosUsuario.some(m => m.tipoMandato === 'DIRETORIA' && m.acessoPortalDiretoria)) {
+    if (
+      regraCD.permiteAcessoPortalDiretoria &&
+      mandatosUsuario.some(m => m.tipoMandato === 'DIRETORIA')
+    ) {
       comps.push('DIRETORIA');
     }
     if (
+      regraCD.permiteAcessoPortalConselheiro &&
       mandatosUsuario.some(
-        m =>
-          (m.tipoMandato === 'CONSELHEIRO_REGIONAL' || m.tipoMandato === 'CONSELHEIRO_FEDERAL') &&
-          m.acessoPortalConselheiro
+        m => m.tipoMandato === 'CONSELHEIRO_REGIONAL' || m.tipoMandato === 'CONSELHEIRO_FEDERAL'
       )
     ) {
       comps.push('CONSELHEIRO');
@@ -921,15 +926,17 @@ export function resolveUserPafCompetencias(params: {
   // Papéis específicos (ou simulados pelo role switcher)
   const extraMandatoComps: PafCompetenciaSetor[] = [];
   if (
+    regraCD.permiteAcessoPortalConselheiro &&
     mandatosUsuario.some(
-      m =>
-        (m.tipoMandato === 'CONSELHEIRO_REGIONAL' || m.tipoMandato === 'CONSELHEIRO_FEDERAL') &&
-        m.acessoPortalConselheiro
+      m => m.tipoMandato === 'CONSELHEIRO_REGIONAL' || m.tipoMandato === 'CONSELHEIRO_FEDERAL'
     )
   ) {
     extraMandatoComps.push('CONSELHEIRO');
   }
-  if (mandatosUsuario.some(m => m.tipoMandato === 'DIRETORIA' && m.acessoPortalDiretoria)) {
+  if (
+    regraCD.permiteAcessoPortalDiretoria &&
+    mandatosUsuario.some(m => m.tipoMandato === 'DIRETORIA')
+  ) {
     extraMandatoComps.push('DIRETORIA');
   }
 

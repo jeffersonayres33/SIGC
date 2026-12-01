@@ -66,8 +66,6 @@ export const ConselheirosDiretoriaView: React.FC = () => {
   const [dataInicio, setDataInicio] = useState(() => new Date().toISOString().slice(0, 10));
   const [dataFim, setDataFim] = useState(() => addYearsYmd(new Date().toISOString().slice(0, 10), 4));
   const [ativo, setAtivo] = useState(true);
-  const [acessoConselheiro, setAcessoConselheiro] = useState(true);
-  const [acessoDiretoria, setAcessoDiretoria] = useState(false);
   const [observacoes, setObservacoes] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
@@ -75,6 +73,7 @@ export const ConselheirosDiretoriaView: React.FC = () => {
 
   const profissionais = useMemo(() => storageService.getProfissionais(), [tick]);
   const mandatos = useMemo(() => storageService.getMandatosConselheiroDiretoria(), [tick]);
+  const regraCD = useMemo(() => storageService.getAcessosConselheirosDiretores(), [tick]);
 
   const situacoesDisponiveis = useMemo(() => {
     const set = new Set(profissionais.map(p => p.situacao).filter(Boolean));
@@ -147,8 +146,6 @@ export const ConselheirosDiretoriaView: React.FC = () => {
       setDataInicio(existing.dataInicio || new Date().toISOString().slice(0, 10));
       setDataFim(existing.dataFim || addYearsYmd(existing.dataInicio, existing.tipoMandato === 'DIRETORIA' ? 2 : 4));
       setAtivo(existing.ativo !== false);
-      setAcessoConselheiro(existing.acessoPortalConselheiro);
-      setAcessoDiretoria(existing.acessoPortalDiretoria);
       setObservacoes(existing.observacoes || '');
     } else {
       const hoje = new Date().toISOString().slice(0, 10);
@@ -158,8 +155,6 @@ export const ConselheirosDiretoriaView: React.FC = () => {
       setDataInicio(hoje);
       setDataFim(addYearsYmd(hoje, 4));
       setAtivo(true);
-      setAcessoConselheiro(true);
-      setAcessoDiretoria(false);
       setObservacoes('');
     }
     setIsModalOpen(true);
@@ -169,13 +164,6 @@ export const ConselheirosDiretoriaView: React.FC = () => {
     setTipoMandato(nextTipo);
     const years = nextTipo === 'DIRETORIA' ? 2 : 4;
     setDataFim(addYearsYmd(dataInicio, years));
-    if (nextTipo === 'DIRETORIA') {
-      setAcessoDiretoria(true);
-      setAcessoConselheiro(false);
-    } else {
-      setAcessoConselheiro(true);
-      setAcessoDiretoria(false);
-    }
   };
 
   const handleDataInicioChange = (nextStart: string) => {
@@ -192,6 +180,7 @@ export const ConselheirosDiretoriaView: React.FC = () => {
       return;
     }
 
+    const isDiretoria = tipoMandato === 'DIRETORIA';
     storageService.saveMandatoConselheiroDiretoria({
       id: editingMandatoId || `cd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       profissionalId: selectedProf.id,
@@ -200,13 +189,13 @@ export const ConselheirosDiretoriaView: React.FC = () => {
       profissionalInscricao: selectedProf.inscricao,
       profissionalEmail: selectedProf.emailPessoal || selectedProf.emailComercial,
       tipoMandato,
-      cargoDiretoria: tipoMandato === 'DIRETORIA' ? cargoDiretoria : undefined,
-      naturezaMandato: tipoMandato === 'DIRETORIA' ? 'BIENIO' : 'QUADRIENIO',
+      cargoDiretoria: isDiretoria ? cargoDiretoria : undefined,
+      naturezaMandato: isDiretoria ? 'BIENIO' : 'QUADRIENIO',
       dataInicio,
       dataFim,
       ativo,
-      acessoPortalConselheiro: acessoConselheiro,
-      acessoPortalDiretoria: acessoDiretoria,
+      acessoPortalConselheiro: !isDiretoria,
+      acessoPortalDiretoria: isDiretoria,
       observacoes: observacoes.trim() || undefined
     });
 
@@ -237,7 +226,7 @@ export const ConselheirosDiretoriaView: React.FC = () => {
             Conselheiros e Diretoria
           </h1>
           <p className="text-xs text-slate-600 mt-1">
-            Consulte profissionais cadastrados, atribua mandatos de Conselheiro (Quadriênio) ou Diretoria (Biênio) e libere o acesso ao Portal para tramitação do PAF.
+            Consulte profissionais cadastrados e atribua mandatos de Conselheiro (Quadriênio) ou Diretoria (Biênio). Os acessos ao Portal PF e ao Processo Integral do PAF são aplicados globalmente a todos os Conselheiros e Diretores em <strong>Painel do Administrador &gt; Configuração &gt; Inscrito &gt; Conselheiros e Diretores</strong>.
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -403,9 +392,25 @@ export const ConselheirosDiretoriaView: React.FC = () => {
                           {ymdToBr(m.dataInicio)} até {ymdToBr(m.dataFim)}
                         </td>
                         <td className="px-4 py-3 text-[11px] text-slate-700">
-                          {m.acessoPortalConselheiro && <div className="font-semibold text-indigo-700">• Seção Conselheiro (Relator/Plenário)</div>}
-                          {m.acessoPortalDiretoria && <div className="font-semibold text-amber-700">• Seção Diretoria (Ad Referendum/Despachos)</div>}
-                          {!m.acessoPortalConselheiro && !m.acessoPortalDiretoria && <span className="text-slate-400">Sem acesso portal</span>}
+                          {m.tipoMandato === 'DIRETORIA' ? (
+                            <>
+                              <div className={`font-semibold ${regraCD.permiteAcessoPortalDiretoria ? 'text-amber-700' : 'text-slate-400'}`}>
+                                • Portal Diretoria (Global): {regraCD.permiteAcessoPortalDiretoria ? 'Liberado' : 'Bloqueado'}
+                              </div>
+                              <div className={`mt-0.5 font-semibold ${regraCD.permiteAcessoPortalDiretoria && regraCD.recursosDiretoria.processoIntegralPaf ? 'text-emerald-700' : 'text-slate-400'}`}>
+                                • Processo Integral PAF: {regraCD.permiteAcessoPortalDiretoria && regraCD.recursosDiretoria.processoIntegralPaf ? 'Liberado (Global)' : 'Bloqueado (Global)'}
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              <div className={`font-semibold ${regraCD.permiteAcessoPortalConselheiro ? 'text-indigo-700' : 'text-slate-400'}`}>
+                                • Portal Conselheiro (Global): {regraCD.permiteAcessoPortalConselheiro ? 'Liberado' : 'Bloqueado'}
+                              </div>
+                              <div className={`mt-0.5 font-semibold ${regraCD.permiteAcessoPortalConselheiro && regraCD.recursosConselheiro.processoIntegralPaf ? 'text-emerald-700' : 'text-slate-400'}`}>
+                                • Processo Integral PAF: {regraCD.permiteAcessoPortalConselheiro && regraCD.recursosConselheiro.processoIntegralPaf ? 'Liberado (Global)' : 'Bloqueado (Global)'}
+                              </div>
+                            </>
+                          )}
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap">
                           {vigente ? (
@@ -605,26 +610,13 @@ export const ConselheirosDiretoriaView: React.FC = () => {
               <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
                 <div className="font-bold text-slate-800 flex items-center gap-1.5">
                   <ShieldCheck className="w-4 h-4 text-indigo-600" />
-                  <span>Acessos Liberados no Portal do Inscrito → Profissional</span>
+                  <span>Regra Global de Acessos (Portal PF & Processo Integral do PAF)</span>
                 </div>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={acessoConselheiro}
-                    onChange={e => setAcessoConselheiro(e.target.checked)}
-                    className="rounded border-slate-300 text-indigo-600"
-                  />
-                  <span>Liberar seção <strong>Conselheiro</strong> (Receber PAFs para Relatoria & Folha de Voto Modelo D)</span>
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={acessoDiretoria}
-                    onChange={e => setAcessoDiretoria(e.target.checked)}
-                    className="rounded border-slate-300 text-indigo-600"
-                  />
-                  <span>Liberar seção <strong>Diretoria</strong> (Despacho Modelo C, Designar Relator & Ad Referendum Modelo A)</span>
-                </label>
+                <p className="text-[11px] text-slate-600 leading-relaxed">
+                  Não há liberação individual por nomeado: todos os profissionais cadastrados como{' '}
+                  <strong>{tipoMandato === 'DIRETORIA' ? 'Diretor' : 'Conselheiro'}</strong> com mandato vigente seguem a política global definida em{' '}
+                  <strong>Painel do Administrador &gt; Configuração &gt; Inscrito &gt; Conselheiros e Diretores</strong>.
+                </p>
                 <label className="flex items-center gap-2 cursor-pointer pt-1 border-t border-slate-200">
                   <input
                     type="checkbox"
@@ -632,7 +624,7 @@ export const ConselheirosDiretoriaView: React.FC = () => {
                     onChange={e => setAtivo(e.target.checked)}
                     className="rounded border-slate-300 text-emerald-600"
                   />
-                  <span className="font-bold text-emerald-800">Mandato Ativo</span>
+                  <span className="font-bold text-emerald-800">Mandato Ativo / Vigente</span>
                 </label>
               </div>
 

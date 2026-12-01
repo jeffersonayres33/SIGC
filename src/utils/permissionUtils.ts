@@ -1,7 +1,10 @@
-import { AuthUser } from '../types';
+import { AuthUser, Funcionario, MandatoConselheiroDiretoria, RegraAcessoConselheirosDiretores, UserRole } from '../types';
 import { MainSection } from '../components/Sidebar';
-import { UserRole } from '../types';
 import { storageService } from '../services/storageService';
+
+export function getAcessosConselheirosDiretoresGlobal(): RegraAcessoConselheirosDiretores {
+  return storageService.getAcessosConselheirosDiretores();
+}
 
 export interface ModuloInfo {
   id: string;
@@ -21,6 +24,7 @@ export const MODULOS_SISTEMA: ModuloInfo[] = [
   { id: 'fiscalizacao', nome: '7. Fiscalização em Campo', descricao: 'Autos de infração/notificação, GPS e offline' },
   { id: 'paf', nome: '7.1. PAF — Processo Administrativo Fiscal', descricao: 'Acesso à seção PAF (100% Digital), consulta e tramitação de processos fiscais' },
   { id: 'paf_parametros', nome: '7.2. PAF — Parâmetros, Multas & Motor de Regras', descricao: 'Acesso ao botão Parâmetros & Multas e configuração do Motor de Regras Visual do PAF' },
+  { id: 'paf_processo_integral', nome: '7.3. PAF — Processo Integral (Autos, Defesa c/ Anexos & Diligências)', descricao: 'Leitura unificada do processo completo para fundamentação de decisões e votos' },
   { id: 'relatorios', nome: '8. Relatórios & BI Diretoria', descricao: 'Relatórios gerenciais e inteligência de dados' },
   { id: 'formularios', nome: '9. Formulários Dinâmicos', descricao: 'Formulários dinâmicos de requerimentos' },
   { id: 'website', nome: '10. WebSITE (Portal Institucional)', descricao: 'Gestão de notícias, banners, logo e menus do site público' },
@@ -218,22 +222,24 @@ export function hasModulePermission(
       return true;
     }
 
-    // Subitens: Conselheiro (Plenário/Relator) e Diretoria (Ad Referendum / Designação)
+    // Subitens: Conselheiro (Plenário/Relator) e Diretoria (Ad Referendum / Designação) — regra global por categoria
     if (rawSection === 'portal_profissional_conselheiro') {
+      const regraCD = storageService.getAcessosConselheirosDiretores();
+      if (!regraCD.permiteAcessoPortalConselheiro) return false;
       const mandatos = storageService.getMandatosByProfissional(user.id, user.documentoLimpo || user.documento, user.numeroInscricao);
       return mandatos.some(
         m =>
           storageService.isMandatoVigente(m) &&
-          m.acessoPortalConselheiro &&
           (m.tipoMandato === 'CONSELHEIRO_REGIONAL' || m.tipoMandato === 'CONSELHEIRO_FEDERAL')
       );
     }
     if (rawSection === 'portal_profissional_diretoria') {
+      const regraCD = storageService.getAcessosConselheirosDiretores();
+      if (!regraCD.permiteAcessoPortalDiretoria) return false;
       const mandatos = storageService.getMandatosByProfissional(user.id, user.documentoLimpo || user.documento, user.numeroInscricao);
       return mandatos.some(
         m =>
           storageService.isMandatoVigente(m) &&
-          m.acessoPortalDiretoria &&
           m.tipoMandato === 'DIRETORIA'
       );
     }
@@ -447,8 +453,106 @@ export function getModuleName(sectionOrModule: string): string {
     case 'conselheiros_diretoria': return 'Conselheiros e Diretoria';
     case 'paf': return 'PAF — Processo Administrativo Fiscal';
     case 'paf_parametros': return 'PAF — Parâmetros, Multas & Motor de Regras';
+    case 'paf_processo_integral': return 'PAF — Processo Integral (Dossiê Completo)';
     default: return sectionOrModule.replace(/_/g, ' ').toUpperCase();
   }
+}
+
+/**
+ * Verifica se o usuário (Funcionário, Diretor ou Conselheiro) possui acesso liberado pelo Administrador
+ * para consultar o Processo Integral do PAF (teor do Auto de Infração, Ficha PJ, Defesa com Anexos, Diligências, etc.).
+ * - Funcionários: liberação individual em Cadastro de Funcionário > 2. Login, Senha & Módulos da Plataforma (`paf_processo_integral`).
+ * - Conselheiros e Diretores: liberação global para toda a categoria em Configuração > Inscrito > Conselheiros e Diretores.
+ */
+export function hasPafProcessoIntegralAccess(
+  user: AuthUser | null | undefined,
+  simulatedRole?: UserRole | string,
+  funcionariosArg?: Funcionario[],
+  mandatosArg?: MandatoConselheiroDiretoria[],
+  viewerMode?: 'CONSELHEIRO' | 'DIRETORIA'
+): boolean {
+  if (!user) return false;
+  const activeRole = simulatedRole || user.role;
+
+  // Empresas externas nunca acessam o dossiê interno integral de decisão
+  if (user.tipo === 'EMPRESA' || activeRole === 'PORTAL_EMPRESA') {
+    return false;
+  }
+
+  // Desenvolvedor Master sem simulação restrita
+  if (isMasterDeveloper(user) && (!simulatedRole || simulatedRole === 'DEVELOPER')) {
+    return true;
+  }
+
+  // Simulação explícita de ADMIN ou DEVELOPER no seletor de visualização
+  if (simulatedRole === 'ADMIN' || simulatedRole === 'DEVELOPER') {
+    return true;
+  }
+
+  const cleanDoc = (user.documentoLimpo || user.documento || '').replace(/\D/g, '');
+  const mandatosList = (
+    mandatosArg ??
+    storageService.getMandatosByProfissional(user.id, cleanDoc || user.documento, user.numeroInscricao)
+  ).filter(m => storageService.isMandatoVigente(m));
+
+  const regraCD = storageService.getAcessosConselheirosDiretores();
+  const hasConselheiroVigente = mandatosList.some(
+    m => m.tipoMandato === 'CONSELHEIRO_REGIONAL' || m.tipoMandato === 'CONSELHEIRO_FEDERAL'
+  );
+  const hasDiretorVigente = mandatosList.some(m => m.tipoMandato === 'DIRETORIA');
+
+  const allowConselheiroGlobal =
+    hasConselheiroVigente &&
+    regraCD.permiteAcessoPortalConselheiro &&
+    regraCD.recursosConselheiro.processoIntegralPaf;
+
+  const allowDiretorGlobal =
+    hasDiretorVigente &&
+    regraCD.permiteAcessoPortalDiretoria &&
+    regraCD.recursosDiretoria.processoIntegralPaf;
+
+  const allowByGlobalMandato =
+    viewerMode === 'CONSELHEIRO'
+      ? allowConselheiroGlobal
+      : viewerMode === 'DIRETORIA'
+      ? allowDiretorGlobal
+      : allowConselheiroGlobal || allowDiretorGlobal;
+
+  if (allowByGlobalMandato) {
+    return true;
+  }
+
+  // Usuário externo do Portal do Profissional (Conselheiro / Diretoria segue estritamente a regra global acima)
+  if (user.tipo === 'PROFISSIONAL' || activeRole === 'PORTAL_PROFISSIONAL') {
+    return false;
+  }
+
+  const funcionarios = funcionariosArg ?? storageService.getFuncionarios();
+  const func = funcionarios.find(
+    f => f.id === user.id || (cleanDoc && (f.cpf || '').replace(/\D/g, '') === cleanDoc)
+  );
+
+  // Administrador Geral / Master (quando não está simulando outro papel)
+  if (!simulatedRole) {
+    const isAdminFunc =
+      Boolean(func) &&
+      (func!.cpf.replace(/\D/g, '') === MASTER_DEVELOPER_CPF ||
+        func!.cargoId === 'crg-dev' ||
+        (func!.cargoNome || '').toLowerCase().includes('administrador') ||
+        func!.matricula === '0' ||
+        func!.matricula === '1');
+    if (isAdminFunc || (!func && user.role === 'ADMIN')) {
+      return true;
+    }
+  }
+
+  const rawPerms =
+    func && Array.isArray(func.permissoesModulos)
+      ? func.permissoesModulos
+      : user.permissoes || [];
+  const normalizedPerms = rawPerms.map(p => String(p).toLowerCase().trim());
+
+  return normalizedPerms.includes('paf_processo_integral');
 }
 
 /**

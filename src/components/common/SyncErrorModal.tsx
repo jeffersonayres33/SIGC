@@ -194,6 +194,7 @@ ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS paf_valor_multa_2 NUM
 ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS paf_valor_multa_3 NUMERIC(12,2) DEFAULT 2640.00;
 ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS paf_valor_porte_remessa_cff NUMERIC(12,2) DEFAULT 93.80;
 ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS paf_regras_visuais JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS acessos_conselheiros_diretores JSONB DEFAULT '{}'::jsonb;
 
 -- 4. Módulo WebSITE & Portal Transparência:
 CREATE TABLE IF NOT EXISTS public.website_config (
@@ -448,10 +449,12 @@ CREATE TABLE IF NOT EXISTS public.conselheiros_diretoria (
     ativo BOOLEAN DEFAULT TRUE,
     acesso_portal_conselheiro BOOLEAN DEFAULT TRUE,
     acesso_portal_diretoria BOOLEAN DEFAULT FALSE,
+    acesso_processo_integral_paf BOOLEAN DEFAULT FALSE,
     observacoes TEXT,
     created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
     updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
 );
+ALTER TABLE public.conselheiros_diretoria ADD COLUMN IF NOT EXISTS acesso_processo_integral_paf BOOLEAN DEFAULT FALSE;
 
 CREATE TABLE IF NOT EXISTS public.paf_pautas_plenaria (
     id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,

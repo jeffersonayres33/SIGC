@@ -1398,10 +1398,13 @@ CREATE TABLE IF NOT EXISTS public.conselheiros_diretoria (
     ativo BOOLEAN DEFAULT TRUE,
     acesso_portal_conselheiro BOOLEAN DEFAULT TRUE,
     acesso_portal_diretoria BOOLEAN DEFAULT FALSE,
+    acesso_processo_integral_paf BOOLEAN DEFAULT FALSE,
     observacoes TEXT,
     created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
     updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
 );
+
+ALTER TABLE public.conselheiros_diretoria ADD COLUMN IF NOT EXISTS acesso_processo_integral_paf BOOLEAN DEFAULT FALSE;
 
 CREATE INDEX IF NOT EXISTS idx_conselheiros_prof ON public.conselheiros_diretoria(profissional_id);
 CREATE INDEX IF NOT EXISTS idx_conselheiros_cpf ON public.conselheiros_diretoria(profissional_cpf);

@@ -24,6 +24,7 @@ import {
   AuthProfile,
   UserRole,
   RegraAcessoInscrito,
+  RegraAcessoConselheirosDiretores,
   PermissoesAcoesModulo,
   HistoricoVinculoProfissional,
   SiteNoticia,
@@ -438,9 +439,10 @@ export interface CouncilConfig {
   proximoNumeroAutuacao?: number;
   geolocalizacaoAtiva?: boolean;
 
-  // Configurações de Acesso dos Inscritos (PF e PJ) ao Sistema / Portal
+  // Configurações de Acesso dos Inscritos (PF e PJ) e Conselheiros/Diretores ao Portal
   acessosInscritoPF?: RegraAcessoInscrito;
   acessosInscritoPJ?: RegraAcessoInscrito;
+  acessosConselheirosDiretores?: RegraAcessoConselheirosDiretores;
 
   // Regras dinâmicas de cores dos protocolos (Vencido, Prazo próximo, Concluído, etc.)
   protocoloRegrasCores?: ProtocoloCorRegra[];
@@ -536,6 +538,24 @@ export const DEFAULT_ACESSOS_INSCRITO_PJ: RegraAcessoInscrito = {
   }
 };
 
+export const DEFAULT_ACESSOS_CONSELHEIROS_DIRETORES: RegraAcessoConselheirosDiretores = {
+  permiteAcessoPortalConselheiro: true,
+  permiteAcessoPortalDiretoria: true,
+  recursosConselheiro: {
+    processoIntegralPaf: false,
+    emitirVotoModeloD: true,
+    solicitarDiligencias: true,
+    devolverParaAlteracao: true
+  },
+  recursosDiretoria: {
+    processoIntegralPaf: false,
+    despacharAdReferendumModeloA: true,
+    designarRelatorModeloC: true,
+    suspenderDecisaoArt32: true,
+    devolverParaAlteracao: true
+  }
+};
+
 export const DEFAULT_COUNCIL_CONFIG: CouncilConfig = {
   sigla: 'CRF-AM',
   nomeCompleto: 'CONSELHO REGIONAL DE FARMÁCIA DO ESTADO DO AMAZONAS',
@@ -621,6 +641,7 @@ export const DEFAULT_COUNCIL_CONFIG: CouncilConfig = {
 
   acessosInscritoPF: DEFAULT_ACESSOS_INSCRITO_PF,
   acessosInscritoPJ: DEFAULT_ACESSOS_INSCRITO_PJ,
+  acessosConselheirosDiretores: DEFAULT_ACESSOS_CONSELHEIROS_DIRETORES,
   protocoloRegrasCores: DEFAULT_PROTOCOLO_COR_REGRAS,
 
   pafProximoNumeroFisc: 1,
@@ -934,7 +955,7 @@ export const INITIAL_CADASTROS_BASICOS: ItemCadastroBasico[] = [
     cargoNome: 'Desenvolvedor Master / Arquiteto de Software',
     setorId: 'setlot-7',
     setorNome: 'Tecnologia da Informação e Suporte (TI)',
-    modulosPermitidos: ['dashboard', 'profissionais', 'empresas', 'cadastros_basicos', 'conselheiros_diretoria', 'funcionarios', 'financeiro', 'cobranca_juridico', 'fiscalizacao', 'paf', 'paf_parametros', 'protocolos', 'relatorios', 'formularios', 'portal_inscrito', 'configuracoes', 'microsservicos', 'backup_restore', 'admin']
+    modulosPermitidos: ['dashboard', 'profissionais', 'empresas', 'cadastros_basicos', 'conselheiros_diretoria', 'funcionarios', 'financeiro', 'cobranca_juridico', 'fiscalizacao', 'paf', 'paf_parametros', 'paf_processo_integral', 'protocolos', 'relatorios', 'formularios', 'portal_inscrito', 'configuracoes', 'microsservicos', 'backup_restore', 'admin']
   },
   { 
     id: 'grp-1', 
@@ -948,7 +969,7 @@ export const INITIAL_CADASTROS_BASICOS: ItemCadastroBasico[] = [
     cargoNome: 'Analista de Tecnologia da Informação',
     setorId: 'setlot-7',
     setorNome: 'Tecnologia da Informação e Suporte (TI)',
-    modulosPermitidos: ['dashboard', 'profissionais', 'empresas', 'cadastros_basicos', 'conselheiros_diretoria', 'funcionarios', 'financeiro', 'cobranca_juridico', 'fiscalizacao', 'paf', 'paf_parametros', 'protocolos', 'relatorios', 'formularios', 'portal_inscrito', 'configuracoes', 'microsservicos']
+    modulosPermitidos: ['dashboard', 'profissionais', 'empresas', 'cadastros_basicos', 'conselheiros_diretoria', 'funcionarios', 'financeiro', 'cobranca_juridico', 'fiscalizacao', 'paf', 'paf_parametros', 'paf_processo_integral', 'protocolos', 'relatorios', 'formularios', 'portal_inscrito', 'configuracoes', 'microsservicos']
   },
   { 
     id: 'grp-2', 
@@ -1065,7 +1086,7 @@ export const INITIAL_FUNCIONARIOS: Funcionario[] = [
     cargoNome: 'Desenvolvedor Master / Arquiteto de Software',
     setorId: 'setlot-7',
     setorNome: 'Tecnologia da Informação e Engenharia de Software',
-    permissoesModulos: ['dashboard', 'profissionais', 'empresas', 'cadastros_basicos', 'conselheiros_diretoria', 'funcionarios', 'financeiro', 'cobranca_juridico', 'fiscalizacao', 'paf', 'paf_parametros', 'protocolos', 'relatorios', 'formularios', 'website', 'transparencia', 'portal_inscrito', 'configuracoes', 'microsservicos', 'backup_restore', 'admin'],
+    permissoesModulos: ['dashboard', 'profissionais', 'empresas', 'cadastros_basicos', 'conselheiros_diretoria', 'funcionarios', 'financeiro', 'cobranca_juridico', 'fiscalizacao', 'paf', 'paf_parametros', 'paf_processo_integral', 'protocolos', 'relatorios', 'formularios', 'website', 'transparencia', 'portal_inscrito', 'configuracoes', 'microsservicos', 'backup_restore', 'admin'],
     ativo: true,
     dataAdmissao: '2020-01-01',
     senhaHash: '',
@@ -1088,7 +1109,7 @@ export const INITIAL_FUNCIONARIOS: Funcionario[] = [
     cargoNome: 'Analista de Tecnologia da Informação',
     setorId: 'setlot-7',
     setorNome: 'Tecnologia da Informação e Suporte (TI)',
-    permissoesModulos: ['dashboard', 'profissionais', 'empresas', 'cadastros_basicos', 'conselheiros_diretoria', 'funcionarios', 'financeiro', 'cobranca_juridico', 'fiscalizacao', 'paf', 'paf_parametros', 'protocolos', 'relatorios', 'formularios', 'website', 'transparencia', 'portal_inscrito', 'configuracoes', 'microsservicos'],
+    permissoesModulos: ['dashboard', 'profissionais', 'empresas', 'cadastros_basicos', 'conselheiros_diretoria', 'funcionarios', 'financeiro', 'cobranca_juridico', 'fiscalizacao', 'paf', 'paf_parametros', 'paf_processo_integral', 'protocolos', 'relatorios', 'formularios', 'website', 'transparencia', 'portal_inscrito', 'configuracoes', 'microsservicos'],
     ativo: true,
     dataAdmissao: '2020-03-01',
     senhaHash: 'admin',
@@ -1815,6 +1836,7 @@ class StorageService {
       ativo: r.ativo !== false,
       acessoPortalConselheiro: Boolean(r.acesso_portal_conselheiro),
       acessoPortalDiretoria: Boolean(r.acesso_portal_diretoria),
+      acessoProcessoIntegralPaf: Boolean(r.acesso_processo_integral_paf),
       observacoes: r.observacoes || undefined,
       createdAt: r.created_at || undefined,
       updatedAt: r.updated_at || undefined
@@ -4096,6 +4118,20 @@ class StorageService {
             geolocalizacaoAtiva: cfgData.geolocalizacao_ativa ?? this.councilConfig.geolocalizacaoAtiva,
             acessosInscritoPF: cfgData.acessos_inscrito_pf ? { ...DEFAULT_ACESSOS_INSCRITO_PF, ...cfgData.acessos_inscrito_pf } : this.councilConfig.acessosInscritoPF,
             acessosInscritoPJ: cfgData.acessos_inscrito_pj ? { ...DEFAULT_ACESSOS_INSCRITO_PJ, ...cfgData.acessos_inscrito_pj } : this.councilConfig.acessosInscritoPJ,
+            acessosConselheirosDiretores: cfgData.acessos_conselheiros_diretores
+              ? {
+                  ...DEFAULT_ACESSOS_CONSELHEIROS_DIRETORES,
+                  ...cfgData.acessos_conselheiros_diretores,
+                  recursosConselheiro: {
+                    ...DEFAULT_ACESSOS_CONSELHEIROS_DIRETORES.recursosConselheiro,
+                    ...(cfgData.acessos_conselheiros_diretores?.recursosConselheiro || {})
+                  },
+                  recursosDiretoria: {
+                    ...DEFAULT_ACESSOS_CONSELHEIROS_DIRETORES.recursosDiretoria,
+                    ...(cfgData.acessos_conselheiros_diretores?.recursosDiretoria || {})
+                  }
+                }
+              : (this.councilConfig.acessosConselheirosDiretores || DEFAULT_ACESSOS_CONSELHEIROS_DIRETORES),
             protocoloRegrasCores: remoteProtocoloCores && remoteProtocoloCores.length > 0
               ? remoteProtocoloCores
               : (this.councilConfig.protocoloRegrasCores || DEFAULT_PROTOCOLO_COR_REGRAS),
@@ -4299,6 +4335,7 @@ class StorageService {
         geolocalizacao_ativa: cfg.geolocalizacaoAtiva ?? true,
         acessos_inscrito_pf: cfg.acessosInscritoPF || DEFAULT_ACESSOS_INSCRITO_PF,
         acessos_inscrito_pj: cfg.acessosInscritoPJ || DEFAULT_ACESSOS_INSCRITO_PJ,
+        acessos_conselheiros_diretores: cfg.acessosConselheirosDiretores || DEFAULT_ACESSOS_CONSELHEIROS_DIRETORES,
         protocolo_regras_cores: cfg.protocoloRegrasCores || DEFAULT_PROTOCOLO_COR_REGRAS,
         protocolo_mostrar_legenda_dias: cfg.protocoloMostrarLegendaDias ?? true,
         paf_proximo_numero_fisc: cfg.pafProximoNumeroFisc ?? 1,
@@ -5466,6 +5503,7 @@ class StorageService {
         geolocalizacao_ativa: this.councilConfig.geolocalizacaoAtiva ?? true,
         acessos_inscrito_pf: this.councilConfig.acessosInscritoPF || DEFAULT_ACESSOS_INSCRITO_PF,
         acessos_inscrito_pj: this.councilConfig.acessosInscritoPJ || DEFAULT_ACESSOS_INSCRITO_PJ,
+        acessos_conselheiros_diretores: this.councilConfig.acessosConselheirosDiretores || DEFAULT_ACESSOS_CONSELHEIROS_DIRETORES,
         protocolo_regras_cores: this.councilConfig.protocoloRegrasCores || DEFAULT_PROTOCOLO_COR_REGRAS,
         protocolo_mostrar_legenda_dias: this.councilConfig.protocoloMostrarLegendaDias ?? true,
         paf_proximo_numero_fisc: this.councilConfig.pafProximoNumeroFisc ?? 1,
@@ -5531,13 +5569,51 @@ class StorageService {
     return this.councilConfig.situacoesImpedidasRT || DEFAULT_COUNCIL_CONFIG.situacoesImpedidasRT || [];
   }
 
-  // CONFIGURAÇÕES DE ACESSO DE INSCRITOS (PF E PJ)
+  // CONFIGURAÇÕES DE ACESSO DE INSCRITOS (PF, PJ E CONSELHEIROS/DIRETORES)
   public getAcessosInscritoPF(): RegraAcessoInscrito {
     return this.councilConfig.acessosInscritoPF || DEFAULT_ACESSOS_INSCRITO_PF;
   }
 
   public getAcessosInscritoPJ(): RegraAcessoInscrito {
     return this.councilConfig.acessosInscritoPJ || DEFAULT_ACESSOS_INSCRITO_PJ;
+  }
+
+  public getAcessosConselheirosDiretores(): RegraAcessoConselheirosDiretores {
+    const raw = this.councilConfig.acessosConselheirosDiretores;
+    if (!raw) return DEFAULT_ACESSOS_CONSELHEIROS_DIRETORES;
+    return {
+      ...DEFAULT_ACESSOS_CONSELHEIROS_DIRETORES,
+      ...raw,
+      recursosConselheiro: {
+        ...DEFAULT_ACESSOS_CONSELHEIROS_DIRETORES.recursosConselheiro,
+        ...(raw.recursosConselheiro || {})
+      },
+      recursosDiretoria: {
+        ...DEFAULT_ACESSOS_CONSELHEIROS_DIRETORES.recursosDiretoria,
+        ...(raw.recursosDiretoria || {})
+      }
+    };
+  }
+
+  public updateAcessosConselheirosDiretores(
+    novosAcessos: Partial<RegraAcessoConselheirosDiretores>
+  ): RegraAcessoConselheirosDiretores {
+    const atual = this.getAcessosConselheirosDiretores();
+    const atualizado: RegraAcessoConselheirosDiretores = {
+      ...atual,
+      ...novosAcessos,
+      recursosConselheiro: {
+        ...atual.recursosConselheiro,
+        ...(novosAcessos.recursosConselheiro || {})
+      },
+      recursosDiretoria: {
+        ...atual.recursosDiretoria,
+        ...(novosAcessos.recursosDiretoria || {})
+      }
+    };
+    this.updateCouncilConfig({ acessosConselheirosDiretores: atualizado });
+    this.notify();
+    return atualizado;
   }
 
   public updateAcessosInscritoPF(novosAcessos: Partial<RegraAcessoInscrito>): RegraAcessoInscrito {
@@ -12463,7 +12539,7 @@ class StorageService {
     return Promise.resolve(
       runBackgroundSupabase(
         (async () => {
-          const { error } = await supabase.from('conselheiros_diretoria').upsert({
+          const basePayload = {
             id: mandato.id,
             profissional_id: mandato.profissionalId,
             profissional_nome: mandato.profissionalNome,
@@ -12479,7 +12555,21 @@ class StorageService {
             acesso_portal_conselheiro: Boolean(mandato.acessoPortalConselheiro),
             acesso_portal_diretoria: Boolean(mandato.acessoPortalDiretoria),
             observacoes: mandato.observacoes || null
+          };
+          let { error } = await supabase.from('conselheiros_diretoria').upsert({
+            ...basePayload,
+            acesso_processo_integral_paf: Boolean(mandato.acessoProcessoIntegralPaf)
           }, { onConflict: 'id' });
+          if (
+            error &&
+            (error.code === 'PGRST204' ||
+              String(error.message || '').includes('acesso_processo_integral_paf'))
+          ) {
+            const retry = await supabase
+              .from('conselheiros_diretoria')
+              .upsert(basePayload, { onConflict: 'id' });
+            error = retry.error;
+          }
           if (!error) this.broadcastRealtimeChange('conselheiros_diretoria', 'UPDATE', mandato.id);
           return { error };
         })(),

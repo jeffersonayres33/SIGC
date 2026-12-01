@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Edit3,
   Eye,
+  FileStack,
   Gavel,
   Landmark,
   Lock,
@@ -45,7 +46,9 @@ import {
   printModeloCPaf,
   printModeloDPaf
 } from '../../utils/printPafDocumento';
+import { hasPafProcessoIntegralAccess } from '../../utils/permissionUtils';
 import { ModalDetalhePaf } from '../fiscalizacao/ModalDetalhePaf';
+import { ModalProcessoIntegralPaf } from '../fiscalizacao/ModalProcessoIntegralPaf';
 import { PafAssinaturaBox } from '../fiscalizacao/PafAssinaturaBox';
 
 interface PortalConselheiroDiretoriaViewProps {
@@ -55,6 +58,7 @@ interface PortalConselheiroDiretoriaViewProps {
 export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoriaViewProps> = ({ mode }) => {
   const [tick, setTick] = useState(0);
   const [selectedPafModal, setSelectedPafModal] = useState<ProcessoAdministrativoFiscal | null>(null);
+  const [selectedProcessoIntegralPaf, setSelectedProcessoIntegralPaf] = useState<ProcessoAdministrativoFiscal | null>(null);
   const [activeQueueTab, setActiveQueueTab] = useState<'PENDENTES' | 'EM_DILIGENCIA' | 'CONCLUIDOS' | 'TODOS_PLENARIO' | 'SUSPENSAO_ART32'>('PENDENTES');
 
   // Form States — Conselheiro (Modelo D + Modelo B Diligência)
@@ -136,6 +140,33 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
   );
 
   const isInternalAdmin = authUser?.tipo !== 'PROFISSIONAL' && authUser?.tipo !== 'EMPRESA';
+  const funcionariosInternos = useMemo(() => storageService.getFuncionarios(), [tick]);
+  const regraCD = useMemo(() => storageService.getAcessosConselheirosDiretores(), [tick]);
+
+  const canViewProcessoIntegral = useMemo(
+    () => hasPafProcessoIntegralAccess(authUser, undefined, funcionariosInternos, mandatosUsuario, mode),
+    [authUser, funcionariosInternos, mandatosUsuario, mode]
+  );
+
+  const canEmitirVotoModD = isInternalAdmin || regraCD.recursosConselheiro.emitirVotoModeloD !== false;
+  const canSolicitarDiligencia = isInternalAdmin || regraCD.recursosConselheiro.solicitarDiligencias !== false;
+  const canDevolverConselheiro = isInternalAdmin || regraCD.recursosConselheiro.devolverParaAlteracao !== false;
+
+  const canDespacharModA = isInternalAdmin || regraCD.recursosDiretoria.despacharAdReferendumModeloA !== false;
+  const canDespacharModC = isInternalAdmin || regraCD.recursosDiretoria.designarRelatorModeloC !== false;
+  const canSuspenderArt32 = isInternalAdmin || regraCD.recursosDiretoria.suspenderDecisaoArt32 !== false;
+  const canDevolverDiretoria = isInternalAdmin || regraCD.recursosDiretoria.devolverParaAlteracao !== false;
+
+  const openProcessoIntegral = (p: ProcessoAdministrativoFiscal) => {
+    if (!canViewProcessoIntegral) {
+      toastService.warning(
+        'Acesso não liberado',
+        'O acesso ao Processo Integral do PAF exige liberação pelo Administrador (em Configuração > Inscrito > Conselheiros e Diretores).'
+      );
+      return;
+    }
+    setSelectedProcessoIntegralPaf(p);
+  };
 
   // Sempre busca a versão viva no store para refletir imediatamente após salvar
   const pafDiretoriaAtivo = useMemo(
@@ -265,6 +296,13 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
   const handleSalvarVotoModeloD = (e: React.FormEvent) => {
     e.preventDefault();
     if (!pafVotoAtivo) return;
+    if (!canEmitirVotoModD) {
+      toastService.warning(
+        'Recurso Bloqueado',
+        'A emissão de Folha de Voto (Modelo D) está bloqueada pelo Administrador em Configuração > Inscrito > Conselheiros e Diretores.'
+      );
+      return;
+    }
 
     const lock = getEtapaLockState(pafVotoAtivo, 'ETAPA_VOTO_RELATOR', userAccess, authUser);
     if (!lock.canActNow && !lock.canEdit) {
@@ -384,6 +422,13 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
 
   const handleSolicitarDiligenciaConselheiro = () => {
     if (!pafVotoAtivo) return;
+    if (!canSolicitarDiligencia) {
+      toastService.warning(
+        'Recurso Bloqueado',
+        'A solicitação de diligências pelos Conselheiros está bloqueada pelo Administrador em Configuração > Inscrito > Conselheiros e Diretores.'
+      );
+      return;
+    }
     const lock = getEtapaLockState(pafVotoAtivo, 'ETAPA_VOTO_RELATOR', userAccess, authUser);
     if (!lock.canActNow && !lock.canEdit) {
       toastService.error('Ação Bloqueada', 'Outro setor já deu andamento ao PAF.');
@@ -454,6 +499,13 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
 
   const handleExecutarAdReferendum = () => {
     if (!pafDiretoriaAtivo) return;
+    if (!canDespacharModA) {
+      toastService.warning(
+        'Recurso Bloqueado',
+        'O despacho Ad Referendum (Modelo A) está bloqueado pelo Administrador em Configuração > Inscrito > Conselheiros e Diretores.'
+      );
+      return;
+    }
     const lock = getEtapaLockState(pafDiretoriaAtivo, 'ETAPA_AD_REFERENDUM', userAccess, authUser);
     if (!lock.canActNow && !lock.canEdit) {
       toastService.error(
@@ -556,6 +608,13 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
 
   const handleExecutarModeloCDiretoria = () => {
     if (!pafDiretoriaAtivo) return;
+    if (!canDespacharModC) {
+      toastService.warning(
+        'Recurso Bloqueado',
+        'A designação de Relator / despacho da Diretoria (Modelo C) está bloqueada pelo Administrador em Configuração > Inscrito > Conselheiros e Diretores.'
+      );
+      return;
+    }
     const lock = getEtapaLockState(pafDiretoriaAtivo, 'ETAPA_DIRETORIA_RELATOR', userAccess, authUser);
     if (!lock.canActNow && !lock.canEdit) {
       toastService.error(
@@ -678,6 +737,13 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
 
   const handleSuspenderArt32 = () => {
     if (!pafDiretoriaAtivo) return;
+    if (!canSuspenderArt32) {
+      toastService.warning(
+        'Recurso Bloqueado',
+        'A suspensão regimental Art. 32, XXX está bloqueada pelo Administrador em Configuração > Inscrito > Conselheiros e Diretores.'
+      );
+      return;
+    }
     if (!suspensaoMotivo.trim()) {
       toastService.error('Motivo Obrigatório', 'Informe a fundamentação para suspensão com base no Art. 32, XXX do RI.');
       return;
@@ -727,6 +793,14 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
   };
 
   const handleDevolverParaAlteracao = (targetPaf: ProcessoAdministrativoFiscal) => {
+    const canDevNow = mode === 'DIRETORIA' ? canDevolverDiretoria : canDevolverConselheiro;
+    if (!canDevNow) {
+      toastService.warning(
+        'Recurso Bloqueado',
+        'A devolução de etapa para setor anterior está bloqueada pelo Administrador em Configuração > Inscrito > Conselheiros e Diretores.'
+      );
+      return;
+    }
     if (!devolucaoEtapaAlvo) {
       toastService.error('Etapa Obrigatória', 'Selecione qual etapa anterior precisa de alteração.');
       return;
@@ -880,8 +954,8 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
           </div>
         )}
 
-        {/* Devolução para setor anterior (somente enquanto a etapa atual ainda pertence à Diretoria) */}
-        {(paf.faseAtual === 'AGUARDANDO_AD_REFERENDUM' || paf.faseAtual === 'AGUARDANDO_RELATOR_DIRETORIA') && devOptions.length > 0 && (
+        {/* Devolução para setor anterior (somente enquanto a etapa atual ainda pertence à Diretoria e habilitada globalmente) */}
+        {canDevolverDiretoria && (paf.faseAtual === 'AGUARDANDO_AD_REFERENDUM' || paf.faseAtual === 'AGUARDANDO_RELATOR_DIRETORIA') && devOptions.length > 0 && (
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="font-bold text-slate-700">Encontrou inconsistência na instrução ou parecer anterior?</span>
@@ -927,7 +1001,14 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
           </div>
         )}
 
-        {etapaId === 'ETAPA_AD_REFERENDUM' && (
+        {etapaId === 'ETAPA_AD_REFERENDUM' && (!canDespacharModA ? (
+          <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 flex items-center gap-2.5">
+            <Lock className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>
+              <strong>Modelo A (Ad Referendum) bloqueado globalmente:</strong> O Administrador restringiu este recurso para Diretores em <strong>Painel do Administrador &gt; Configuração &gt; Inscrito &gt; Conselheiros e Diretores</strong>.
+            </span>
+          </div>
+        ) : (
           <div className="space-y-3 text-xs">
             <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-900">
               <strong>Modelo A — Homologação Ad Referendum (Art. 7º, §1º Res. CFF 566/2012):</strong> Autos sem defesa ou com defesa intempestiva encaminhados pela Fiscalização.
@@ -989,9 +1070,16 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
               </button>
             </div>
           </div>
-        )}
+        ))}
 
-        {etapaId === 'ETAPA_DIRETORIA_RELATOR' && (
+        {etapaId === 'ETAPA_DIRETORIA_RELATOR' && (!canDespacharModC ? (
+          <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 flex items-center gap-2.5">
+            <Lock className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>
+              <strong>Modelo C (Designação de Relator / Despacho da Diretoria) bloqueado globalmente:</strong> O Administrador restringiu este recurso para Diretores em <strong>Painel do Administrador &gt; Configuração &gt; Inscrito &gt; Conselheiros e Diretores</strong>.
+            </span>
+          </div>
+        ) : (
           <div className="space-y-3 text-xs">
             <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-lg text-indigo-900">
               <strong>Modelo C — Despacho da Diretoria & Designação de Conselheiro Relator:</strong> Selecione um Conselheiro cadastrado e vigente para relatar a defesa tempestiva.
@@ -1070,7 +1158,7 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
               </button>
             </div>
           </div>
-        )}
+        ))}
       </div>
     );
   };
@@ -1262,8 +1350,30 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
                         <div className="inline-flex items-center gap-1.5">
                           <button
                             type="button"
+                            onClick={() => openProcessoIntegral(p)}
+                            title={
+                              canViewProcessoIntegral
+                                ? 'Abrir Processo Integral (Ficha PJ, Auto, Defesa, Anexos e Decisões)'
+                                : 'Acesso ao Processo Integral requer liberação prévia do Administrador'
+                            }
+                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 font-bold rounded-lg whitespace-nowrap cursor-pointer ${
+                              canViewProcessoIntegral
+                                ? 'bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800'
+                                : 'bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-500'
+                            }`}
+                          >
+                            {canViewProcessoIntegral ? (
+                              <FileStack className="w-3.5 h-3.5 shrink-0" />
+                            ) : (
+                              <Lock className="w-3.5 h-3.5 shrink-0" />
+                            )}
+                            <span>Processo Integral</span>
+                          </button>
+
+                          <button
+                            type="button"
                             onClick={() => setSelectedPafModal(p)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg whitespace-nowrap cursor-pointer"
                           >
                             <Eye className="w-3.5 h-3.5" />
                             <span>Autos</span>
@@ -1340,22 +1450,53 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
               </div>
               <div className="text-sm font-bold text-slate-900">{pafDiretoriaAtivo.empresaRazaoSocial}</div>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setPafDiretoriaAtivoId(null);
-                setIsEditingDiretoria(false);
-              }}
-              className="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg cursor-pointer"
-            >
-              Fechar Painel
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => openProcessoIntegral(pafDiretoriaAtivo)}
+                title={
+                  canViewProcessoIntegral
+                    ? 'Consultar Processo Integral completo para embasar o despacho'
+                    : 'Acesso ao Processo Integral requer liberação prévia do Administrador'
+                }
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg whitespace-nowrap cursor-pointer ${
+                  canViewProcessoIntegral
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                    : 'bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-500'
+                }`}
+              >
+                {canViewProcessoIntegral ? (
+                  <FileStack className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>Processo Integral (Ficha PJ, AI, Defesa e Anexos)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPafDiretoriaAtivoId(null);
+                  setIsEditingDiretoria(false);
+                }}
+                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg whitespace-nowrap cursor-pointer"
+              >
+                Fechar Painel
+              </button>
+            </div>
           </div>
 
           {renderDiretoriaCompletionOrForm(pafDiretoriaAtivo)}
 
           {(pafDiretoriaAtivo.resultadoJulgamento === 'DEFERIDO' || activeQueueTab === 'SUSPENSAO_ART32') &&
             !pafDiretoriaAtivo.suspensaoDiretoriaArt32?.suspenso && (
+              !canSuspenderArt32 ? (
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 flex items-center gap-2">
+                  <Lock className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>
+                    <strong>Suspensão Art. 32, XXX bloqueada globalmente:</strong> Recurso desabilitado pelo Administrador em Configuração &gt; Inscrito &gt; Conselheiros e Diretores.
+                  </span>
+                </div>
+              ) : (
               <div className="space-y-3 text-xs pt-3 border-t border-slate-200">
                 <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-rose-900">
                   <strong>Suspensão Regimental (Art. 32, XXX do Regimento Interno):</strong> Caso haja vício ou divergência em decisão plenária pelo deferimento, a Diretoria pode suspender os efeitos e submeter o processo a reexame.
@@ -1386,6 +1527,7 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
                   <span>Assinar & Aplicar Suspensão Art. 32, XXX RI</span>
                 </button>
               </div>
+              )
             )}
         </div>
       )}
@@ -1407,12 +1549,33 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
                   {pafVotoAtivo.empresaRazaoSocial} ({pafVotoAtivo.empresaCnpj})
                 </div>
               </div>
-              <div className="flex items-center gap-2">
-                {votoLock.canActNow && (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => openProcessoIntegral(pafVotoAtivo)}
+                  title={
+                    canViewProcessoIntegral
+                      ? 'Consultar Processo Integral (Ficha PJ, Auto de Infração, Defesa com Anexos, Diligências)'
+                      : 'Acesso ao Processo Integral requer liberação prévia do Administrador'
+                  }
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg whitespace-nowrap cursor-pointer ${
+                    canViewProcessoIntegral
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                      : 'bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-500'
+                  }`}
+                >
+                  {canViewProcessoIntegral ? (
+                    <FileStack className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <Lock className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>Processo Integral</span>
+                </button>
+                {votoLock.canActNow && canSolicitarDiligencia && (
                   <button
                     type="button"
                     onClick={() => setShowDiligenciaBox(prev => !prev)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-xs font-bold rounded-lg cursor-pointer"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-xs font-bold rounded-lg whitespace-nowrap cursor-pointer"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>Solicitar Diligência (Mod. B)</span>
@@ -1421,7 +1584,7 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
                 <button
                   type="button"
                   onClick={() => printModeloDPaf(pafVotoAtivo, council)}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-lg cursor-pointer"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-lg whitespace-nowrap cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   <span>Imprimir Mod. D</span>
@@ -1492,7 +1655,7 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
                   </div>
                 )}
 
-                {pafVotoAtivo.faseAtual === 'AGUARDANDO_PLENARIA' && devOptions.length > 0 && (
+                {canDevolverConselheiro && pafVotoAtivo.faseAtual === 'AGUARDANDO_PLENARIA' && devOptions.length > 0 && (
                   <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-bold text-slate-700">Devolver processo para alteração em setor anterior?</span>
@@ -1564,7 +1727,7 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
                   );
                 })()}
 
-                {showDiligenciaBox && (
+                {showDiligenciaBox && canSolicitarDiligencia && (
                   <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl space-y-3 text-xs">
                     <div className="font-extrabold text-amber-900 uppercase">
                       Diligência Digital em Loop Fechado (Retorno Automático ao Relator)
@@ -1606,6 +1769,14 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
                   </div>
                 )}
 
+                {!canEmitirVotoModD ? (
+                  <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 flex items-center gap-2.5">
+                    <Lock className="w-4 h-4 text-rose-600 shrink-0" />
+                    <span>
+                      <strong>Folha de Voto (Modelo D) bloqueada globalmente:</strong> O Administrador desabilitou a emissão/edição de votos para Conselheiros em <strong>Painel do Administrador &gt; Configuração &gt; Inscrito &gt; Conselheiros e Diretores</strong>.
+                    </span>
+                  </div>
+                ) : (
                 <form onSubmit={handleSalvarVotoModeloD} className="space-y-4 text-xs">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
@@ -1734,6 +1905,7 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
                     </button>
                   </div>
                 </form>
+                )}
               </>
             )}
           </div>
@@ -1745,6 +1917,13 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
           paf={selectedPafModal}
           viewerContext={viewerContext}
           onClose={() => setSelectedPafModal(null)}
+        />
+      )}
+
+      {selectedProcessoIntegralPaf && (
+        <ModalProcessoIntegralPaf
+          paf={selectedProcessoIntegralPaf}
+          onClose={() => setSelectedProcessoIntegralPaf(null)}
         />
       )}
     </div>

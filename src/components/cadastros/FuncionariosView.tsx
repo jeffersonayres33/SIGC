@@ -53,6 +53,7 @@ const MODULOS_DISPONIVEIS: { id: string; nome: string; descricao: string }[] = [
   { id: 'cobranca_juridico', nome: 'Jurídico & Dívida Ativa', descricao: 'CDA, execuções e protestos' },
   { id: 'fiscalizacao', nome: 'Fiscalização de Campo', descricao: 'Autos de fiscalização, GPS e offline' },
   { id: 'paf', nome: 'PAF — Processo Administrativo Fiscal', descricao: 'Acesso à seção PAF (100% Digital), consulta e tramitação de processos fiscais' },
+  { id: 'paf_processo_integral', nome: 'PAF — Processo Integral (Dossiê Completo)', descricao: 'Acesso completo ao teor do Auto de Infração, Ficha PJ, Defesa com anexos, Diligências e Peças para embasar decisões' },
   { id: 'paf_parametros', nome: 'PAF — Parâmetros, Multas & Motor de Regras', descricao: 'Acesso ao botão Parâmetros & Multas e configuração do Motor de Regras Visual do PAF' },
   { id: 'protocolos', nome: 'Protocolos & Requerimentos', descricao: 'Processos e despachos administrativos' },
   { id: 'relatorios', nome: 'Relatórios & BI Diretoria', descricao: 'Exportações e inteligência de dados' },
@@ -410,28 +411,40 @@ export const FuncionariosView: React.FC<FuncionariosViewProps> = ({ onNavigateTo
     const modNorm = moduloId.toLowerCase().trim();
     const current = (editingFunc.permissoesModulos || []).map(m => String(m).toLowerCase().trim());
     const exists = current.includes(modNorm);
-    const updated = exists ? current.filter(m => m !== modNorm) : [...current, modNorm];
-    
+    let updated = exists ? current.filter(m => m !== modNorm) : [...current, modNorm];
+
     const currentAcoes = { ...(editingFunc.permissoesAcoes || {}) };
     if (exists) {
       currentAcoes[modNorm] = { visualizar: false, editar: false, deletar: false };
+      if (modNorm === 'paf') {
+        updated = updated.filter(m => m !== 'paf_parametros' && m !== 'paf_processo_integral');
+        currentAcoes['paf_parametros'] = { visualizar: false, editar: false, deletar: false };
+        currentAcoes['paf_processo_integral'] = { visualizar: false, editar: false, deletar: false };
+      }
     } else {
       currentAcoes[modNorm] = currentAcoes[modNorm] || { visualizar: true, editar: true, deletar: false };
       if (!currentAcoes[modNorm].visualizar) {
         currentAcoes[modNorm].visualizar = true;
       }
+      if ((modNorm === 'paf_parametros' || modNorm === 'paf_processo_integral') && !updated.includes('paf')) {
+        updated.push('paf');
+        currentAcoes['paf'] = currentAcoes['paf'] || { visualizar: true, editar: true, deletar: false };
+        if (!currentAcoes['paf'].visualizar) {
+          currentAcoes['paf'].visualizar = true;
+        }
+      }
     }
 
-    setEditingFunc({ 
-      ...editingFunc, 
-      permissoesModulos: updated,
+    setEditingFunc({
+      ...editingFunc,
+      permissoesModulos: Array.from(new Set(updated)),
       permissoesAcoes: currentAcoes
     });
   };
 
   const handleToggleAcaoModulo = (
-    moduloId: string, 
-    acao: 'visualizar' | 'editar' | 'deletar', 
+    moduloId: string,
+    acao: 'visualizar' | 'editar' | 'deletar',
     e?: React.MouseEvent
   ) => {
     if (e) e.stopPropagation();
@@ -460,19 +473,34 @@ export const FuncionariosView: React.FC<FuncionariosViewProps> = ({ onNavigateTo
 
     const hasAny = updatedModAcoes.visualizar || updatedModAcoes.editar || updatedModAcoes.deletar;
     let nextModulos = [...(editingFunc.permissoesModulos || [])].map(m => m.toLowerCase().trim());
+    const nextAcoesMap: Record<string, PermissoesAcoesModulo> = {
+      ...currentAcoes,
+      [modNorm]: updatedModAcoes
+    };
+
     if (hasAny && !nextModulos.includes(modNorm)) {
       nextModulos.push(modNorm);
     } else if (!hasAny && nextModulos.includes(modNorm)) {
       nextModulos = nextModulos.filter(m => m !== modNorm);
     }
 
+    if (hasAny && (modNorm === 'paf_parametros' || modNorm === 'paf_processo_integral') && !nextModulos.includes('paf')) {
+      nextModulos.push('paf');
+      nextAcoesMap['paf'] = nextAcoesMap['paf'] || { visualizar: true, editar: true, deletar: false };
+      if (!nextAcoesMap['paf'].visualizar) {
+        nextAcoesMap['paf'].visualizar = true;
+      }
+    }
+    if (!hasAny && modNorm === 'paf') {
+      nextModulos = nextModulos.filter(m => m !== 'paf_parametros' && m !== 'paf_processo_integral');
+      nextAcoesMap['paf_parametros'] = { visualizar: false, editar: false, deletar: false };
+      nextAcoesMap['paf_processo_integral'] = { visualizar: false, editar: false, deletar: false };
+    }
+
     setEditingFunc({
       ...editingFunc,
-      permissoesModulos: nextModulos,
-      permissoesAcoes: {
-        ...currentAcoes,
-        [modNorm]: updatedModAcoes
-      }
+      permissoesModulos: Array.from(new Set(nextModulos)),
+      permissoesAcoes: nextAcoesMap
     });
   };
 
@@ -1582,6 +1610,10 @@ export const FuncionariosView: React.FC<FuncionariosViewProps> = ({ onNavigateTo
                           Mínimo
                         </button>
                       </div>
+                    </div>
+
+                    <div className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-600">
+                      Libere aqui para cada funcionário o acesso ao <strong>PAF</strong>, ao <strong>PAF — Processo Integral</strong> e ao botão <strong>PAF — Parâmetros, Multas &amp; Motor de Regras</strong>. (Para Conselheiros e Diretores, configure globalmente em <strong>Configuração &gt; Inscrito &gt; Conselheiros e Diretores</strong>.)
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
