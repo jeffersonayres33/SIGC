@@ -125,8 +125,20 @@ export function isRecursoPJLiberado(
 }
 
 /**
+ * Verifica se o usuário é Administrador Geral Master irrestrito (não um colaborador comum).
+ */
+export function isUnrestrictedAdmin(user: AuthUser | null | undefined): boolean {
+  if (!user) return false;
+  if (isMasterDeveloper(user) && user.tipo !== 'PROFISSIONAL' && user.tipo !== 'EMPRESA') {
+    return true;
+  }
+  return user.tipo === 'ADMIN' && user.role === 'ADMIN';
+}
+
+/**
  * Verifica se o usuário autenticado possui permissão concedida para acessar a seção ou módulo especificado.
  * ISOLAMENTO ESTRITO: Inscritos (PF ou PJ) só podem acessar os recursos do seu respectivo portal.
+ * Colaboradores internos só acessam exatamente os módulos liberados em seu cadastro.
  */
 export function hasModulePermission(
   user: AuthUser | null | undefined, 
@@ -144,26 +156,21 @@ export function hasModulePermission(
     return true;
   }
 
+  // REGRA ESTRITA DEV: Seção DEV, Dev Configuração ou Microsserviços só podem ser acessados por quem for Master Developer ou perfil DEVELOPER
+  if (rawSection === 'dev' || rawSection === 'dev_configuracao' || targetModule === 'dev' || targetModule === 'microsservicos') {
+    return isMasterDeveloper(user) || activeRole === 'DEVELOPER';
+  }
+
   // Se o Master Developer NÃO estiver simulando um papel restrito e não for perfil de inscrito, tem acesso total
-  if (isMasterDeveloper(user) && !simulatedRole && user.tipo !== 'PROFISSIONAL' && user.tipo !== 'EMPRESA') {
+  if (isMasterDeveloper(user) && (!simulatedRole || simulatedRole === user.role) && user.tipo !== 'PROFISSIONAL' && user.tipo !== 'EMPRESA') {
     return true;
   }
 
   const userPerms = (user.permissoes || []).map(p => String(p).toLowerCase().trim());
 
-  // Se o usuário possui permissões individuais explícitas salvas, o acesso individual é soberano
-  if (userPerms.length > 0) {
-    if (userPerms.includes(targetModule) || userPerms.includes(rawSection)) {
-      return true;
-    }
-  }
-
-  // Se não estiver explicitamente liberado na lista individual e não for Master Developer, aplica restrição de papel caso simulado
-  if (simulatedRole) {
+  // Se o usuário possui simulação explícita diferente do papel próprio, aplica regra do papel simulado
+  if (simulatedRole && simulatedRole !== user.role) {
     if (activeRole === 'ADMIN' || activeRole === 'DEVELOPER') {
-      if (targetModule === 'dev' || targetModule === 'dev_configuracao' || targetModule === 'microsservicos') {
-        return isMasterDeveloper(user) || activeRole === 'DEVELOPER';
-      }
       return true;
     }
     if (activeRole === 'FISCAL') {
@@ -294,15 +301,12 @@ export function hasModulePermission(
     return false;
   }
 
-  // REGRA ESTRITA DEV: Seção DEV, Dev Configuração ou Microsserviços só podem ser acessados por quem for Master Developer ou perfil DEVELOPER
-  if (rawSection === 'dev' || rawSection === 'dev_configuracao' || targetModule === 'dev' || targetModule === 'microsservicos') {
-    return isMasterDeveloper(user) || user.role === 'DEVELOPER';
-  }
-
   // ============================================================================
   // USUÁRIOS ADMINISTRATIVOS E COLABORADORES INTERNOS DO CONSELHO
+  // Apenas Super Administrador (tipo ADMIN + role ADMIN ou Master Developer) possui acesso irrestrito.
+  // Demais funcionários seguem ESTRITAMENTE os módulos liberados em user.permissoes.
   // ============================================================================
-  if (user.role === 'ADMIN' || user.tipo === 'ADMIN') {
+  if (isUnrestrictedAdmin(user)) {
     return true;
   }
 
@@ -310,15 +314,41 @@ export function hasModulePermission(
     return targetModule === 'dashboard';
   }
 
-  // Colaboradores com acesso a configurações ou formulários também podem gerenciar WebSITE e Transparência quando não bloqueados
-  if ((targetModule === 'website' || targetModule === 'transparencia') && (userPerms.includes('configuracoes') || userPerms.includes('admin'))) {
+  // Correspondência direta exata do módulo liberado no cadastro do funcionário
+  if (userPerms.includes(targetModule) || userPerms.includes(rawSection)) {
     return true;
   }
 
-  // Permissões do Portal do Inscrito para Funcionários e Colaboradores
+  // Permissões do Portal do Inscrito para Funcionários e Colaboradores (APENAS quando explicitamente liberadas)
   const hasPortalGeral = userPerms.includes('portal_inscrito');
-  const hasPortalPF = userPerms.includes('portal_inscrito_pf') || userPerms.includes('profissionais');
-  const hasPortalPJ = userPerms.includes('portal_inscrito_pj') || userPerms.includes('empresas');
+  const hasPortalPF = userPerms.includes('portal_inscrito_pf');
+  const hasPortalPJ = userPerms.includes('portal_inscrito_pj');
+
+  if (rawSection === 'portal_profissional_conselheiro') {
+    if (!hasPortalGeral && !hasPortalPF) return false;
+    const regraCD = storageService.getAcessosConselheirosDiretores();
+    if (!regraCD.permiteAcessoPortalConselheiro) return false;
+    const mandatos = storageService.getMandatosByProfissional(user.id, user.documentoLimpo || user.documento, user.numeroInscricao);
+    return (
+      activeRole === 'DIRETORIA' ||
+      mandatos.some(
+        m =>
+          storageService.isMandatoVigente(m) &&
+          (m.tipoMandato === 'CONSELHEIRO_REGIONAL' || m.tipoMandato === 'CONSELHEIRO_FEDERAL')
+      )
+    );
+  }
+
+  if (rawSection === 'portal_profissional_diretoria') {
+    if (!hasPortalGeral && !hasPortalPF) return false;
+    const regraCD = storageService.getAcessosConselheirosDiretores();
+    if (!regraCD.permiteAcessoPortalDiretoria) return false;
+    const mandatos = storageService.getMandatosByProfissional(user.id, user.documentoLimpo || user.documento, user.numeroInscricao);
+    return (
+      activeRole === 'DIRETORIA' ||
+      mandatos.some(m => storageService.isMandatoVigente(m) && m.tipoMandato === 'DIRETORIA')
+    );
+  }
 
   if (hasPortalGeral) {
     if (rawSection.startsWith('portal_') || targetModule === 'portal_inscrito') {
@@ -349,11 +379,11 @@ export function hasModulePermission(
   }
 
   if (targetModule === 'conselheiros_diretoria') {
-    return userPerms.includes('conselheiros_diretoria') || userPerms.includes('paf') || userPerms.includes('configuracoes');
+    return userPerms.includes('conselheiros_diretoria');
   }
 
   if (targetModule === 'funcionarios') {
-    return userPerms.includes('funcionarios') || userPerms.includes('configuracoes');
+    return userPerms.includes('funcionarios');
   }
 
   if (targetModule === 'configuracoes') {
@@ -533,15 +563,19 @@ export function hasPafProcessoIntegralAccess(
   );
 
   // Administrador Geral / Master (quando não está simulando outro papel)
-  if (!simulatedRole) {
+  if (!simulatedRole || simulatedRole === user.role) {
+    const cargoLower = (func?.cargoNome || '').toLowerCase();
     const isAdminFunc =
       Boolean(func) &&
       (func!.cpf.replace(/\D/g, '') === MASTER_DEVELOPER_CPF ||
+        func!.id === '00000000-0000-4000-a000-000000000001' ||
+        func!.id === 'func-admin-master' ||
         func!.cargoId === 'crg-dev' ||
-        (func!.cargoNome || '').toLowerCase().includes('administrador') ||
+        cargoLower.includes('administrador geral') ||
+        cargoLower.includes('super admin') ||
         func!.matricula === '0' ||
         func!.matricula === '1');
-    if (isAdminFunc || (!func && user.role === 'ADMIN')) {
+    if (isAdminFunc || (!func && user.tipo === 'ADMIN' && user.role === 'ADMIN')) {
       return true;
     }
   }

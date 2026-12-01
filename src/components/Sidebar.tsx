@@ -82,6 +82,7 @@ export type MainSection =
 const SIDEBAR_ROLES: { role: UserRole; label: string; icon: any; color: string }[] = [
   { role: 'DEVELOPER', label: '👑 Desenvolvedor Master', icon: ShieldCheck, color: 'text-purple-700 bg-purple-50 border-purple-200' },
   { role: 'ADMIN', label: '🛡️ Administrador Geral', icon: ShieldAlert, color: 'text-red-700 bg-red-50 border-red-200' },
+  { role: 'FUNCIONARIO', label: '💼 Colaborador Administrativo', icon: Briefcase, color: 'text-slate-700 bg-slate-50 border-slate-300' },
   { role: 'FISCAL', label: '🧭 Fiscal de Campo (GPS)', icon: Compass, color: 'text-emerald-700 bg-emerald-50 border-emerald-200' },
   { role: 'FINANCEIRO', label: '🪙 Setor Financeiro', icon: Coins, color: 'text-amber-700 bg-amber-50 border-amber-200' },
   { role: 'JURIDICO', label: '⚖️ Jurídico & Dívida Ativa', icon: Scale, color: 'text-purple-700 bg-purple-50 border-purple-200' },
@@ -153,12 +154,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const supabaseInfo = storageService.getSupabaseStatus();
   const pafsAll = storageService.getPafs();
-  const pafsDefesaPendenteCount = isInternalAdmin ? pafsAll.filter(p => Boolean(p.defesaPendenteAcao)).length : 0;
-  const pafsNovoAutoCount = isInternalAdmin
+  const pafsDefesaPendenteCount = (isInternalAdmin && checkPerm('paf')) ? pafsAll.filter(p => Boolean(p.defesaPendenteAcao)).length : 0;
+  const pafsNovoAutoCount = (isInternalAdmin && checkPerm('paf'))
     ? pafsAll.filter(p => evaluatePafVisualRules(p, councilConfig.pafRegrasVisuais).notifyBlueMenu).length
     : 0;
-  const canAccessConselheiro = isInternalAdmin || checkPerm('portal_profissional_conselheiro');
-  const canAccessDiretoria = isInternalAdmin || checkPerm('portal_profissional_diretoria');
+  const canAccessConselheiro = checkPerm('portal_profissional_conselheiro');
+  const canAccessDiretoria = checkPerm('portal_profissional_diretoria');
   const userDocLimpo = (authUser?.documentoLimpo || authUser?.documento || '').replace(/\D/g, '');
   const pafsConselheiroCount = canAccessConselheiro
     ? pafsAll.filter(p => {
@@ -776,7 +777,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
 
           {/* Portal do Inscrito (Grupo Pai com SubMenus Profissional e Empresa) */}
-          {(checkPerm('portal_inscrito') || checkPerm('portal_inscrito_pf') || checkPerm('portal_inscrito_pj') || checkPerm('profissionais') || checkPerm('empresas')) && (
+          {(checkPerm('portal_inscrito') || checkPerm('portal_inscrito_pf') || checkPerm('portal_inscrito_pj')) && (
             <div>
               <button
                 onClick={() => toggleGroup('portalInscrito')}
@@ -796,7 +797,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {openGroups.portalInscrito && (
                 <div className="ml-2 pl-2 border-l-2 border-cyan-200/80 space-y-2 mt-1">
                   {/* SubMenu 1: Profissional (PF) */}
-                  {(isProfissionalAccess || isInternalAdmin) && (
+                  {(isProfissionalAccess || (isInternalAdmin && (checkPerm('portal_inscrito') || checkPerm('portal_inscrito_pf')))) && (
                     <div>
                       <button
                         onClick={() => toggleGroup('portalProfissional')}
@@ -815,65 +816,75 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
                       {openGroups.portalProfissional && (
                         <div className="ml-3 pl-2 border-l border-cyan-200/80 space-y-1 mt-1">
-                          <button
-                            onClick={() => handleSelect('portal_profissional_perfil')}
-                            className={`w-full flex items-center space-x-2 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                              activeSection === 'portal_profissional_perfil' || activeSection === 'portal_inscrito_pf'
-                                ? 'bg-cyan-600 text-white font-bold shadow-xs'
-                                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                            }`}
-                          >
-                            <User className="w-3 h-3" />
-                            <span>Dados Cadastrais</span>
-                          </button>
+                          {checkPerm('portal_profissional_perfil') && (
+                            <button
+                              onClick={() => handleSelect('portal_profissional_perfil')}
+                              className={`w-full flex items-center space-x-2 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                                activeSection === 'portal_profissional_perfil' || activeSection === 'portal_inscrito_pf'
+                                  ? 'bg-cyan-600 text-white font-bold shadow-xs'
+                                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                              }`}
+                            >
+                              <User className="w-3 h-3" />
+                              <span>Dados Cadastrais</span>
+                            </button>
+                          )}
 
-                          <button
-                            onClick={() => handleSelect('portal_profissional_anuidade')}
-                            className={`w-full flex items-center space-x-2 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                              activeSection === 'portal_profissional_anuidade'
-                                ? 'bg-cyan-600 text-white font-bold shadow-xs'
-                                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                            }`}
-                          >
-                            <Coins className="w-3 h-3" />
-                            <span>Anuidade</span>
-                          </button>
+                          {checkPerm('portal_profissional_anuidade') && (
+                            <button
+                              onClick={() => handleSelect('portal_profissional_anuidade')}
+                              className={`w-full flex items-center space-x-2 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                                activeSection === 'portal_profissional_anuidade'
+                                  ? 'bg-cyan-600 text-white font-bold shadow-xs'
+                                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                              }`}
+                            >
+                              <Coins className="w-3 h-3" />
+                              <span>Anuidade</span>
+                            </button>
+                          )}
 
-                          <button
-                            onClick={() => handleSelect('portal_profissional_protocolo')}
-                            className={`w-full flex items-center space-x-2 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                              activeSection === 'portal_profissional_protocolo'
-                                ? 'bg-cyan-600 text-white font-bold shadow-xs'
-                                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                            }`}
-                          >
-                            <FileText className="w-3 h-3" />
-                            <span>Protocolo</span>
-                          </button>
+                          {checkPerm('portal_profissional_protocolo') && (
+                            <button
+                              onClick={() => handleSelect('portal_profissional_protocolo')}
+                              className={`w-full flex items-center space-x-2 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                                activeSection === 'portal_profissional_protocolo'
+                                  ? 'bg-cyan-600 text-white font-bold shadow-xs'
+                                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                              }`}
+                            >
+                              <FileText className="w-3 h-3" />
+                              <span>Protocolo</span>
+                            </button>
+                          )}
 
-                          <button
-                            onClick={() => handleSelect('portal_profissional_requerimento')}
-                            className={`w-full flex items-center space-x-2 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                              activeSection === 'portal_profissional_requerimento'
-                                ? 'bg-cyan-600 text-white font-bold shadow-xs'
-                                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                            }`}
-                          >
-                            <Send className="w-3 h-3" />
-                            <span>Requerimento</span>
-                          </button>
+                          {checkPerm('portal_profissional_requerimento') && (
+                            <button
+                              onClick={() => handleSelect('portal_profissional_requerimento')}
+                              className={`w-full flex items-center space-x-2 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                                activeSection === 'portal_profissional_requerimento'
+                                  ? 'bg-cyan-600 text-white font-bold shadow-xs'
+                                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                              }`}
+                            >
+                              <Send className="w-3 h-3" />
+                              <span>Requerimento</span>
+                            </button>
+                          )}
 
-                          <button
-                            onClick={() => handleSelect('portal_profissional_formularios')}
-                            className={`w-full flex items-center space-x-2 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                              activeSection === 'portal_profissional_formularios'
-                                ? 'bg-cyan-600 text-white font-bold shadow-xs'
-                                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                            }`}
-                          >
-                            <FormInput className="w-3 h-3" />
-                            <span>Formulários</span>
-                          </button>
+                          {checkPerm('portal_profissional_formularios') && (
+                            <button
+                              onClick={() => handleSelect('portal_profissional_formularios')}
+                              className={`w-full flex items-center space-x-2 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                                activeSection === 'portal_profissional_formularios'
+                                  ? 'bg-cyan-600 text-white font-bold shadow-xs'
+                                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                              }`}
+                            >
+                              <FormInput className="w-3 h-3" />
+                              <span>Formulários</span>
+                            </button>
+                          )}
 
                           {canAccessConselheiro && (
                             <button
@@ -934,7 +945,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   )}
 
                   {/* SubMenu 2: Empresa (PJ) */}
-                  {(isEmpresaAccess || isInternalAdmin) && (
+                  {(isEmpresaAccess || (isInternalAdmin && (checkPerm('portal_inscrito') || checkPerm('portal_inscrito_pj')))) && (
                     <div>
                       <button
                         onClick={() => toggleGroup('portalEmpresa')}
@@ -953,65 +964,75 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
                       {openGroups.portalEmpresa && (
                         <div className="ml-3 pl-2 border-l border-teal-200/80 space-y-1 mt-1">
-                          <button
-                            onClick={() => handleSelect('portal_empresa_perfil')}
-                            className={`w-full flex items-center space-x-2 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                              activeSection === 'portal_empresa_perfil' || activeSection === 'portal_inscrito_pj'
-                                ? 'bg-teal-600 text-white font-bold shadow-xs'
-                                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                            }`}
-                          >
-                            <Building2 className="w-3 h-3" />
-                            <span>Dados Cadastrais</span>
-                          </button>
+                          {checkPerm('portal_empresa_perfil') && (
+                            <button
+                              onClick={() => handleSelect('portal_empresa_perfil')}
+                              className={`w-full flex items-center space-x-2 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                                activeSection === 'portal_empresa_perfil' || activeSection === 'portal_inscrito_pj'
+                                  ? 'bg-teal-600 text-white font-bold shadow-xs'
+                                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                              }`}
+                            >
+                              <Building2 className="w-3 h-3" />
+                              <span>Dados Cadastrais</span>
+                            </button>
+                          )}
 
-                          <button
-                            onClick={() => handleSelect('portal_empresa_anuidade')}
-                            className={`w-full flex items-center space-x-2 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                              activeSection === 'portal_empresa_anuidade'
-                                ? 'bg-teal-600 text-white font-bold shadow-xs'
-                                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                            }`}
-                          >
-                            <Coins className="w-3 h-3" />
-                            <span>Anuidade</span>
-                          </button>
+                          {checkPerm('portal_empresa_anuidade') && (
+                            <button
+                              onClick={() => handleSelect('portal_empresa_anuidade')}
+                              className={`w-full flex items-center space-x-2 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                                activeSection === 'portal_empresa_anuidade'
+                                  ? 'bg-teal-600 text-white font-bold shadow-xs'
+                                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                              }`}
+                            >
+                              <Coins className="w-3 h-3" />
+                              <span>Anuidade</span>
+                            </button>
+                          )}
 
-                          <button
-                            onClick={() => handleSelect('portal_empresa_protocolo')}
-                            className={`w-full flex items-center space-x-2 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                              activeSection === 'portal_empresa_protocolo'
-                                ? 'bg-teal-600 text-white font-bold shadow-xs'
-                                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                            }`}
-                          >
-                            <FileText className="w-3 h-3" />
-                            <span>Protocolo</span>
-                          </button>
+                          {checkPerm('portal_empresa_protocolo') && (
+                            <button
+                              onClick={() => handleSelect('portal_empresa_protocolo')}
+                              className={`w-full flex items-center space-x-2 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                                activeSection === 'portal_empresa_protocolo'
+                                  ? 'bg-teal-600 text-white font-bold shadow-xs'
+                                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                              }`}
+                            >
+                              <FileText className="w-3 h-3" />
+                              <span>Protocolo</span>
+                            </button>
+                          )}
 
-                          <button
-                            onClick={() => handleSelect('portal_empresa_requerimento')}
-                            className={`w-full flex items-center space-x-2 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                              activeSection === 'portal_empresa_requerimento'
-                                ? 'bg-teal-600 text-white font-bold shadow-xs'
-                                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                            }`}
-                          >
-                            <Send className="w-3 h-3" />
-                            <span>Requerimento</span>
-                          </button>
+                          {checkPerm('portal_empresa_requerimento') && (
+                            <button
+                              onClick={() => handleSelect('portal_empresa_requerimento')}
+                              className={`w-full flex items-center space-x-2 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                                activeSection === 'portal_empresa_requerimento'
+                                  ? 'bg-teal-600 text-white font-bold shadow-xs'
+                                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                              }`}
+                            >
+                              <Send className="w-3 h-3" />
+                              <span>Requerimento</span>
+                            </button>
+                          )}
 
-                          <button
-                            onClick={() => handleSelect('portal_empresa_formularios')}
-                            className={`w-full flex items-center space-x-2 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                              activeSection === 'portal_empresa_formularios'
-                                ? 'bg-teal-600 text-white font-bold shadow-xs'
-                                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                            }`}
-                          >
-                            <FormInput className="w-3 h-3" />
-                            <span>Formulários</span>
-                          </button>
+                          {checkPerm('portal_empresa_formularios') && (
+                            <button
+                              onClick={() => handleSelect('portal_empresa_formularios')}
+                              className={`w-full flex items-center space-x-2 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                                activeSection === 'portal_empresa_formularios'
+                                  ? 'bg-teal-600 text-white font-bold shadow-xs'
+                                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                              }`}
+                            >
+                              <FormInput className="w-3 h-3" />
+                              <span>Formulários</span>
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
@@ -1246,7 +1267,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     )}
 
                     {/* CADASTRO DE FUNCIONÁRIOS */}
-                    {(checkPerm( 'funcionarios') || checkPerm( 'configuracoes')) && (
+                    {checkPerm('funcionarios') && (
                       <button
                         onClick={() => handleSelect('funcionarios')}
                         className={`w-full flex items-center space-x-2 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
@@ -1328,7 +1349,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     )}
 
                     {/* Parâmetros Administrativos */}
-                    {(checkPerm( 'cadastros_basicos') || checkPerm( 'configuracoes')) && (
+                    {checkPerm('cadastros_basicos') && (
                       <button
                         onClick={() => handleSelect('cadastros_basicos', 'ADMIN')}
                         className={`w-full flex items-center space-x-2 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${

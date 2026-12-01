@@ -350,6 +350,16 @@ export const FuncionariosView: React.FC<FuncionariosViewProps> = ({ onNavigateTo
     }
     const prof = storageService.findProfissionalByInscricao(inscricao);
     if (prof) {
+      const currentCpf = (editingFunc?.cpf || '').replace(/\D/g, '');
+      const profCpf = (prof.cpf || '').replace(/\D/g, '');
+      if (currentCpf.length === 11 && profCpf.length === 11 && currentCpf !== profCpf) {
+        toastService.warning(
+          'CPF Divergente — Vínculo Bloqueado',
+          `A inscrição "${prof.inscricao}" pertence ao profissional ${prof.nome} (CPF ${prof.cpf}), que diverge do CPF informado (${editingFunc?.cpf}).`
+        );
+        return;
+      }
+
       setEditingFunc(prev => {
         if (!prev) return prev;
         return {
@@ -564,13 +574,27 @@ export const FuncionariosView: React.FC<FuncionariosViewProps> = ({ onNavigateTo
     }
 
     // 1. Validação de duplicidade de CPF em funcionários
-    const dupCpf = funcionarios.find(f => f.id !== editingFunc.id && f.cpf.replace(/\D/g, '') === cleanCpf);
+    const dupCpf = funcionarios.find(f => f.id !== editingFunc.id && (f.cpf || '').replace(/\D/g, '') === cleanCpf);
     if (dupCpf) {
       toastService.warning(
         'CPF Já Cadastrado',
         `Não é possível salvar: já existe um colaborador cadastrado com este CPF (${maskCPF(cleanCpf)}): ${dupCpf.nome} (Matrícula: ${dupCpf.matricula}).`
       );
       return;
+    }
+
+    // 2. Validação anti-vínculo cruzado de Inscrição Profissional de outro CPF
+    const inscCandidata = (editingFunc.numeroInscricaoProfissional || editingFunc.numeroInscricao || '').trim();
+    if (editingFunc.possuiInscricaoProfissional && inscCandidata) {
+      const profByInsc = storageService.findProfissionalByInscricao(inscCandidata);
+      const profCpfDigits = (profByInsc?.cpf || '').replace(/\D/g, '');
+      if (profByInsc && profCpfDigits.length === 11 && profCpfDigits !== cleanCpf) {
+        toastService.warning(
+          'CPF Divergente na Inscrição Profissional',
+          `Não é possível vincular a inscrição "${profByInsc.inscricao}" ao funcionário "${editingFunc.nome}" porque ela pertence a ${profByInsc.nome} (CPF ${profByInsc.cpf}).`
+        );
+        return;
+      }
     }
 
     const matriculaFinal = (editingFunc.matricula && /^\d+$/.test(String(editingFunc.matricula).trim()))

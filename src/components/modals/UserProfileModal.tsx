@@ -62,10 +62,15 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
     setNomeDisplay(authUser.nome || '');
 
+    const cleanAuthDoc = (authUser.documentoLimpo || authUser.documento || '').replace(/\D/g, '');
+
     // Carrega dados detalhados conforme o tipo de usuário
     if (authUser.tipo === 'PROFISSIONAL') {
       const profs = storageService.getProfissionais();
-      const prof = profs.find(p => p.cpf === authUser.documento || p.id === authUser.id) as any;
+      const prof = profs.find(p =>
+        (Boolean(authUser.id) && p.id === authUser.id) ||
+        (cleanAuthDoc.length === 11 && (p.cpf || '').replace(/\D/g, '') === cleanAuthDoc)
+      ) as any;
       if (prof) {
         setEmail(prof.emailPessoal || prof.emailComercial || authUser.email || '');
         setTelefone(prof.celular || prof.telefone || '');
@@ -81,7 +86,10 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       }
     } else if (authUser.tipo === 'EMPRESA') {
       const emps = storageService.getEmpresas();
-      const emp = emps.find(e => e.cnpj === authUser.documento || e.id === authUser.id) as any;
+      const emp = emps.find(e =>
+        (Boolean(authUser.id) && e.id === authUser.id) ||
+        (cleanAuthDoc.length === 14 && (e.cnpj || '').replace(/\D/g, '') === cleanAuthDoc)
+      ) as any;
       if (emp) {
         setEmail(emp.email || authUser.email || '');
         setTelefone(emp.telefone || '');
@@ -98,7 +106,10 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     } else {
       // FUNCIONARIO / ADMIN
       const funcs = storageService.getFuncionarios();
-      const func = funcs.find(f => f.cpf === authUser.documento || f.id === authUser.id) as any;
+      const func = funcs.find(f =>
+        (Boolean(authUser.id) && f.id === authUser.id) ||
+        (cleanAuthDoc.length === 11 && (f.cpf || '').replace(/\D/g, '') === cleanAuthDoc)
+      ) as any;
       if (func) {
         setEmail(func.email || authUser.email || '');
         setTelefone(func.celular || func.telefone || '');
@@ -140,9 +151,14 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     e.preventDefault();
     setIsSubmittingProfile(true);
 
+    const cleanAuthDoc = (authUser.documentoLimpo || authUser.documento || '').replace(/\D/g, '');
+
     if (authUser.tipo === 'PROFISSIONAL') {
       const profs = storageService.getProfissionais();
-      const target = profs.find(p => p.cpf === authUser.documento || p.id === authUser.id) as any;
+      const target = profs.find(p =>
+        (Boolean(authUser.id) && p.id === authUser.id) ||
+        (cleanAuthDoc.length === 11 && (p.cpf || '').replace(/\D/g, '') === cleanAuthDoc)
+      ) as any;
       if (target) {
         target.emailPessoal = email;
         target.celular = telefone;
@@ -157,7 +173,10 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       }
     } else if (authUser.tipo === 'EMPRESA') {
       const emps = storageService.getEmpresas();
-      const target = emps.find(e => e.cnpj === authUser.documento || e.id === authUser.id) as any;
+      const target = emps.find(e =>
+        (Boolean(authUser.id) && e.id === authUser.id) ||
+        (cleanAuthDoc.length === 14 && (e.cnpj || '').replace(/\D/g, '') === cleanAuthDoc)
+      ) as any;
       if (target) {
         target.email = email;
         target.telefone = telefone;
@@ -173,7 +192,10 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       }
     } else {
       const funcs = storageService.getFuncionarios();
-      const target = funcs.find(f => f.cpf === authUser.documento || f.id === authUser.id) as any;
+      const target = funcs.find(f =>
+        (Boolean(authUser.id) && f.id === authUser.id) ||
+        (cleanAuthDoc.length === 11 && (f.cpf || '').replace(/\D/g, '') === cleanAuthDoc)
+      ) as any;
       if (target) {
         target.email = email;
         target.celular = telefone;

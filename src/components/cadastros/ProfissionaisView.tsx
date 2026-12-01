@@ -780,6 +780,16 @@ export const ProfissionaisView: React.FC<ProfissionaisViewProps> = ({ onOpenBole
     }
     const func = storageService.findFuncionarioByMatricula(matricula);
     if (func) {
+      const currentCpf = (editingProfissional?.cpf || '').replace(/\D/g, '');
+      const funcCpf = (func.cpf || '').replace(/\D/g, '');
+      if (currentCpf.length === 11 && funcCpf.length === 11 && currentCpf !== funcCpf) {
+        toastService.warning(
+          'CPF Divergente — Vínculo Bloqueado',
+          `A matrícula "${func.matricula}" pertence ao colaborador ${func.nome} (CPF ${func.cpf}), que diverge do CPF informado (${editingProfissional?.cpf}).`
+        );
+        return;
+      }
+
       setEditingProfissional(prev => {
         if (!prev) return prev;
         return {
@@ -889,6 +899,18 @@ export const ProfissionaisView: React.FC<ProfissionaisViewProps> = ({ onOpenBole
         `Não é possível salvar: já existe um profissional cadastrado com este CPF (${maskCPF(cleanCpfDigits)}): ${duplicateProf.nome} (Inscrição: ${duplicateProf.inscricao}).`
       );
       return;
+    }
+
+    if (editingProfissional.eColaboradorCRF && editingProfissional.matriculaColaborador?.trim()) {
+      const funcByMat = storageService.findFuncionarioByMatricula(editingProfissional.matriculaColaborador);
+      const funcCpfDigits = (funcByMat?.cpf || '').replace(/\D/g, '');
+      if (funcByMat && funcCpfDigits.length === 11 && cleanCpfDigits.length === 11 && funcCpfDigits !== cleanCpfDigits) {
+        toastService.warning(
+          'CPF Divergente na Matrícula Funcional',
+          `Não é possível vincular a matrícula "${funcByMat.matricula}" ao profissional "${editingProfissional.nome}" porque ela pertence a ${funcByMat.nome} (CPF ${funcByMat.cpf}).`
+        );
+        return;
+      }
     }
 
 

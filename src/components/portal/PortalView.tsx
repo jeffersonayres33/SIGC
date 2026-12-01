@@ -67,11 +67,26 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
     return () => unsub();
   }, []);
 
-  // Professional state initialized with real database data
+  // Professional state initialized strictly from authenticated user's CPF/ID (never falls back to allProfs[0])
   const authUser = storageService.getCurrentAuthUser();
+  const cleanUserDoc = (authUser?.documentoLimpo || authUser?.documento || '').replace(/\D/g, '');
   const allProfs = storageService.getProfissionais();
-  const initialProf = allProfs.find(p => p.cpf === authUser?.documento || p.inscricao === authUser?.numeroInscricao || p.emailPessoal === authUser?.email) || allProfs[0];
-  const [profData, setProfData] = useState<Profissional>(initialProf ? JSON.parse(JSON.stringify(initialProf)) : allProfs[0]);
+  const initialProf =
+    allProfs.find(
+      (p) =>
+        (cleanUserDoc.length === 11 && (p.cpf || '').replace(/\D/g, '') === cleanUserDoc) ||
+        ((authUser?.tipo === 'PROFISSIONAL' || authUser?.role === 'PORTAL_PROFISSIONAL') &&
+          Boolean(authUser?.id) &&
+          p.id === authUser.id)
+    ) || null;
+  const [profData, setProfData] = useState<Profissional | null>(() =>
+    initialProf ? JSON.parse(JSON.stringify(initialProf)) : null
+  );
+
+  useEffect(() => {
+    setProfData(initialProf ? JSON.parse(JSON.stringify(initialProf)) : null);
+  }, [initialProf?.id, cleanUserDoc, authUser?.id, authUser?.tipo]);
+
   const [isSearchingCep, setIsSearchingCep] = useState(false);
   const [abaVinculos, setAbaVinculos] = useState<'ATIVOS' | 'HISTORICO'>('ATIVOS');
 
@@ -95,15 +110,15 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
   const podeEnviarReqPJ = regraPJ.recursosPortal?.requerimentoEletronico?.permiteEditar ?? true;
   const podeEmitirCrtPJ = isRecursoPJLiberado('certidaoCrtDigital');
 
-  // Enterprise state
+  // Enterprise state initialized strictly from authenticated PJ user's CNPJ/ID (never falls back to allEmpresas[0])
   const allEmpresas = storageService.getEmpresas();
   const empresaLogada =
     allEmpresas.find(
       (e) =>
         (authUser?.tipo === 'EMPRESA' || authUser?.role === 'PORTAL_EMPRESA') &&
-        (e.id === authUser?.id ||
-          (authUser?.documentoLimpo && (e.cnpj || '').replace(/\D/g, '') === authUser.documentoLimpo))
-    ) || allEmpresas[0];
+        ((Boolean(authUser?.id) && e.id === authUser.id) ||
+          (cleanUserDoc.length === 14 && (e.cnpj || '').replace(/\D/g, '') === cleanUserDoc))
+    ) || null;
 
   // Petition subjects from Cadastros Básicos
   const assuntosPF = storageService.getCadastrosBasicos('ASSUNTO_REQUERIMENTO_PF').filter(i => i.ativo);
@@ -117,21 +132,22 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
   const [protocoloDetalhesPJ, setProtocoloDetalhesPJ] = useState('');
 
   const handleCepChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!profData) return;
     const raw = e.target.value;
     const masked = maskCEP(raw);
-    setProfData(prev => ({ ...prev, cep: masked }));
+    setProfData(prev => (prev ? { ...prev, cep: masked } : prev));
     if (raw.replace(/\D/g, '').length === 8) {
       setIsSearchingCep(true);
       const res = await fetchAddressByCEP(masked);
       setIsSearchingCep(false);
       if (res && !res.erro) {
-        setProfData(prev => ({
+        setProfData(prev => (prev ? {
           ...prev,
           endereco: res.logradouro || prev.endereco,
           bairro: res.bairro || prev.bairro,
           cidade: res.localidade ? res.localidade.toUpperCase() : prev.cidade,
           uf: res.uf || prev.uf
-        }));
+        } : prev));
         toastService.success('Endereço Localizado', `CEP ${masked} preenchido automaticamente.`);
       }
     }
@@ -139,6 +155,7 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
 
   const handleSaveProfissional = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!profData) return;
     storageService.saveProfissional(profData);
     toastService.success(
       'Cadastro Atualizado',
@@ -148,6 +165,10 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
 
   const handleCreateProtocoloPF = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!profData) {
+      toastService.warning('Sem Vínculo Profissional', 'Este usuário não possui registro de Profissional Inscrito (PF) associado ao seu CPF.');
+      return;
+    }
 
     const assuntoAtual = assuntosPF.find(a => a.nome === protocoloAssuntoPF);
     const exigeEmpresa = Boolean(assuntoAtual?.selecionarEmpresaVinculada);
@@ -217,6 +238,10 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
 
   const handleCreateProtocoloPJ = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!empresaLogada) {
+      toastService.warning('Sem Vínculo Empresarial', 'Este usuário não está autenticado como estabelecimento (PJ).');
+      return;
+    }
     const protNum = await storageService.generateUniqueProtocoloNumeroAsync('INSCRITO');
     const setorCanonical = storageService.resolveCanonicalSetorProtocolo('ATENDIMENTO');
     const novoProt = {
@@ -224,14 +249,14 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
       numeroProtocolo: protNum,
       tipo: protocoloAssuntoPJ,
       assunto: protocoloAssuntoPJ,
-      interessado: empresaLogada?.razaoSocial || 'Empresa',
-      documentoInteressado: empresaLogada?.cnpj || '',
+      interessado: empresaLogada.razaoSocial || 'Empresa',
+      documentoInteressado: empresaLogada.cnpj || '',
       tipoInteressado: 'EMPRESA' as const,
-      vinculoId: empresaLogada?.id,
-      vinculoInscricao: empresaLogada?.inscricao,
+      vinculoId: empresaLogada.id,
+      vinculoInscricao: empresaLogada.inscricao,
       vinculoDetalhes: protocoloDetalhesPJ,
-      contatoEmail: empresaLogada?.email,
-      contatoTelefone: empresaLogada?.telefone,
+      contatoEmail: empresaLogada.email,
+      contatoTelefone: empresaLogada.telefone,
       dataInscricao: new Date().toLocaleDateString('pt-BR'),
       dataAbertura: new Date().toLocaleDateString('pt-BR'),
       dataUltimaAtualizacao: new Date().toLocaleDateString('pt-BR'),
@@ -244,7 +269,7 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
           data: new Date().toLocaleDateString('pt-BR'),
           setor: 'Portal da Empresa',
           descricao: `Requerimento protocolado via Empresa: ${protocoloAssuntoPJ}. Detalhes: ${protocoloDetalhesPJ}`,
-          responsavel: empresaLogada?.razaoSocial || 'Empresa'
+          responsavel: empresaLogada.razaoSocial || 'Empresa'
         }
       ]
     };
@@ -264,6 +289,7 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
   };
 
   const handleEmitirQuitacao = () => {
+    if (!profData) return;
     toastService.success(
       'Certidão de Quitação Gerada',
       `Certidão Negativa de Débitos de ${profData.nome} emitida com sucesso com código de autenticidade digital.`
@@ -271,24 +297,43 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
   };
 
   // Posição financeira
-  const posicaoFinProf = storageService.getPosicaoFinanceira(profData.cpf || profData.inscricao, 'PROFISSIONAL');
-  const posicaoFinEmp = storageService.getPosicaoFinanceira(empresaLogada?.cnpj || empresaLogada?.inscricao || '', 'EMPRESA');
+  const posicaoFinProf = profData
+    ? storageService.getPosicaoFinanceira(profData.cpf || profData.inscricao, 'PROFISSIONAL')
+    : { lancamentos: [], totalAberto: 0, totalVencido: 0, totalPago: 0, statusGeral: 'Adimplente' as const };
+  const posicaoFinEmp = empresaLogada
+    ? storageService.getPosicaoFinanceira(empresaLogada.cnpj || empresaLogada.inscricao || '', 'EMPRESA')
+    : { lancamentos: [], totalAberto: 0, totalVencido: 0, totalPago: 0, statusGeral: 'Adimplente' as const };
 
   // Vínculos do profissional
-  const meusVinculos = allEmpresas.filter(emp => 
-    emp.responsaveisTecnicos?.some(rt => 
-      rt.profissionalId === profData.id || 
-      rt.profissionalInscricao === profData.inscricao ||
-      rt.profissionalNome?.toLowerCase() === profData.nome?.toLowerCase()
-    )
-  );
+  const meusVinculos = profData
+    ? allEmpresas.filter(emp =>
+        emp.responsaveisTecnicos?.some(rt =>
+          rt.profissionalId === profData.id ||
+          (Boolean(profData.inscricao) && rt.profissionalInscricao === profData.inscricao) ||
+          (Boolean(profData.nome) && rt.profissionalNome?.toLowerCase() === profData.nome.toLowerCase())
+        )
+      )
+    : [];
 
-  const meusProtocolos = storageService.getProtocolos().filter(p => 
-    p.documentoInteressado === profData.cpf || 
-    p.documentoInteressado === empresaLogada?.cnpj ||
-    p.vinculoInscricao === profData.inscricao ||
-    p.vinculoInscricao === empresaLogada?.inscricao
-  );
+  const meusProtocolos = storageService.getProtocolos().filter(p => {
+    if (profData) {
+      if (
+        (Boolean(profData.cpf) && p.documentoInteressado === profData.cpf) ||
+        (Boolean(profData.inscricao) && p.vinculoInscricao === profData.inscricao)
+      ) {
+        return true;
+      }
+    }
+    if (empresaLogada) {
+      if (
+        (Boolean(empresaLogada.cnpj) && p.documentoInteressado === empresaLogada.cnpj) ||
+        (Boolean(empresaLogada.inscricao) && p.vinculoInscricao === empresaLogada.inscricao)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  });
 
   return (
     <div className="space-y-6">
@@ -329,7 +374,27 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
         <PortalConselheiroDiretoriaView mode="DIRETORIA" />
       )}
 
-      {viewMode === 'PROFISSIONAL' && (
+      {(viewMode === 'PROFISSIONAL' || viewMode === 'ANUIDADE_PF' || viewMode === 'PROTOCOLO_PF' || viewMode === 'REQUERIMENTO_PF') && !profData && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-6 text-center space-y-2">
+          <AlertCircle className="w-8 h-8 text-amber-600 mx-auto" />
+          <h3 className="text-sm font-bold text-amber-950 uppercase">Sem Cadastro de Profissional Inscrito (PF)</h3>
+          <p className="text-xs text-amber-800 max-w-xl mx-auto">
+            Não existe nenhum registro de Profissional Inscrito (PF) vinculado ao CPF do usuário logado ({authUser?.documento || 'não informado'}).
+          </p>
+        </div>
+      )}
+
+      {(viewMode === 'EMPRESA' || viewMode === 'ANUIDADE_PJ' || viewMode === 'PROTOCOLO_PJ' || viewMode === 'REQUERIMENTO_PJ') && !empresaLogada && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-6 text-center space-y-2">
+          <AlertCircle className="w-8 h-8 text-amber-600 mx-auto" />
+          <h3 className="text-sm font-bold text-amber-950 uppercase">Sem Estabelecimento (PJ) Autenticado</h3>
+          <p className="text-xs text-amber-800 max-w-xl mx-auto">
+            Esta visão é exclusiva para usuários autenticados com CNPJ de Pessoa Jurídica vinculada ao Conselho.
+          </p>
+        </div>
+      )}
+
+      {viewMode === 'PROFISSIONAL' && profData && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Perfil do Profissional com Dados Reais do BD */}
           <div className="space-y-5">
@@ -411,7 +476,7 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
                         type="email"
                         disabled={!podeEditarPF}
                         value={profData.emailPessoal || ''}
-                        onChange={(e) => setProfData({ ...profData, emailPessoal: e.target.value })}
+                        onChange={(e) => setProfData(prev => (prev ? { ...prev, emailPessoal: e.target.value } : prev))}
                         className={`w-full px-2.5 py-1.5 border rounded-lg lowercase font-mono ${
                           podeEditarPF ? 'bg-white border-slate-300 text-slate-900' : 'bg-slate-100 border-slate-200 text-slate-600 cursor-not-allowed'
                         }`}
@@ -423,7 +488,7 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
                         type="text"
                         disabled={!podeEditarPF}
                         value={profData.celular || ''}
-                        onChange={(e) => setProfData({ ...profData, celular: maskPhone(e.target.value) })}
+                        onChange={(e) => setProfData(prev => (prev ? { ...prev, celular: maskPhone(e.target.value) } : prev))}
                         className={`w-full px-2.5 py-1.5 border rounded-lg font-mono ${
                           podeEditarPF ? 'bg-white border-slate-300 text-slate-900' : 'bg-slate-100 border-slate-200 text-slate-600 cursor-not-allowed'
                         }`}
@@ -458,7 +523,7 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
                         type="text"
                         disabled={!podeEditarPF}
                         value={profData.endereco || ''}
-                        onChange={(e) => setProfData({ ...profData, endereco: e.target.value })}
+                        onChange={(e) => setProfData(prev => (prev ? { ...prev, endereco: e.target.value } : prev))}
                         className={`w-full px-2.5 py-1.5 border rounded-lg uppercase ${
                           podeEditarPF ? 'bg-white border-slate-300 text-slate-900' : 'bg-slate-100 border-slate-200 text-slate-600 cursor-not-allowed'
                         }`}
@@ -473,7 +538,7 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
                         type="text"
                         disabled={!podeEditarPF}
                         value={profData.complemento || ''}
-                        onChange={(e) => setProfData({ ...profData, complemento: e.target.value })}
+                        onChange={(e) => setProfData(prev => (prev ? { ...prev, complemento: e.target.value } : prev))}
                         className={`w-full px-2.5 py-1.5 border rounded-lg uppercase ${
                           podeEditarPF ? 'bg-white border-slate-300 text-slate-900' : 'bg-slate-100 border-slate-200 text-slate-600 cursor-not-allowed'
                         }`}
@@ -485,7 +550,7 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
                         type="text"
                         disabled={!podeEditarPF}
                         value={profData.bairro || ''}
-                        onChange={(e) => setProfData({ ...profData, bairro: e.target.value })}
+                        onChange={(e) => setProfData(prev => (prev ? { ...prev, bairro: e.target.value } : prev))}
                         className={`w-full px-2.5 py-1.5 border rounded-lg uppercase ${
                           podeEditarPF ? 'bg-white border-slate-300 text-slate-900' : 'bg-slate-100 border-slate-200 text-slate-600 cursor-not-allowed'
                         }`}
@@ -500,7 +565,7 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
                         type="text"
                         disabled={!podeEditarPF}
                         value={profData.cidade || ''}
-                        onChange={(e) => setProfData({ ...profData, cidade: e.target.value })}
+                        onChange={(e) => setProfData(prev => (prev ? { ...prev, cidade: e.target.value } : prev))}
                         className={`w-full px-2.5 py-1.5 border rounded-lg uppercase ${
                           podeEditarPF ? 'bg-white border-slate-300 text-slate-900' : 'bg-slate-100 border-slate-200 text-slate-600 cursor-not-allowed'
                         }`}
@@ -513,7 +578,7 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
                         maxLength={2}
                         disabled={!podeEditarPF}
                         value={profData.uf || ''}
-                        onChange={(e) => setProfData({ ...profData, uf: e.target.value.toUpperCase() })}
+                        onChange={(e) => setProfData(prev => (prev ? { ...prev, uf: e.target.value.toUpperCase() } : prev))}
                         className={`w-full px-2.5 py-1.5 border rounded-lg uppercase font-mono text-center ${
                           podeEditarPF ? 'bg-white border-slate-300 text-slate-900' : 'bg-slate-100 border-slate-200 text-slate-600 cursor-not-allowed'
                         }`}
@@ -810,12 +875,12 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
         </div>
       )}
 
-      {viewMode === 'EMPRESA' && (
+      {viewMode === 'EMPRESA' && empresaLogada && (
         <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-100 pb-4">
             <div>
-              <h2 className="text-base font-bold text-slate-900 uppercase">{empresaLogada?.razaoSocial}</h2>
-              <p className="text-xs text-slate-500 font-mono">CNPJ: {empresaLogada?.cnpj} • INSCRIÇÃO: {empresaLogada?.inscricao}</p>
+              <h2 className="text-base font-bold text-slate-900 uppercase">{empresaLogada.razaoSocial}</h2>
+              <p className="text-xs text-slate-500 font-mono">CNPJ: {empresaLogada.cnpj} • INSCRIÇÃO: {empresaLogada.inscricao}</p>
             </div>
             {onOpenCrtModal && podeEmitirCrtPJ && (
               <button
@@ -830,21 +895,21 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
             <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
               <span className="text-slate-500 block">Condição Sanitária</span>
-              <strong className="text-emerald-700 text-sm">{empresaLogada?.condicao}</strong>
+              <strong className="text-emerald-700 text-sm">{empresaLogada.condicao}</strong>
             </div>
             <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
               <span className="text-slate-500 block">Validade CRT Vigente</span>
-              <strong className="text-slate-900 text-sm font-mono">{empresaLogada?.validadeCRT}</strong>
+              <strong className="text-slate-900 text-sm font-mono">{empresaLogada.validadeCRT}</strong>
             </div>
             <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
               <span className="text-slate-500 block">Assistência Farmacêutica</span>
-              <strong className="text-teal-700 text-sm">{empresaLogada?.assistenciaPlena ? 'Plena (Integral)' : 'Parcial'}</strong>
+              <strong className="text-teal-700 text-sm">{empresaLogada.assistenciaPlena ? 'Plena (Integral)' : 'Parcial'}</strong>
             </div>
           </div>
         </div>
       )}
 
-      {(viewMode === 'ANUIDADE_PF' || viewMode === 'ANUIDADE_PJ') && (
+      {((viewMode === 'ANUIDADE_PF' && profData) || (viewMode === 'ANUIDADE_PJ' && empresaLogada)) && (
         <div className="space-y-4">
           <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
             <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider border-b border-slate-100 pb-2 flex items-center space-x-2">
@@ -923,7 +988,7 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
         </div>
       )}
 
-      {(viewMode === 'PROTOCOLO_PF' || viewMode === 'PROTOCOLO_PJ') && (
+      {((viewMode === 'PROTOCOLO_PF' && profData) || (viewMode === 'PROTOCOLO_PJ' && empresaLogada)) && (
         <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
           <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider border-b border-slate-100 pb-2 flex items-center space-x-2">
             <FileText className="w-4 h-4 text-blue-600" />
@@ -955,7 +1020,7 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
         </div>
       )}
 
-      {viewMode === 'REQUERIMENTO_PF' && (
+      {viewMode === 'REQUERIMENTO_PF' && profData && (
         <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
           <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider border-b border-slate-100 pb-2">
             Requerimento Eletrônico (Profissional)
@@ -1124,7 +1189,7 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
         </div>
       )}
 
-      {viewMode === 'REQUERIMENTO_PJ' && (
+      {viewMode === 'REQUERIMENTO_PJ' && empresaLogada && (
         <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
           <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider border-b border-slate-100 pb-2">
             Requerimento Eletrônico (Empresa)
@@ -1406,8 +1471,12 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
                 onSubmit={async ({ values, resolvedSector, attachmentsFromBlocks }) => {
                   if (!formDinamicoAtivo || isSubmittingForm) return;
                   const isPF = viewMode.includes('PF');
-                  const autorNome = isAnonimoSubmit ? 'Anônimo / Manifestante' : (isPF ? profData.nome : empresaLogada?.razaoSocial || 'Inscrito');
-                  const autorDoc = isAnonimoSubmit ? 'ANÔNIMO' : (isPF ? profData.cpf : empresaLogada?.cnpj || '000.000.000-00');
+                  const autorNome = isAnonimoSubmit
+                    ? 'Anônimo / Manifestante'
+                    : (isPF ? (profData?.nome || authUser?.nome || 'Inscrito') : (empresaLogada?.razaoSocial || 'Inscrito'));
+                  const autorDoc = isAnonimoSubmit
+                    ? 'ANÔNIMO'
+                    : (isPF ? (profData?.cpf || authUser?.documento || '000.000.000-00') : (empresaLogada?.cnpj || '00.000.000/0000-00'));
 
                   setIsSubmittingForm(true);
                   try {
@@ -1417,8 +1486,8 @@ export const PortalView: React.FC<PortalViewProps> = ({ viewMode = 'PROFISSIONAL
                       formularioTitulo: formDinamicoAtivo.titulo,
                       autorNome,
                       autorDocumento: String(autorDoc).slice(0, 100),
-                      autorEmail: isAnonimoSubmit ? undefined : (isPF ? profData.emailPessoal : empresaLogada?.email),
-                      autorTelefone: isAnonimoSubmit ? undefined : (isPF ? profData.celular : empresaLogada?.telefone),
+                      autorEmail: isAnonimoSubmit ? undefined : (isPF ? (profData?.emailPessoal || authUser?.email) : empresaLogada?.email),
+                      autorTelefone: isAnonimoSubmit ? undefined : (isPF ? profData?.celular : empresaLogada?.telefone),
                       canalOrigem: isPF ? 'PROFISSIONAL' : 'EMPRESA',
                       protocoloGerado: '',
                       setorDestinoResolvido: resolvedSector,

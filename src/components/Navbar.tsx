@@ -43,6 +43,7 @@ interface NavbarProps {
 const ROLES_LIST: { role: UserRole; label: string; icon: any; color: string; badgeColor: string }[] = [
   { role: 'DEVELOPER', label: 'Desenvolvedor Master', icon: ShieldCheck, color: 'bg-purple-50 text-purple-700 border-purple-200', badgeColor: 'bg-purple-100 text-purple-800' },
   { role: 'ADMIN', label: 'Administrador Geral', icon: Shield, color: 'bg-red-50 text-red-700 border-red-200', badgeColor: 'bg-red-100 text-red-800' },
+  { role: 'FUNCIONARIO', label: 'Colaborador Administrativo', icon: Briefcase, color: 'bg-slate-50 text-slate-700 border-slate-300', badgeColor: 'bg-slate-100 text-slate-800' },
   { role: 'FISCAL', label: 'Fiscal de Campo (GPS/Offline)', icon: Compass, color: 'bg-emerald-50 text-emerald-700 border-emerald-200', badgeColor: 'bg-emerald-100 text-emerald-800' },
   { role: 'FINANCEIRO', label: 'Setor Financeiro & Cobrança', icon: Coins, color: 'bg-amber-50 text-amber-700 border-amber-200', badgeColor: 'bg-amber-100 text-amber-800' },
   { role: 'JURIDICO', label: 'Jurídico & Execução Extrajudicial', icon: Scale, color: 'bg-purple-50 text-purple-700 border-purple-200', badgeColor: 'bg-purple-100 text-purple-800' },

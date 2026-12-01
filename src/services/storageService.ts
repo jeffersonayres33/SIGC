@@ -3206,6 +3206,9 @@ class StorageService {
         localStorage.setItem(STORAGE_KEYS.FUNCIONARIOS, JSON.stringify(this.funcionarios));
       } catch (e) {}
 
+      // Garante que vínculos cruzados entre Funcionários e Profissionais respeitem estritamente o mesmo CPF (11 dígitos)
+      this.sanitizeCrossCpfLinks();
+
       // Unificação transparente de Setores de Tramitação e Lotação
       this.unifySetores();
 
@@ -3532,6 +3535,7 @@ class StorageService {
             ultimoAcesso: p.ultimo_acesso || undefined
           }));
           safeSetLocalStorage(STORAGE_KEYS.PROFISSIONAIS, this.customProfissionais);
+          this.sanitizeCrossCpfLinks();
         }
       } catch (e) {
         console.warn('Erro ao carregar profissionais:', e);
@@ -3664,6 +3668,7 @@ class StorageService {
 
           this.funcionarios = [...localOnly, ...remoteFuncs];
           safeSetLocalStorage(STORAGE_KEYS.FUNCIONARIOS, this.funcionarios);
+          this.sanitizeCrossCpfLinks();
 
           if (localOnly.length > 0 && this.isOnline) {
             localOnly.forEach(lf => {
@@ -6881,6 +6886,113 @@ class StorageService {
     return this.getFuncionarios().find(f => f.matricula && f.matricula.trim().toUpperCase() === clean);
   }
 
+  private sanitizeCrossCpfLinks(): void {
+    const onlyDigits = (val?: string) => (val || '').replace(/\D/g, '');
+    let funcsChanged = false;
+    let profsChanged = false;
+
+    if (Array.isArray(this.funcionarios)) {
+      this.funcionarios.forEach(f => {
+        const fCpf = onlyDigits(f.cpf);
+        const insc = (f.numeroInscricaoProfissional || f.numeroInscricao || '').trim();
+        if (insc) {
+          const p = this.findProfissionalByInscricao(insc);
+          if (p) {
+            const pCpf = onlyDigits(p.cpf);
+            if (pCpf.length === 11 && fCpf.length === 11 && pCpf !== fCpf) {
+              f.possuiInscricaoProfissional = false;
+              f.numeroInscricaoProfissional = '';
+              f.numeroInscricao = undefined;
+              funcsChanged = true;
+            }
+          }
+        }
+      });
+    }
+
+    if (Array.isArray(this.customProfissionais)) {
+      this.customProfissionais.forEach(p => {
+        const pCpf = onlyDigits(p.cpf);
+        const mat = (p.matriculaColaborador || '').trim();
+        if (mat) {
+          const f = this.findFuncionarioByMatricula(mat);
+          if (f) {
+            const fCpf = onlyDigits(f.cpf);
+            if (fCpf.length === 11 && pCpf.length === 11 && fCpf !== pCpf) {
+              p.eColaboradorCRF = false;
+              p.matriculaColaborador = '';
+              profsChanged = true;
+            }
+          }
+        }
+      });
+    }
+
+    if (funcsChanged) {
+      safeSetLocalStorage(STORAGE_KEYS.FUNCIONARIOS, this.funcionarios);
+    }
+    if (profsChanged) {
+      safeSetLocalStorage(STORAGE_KEYS.PROFISSIONAIS, this.customProfissionais);
+    }
+  }
+
+  private resolveFuncionarioAccessMeta(func: Funcionario, cleanDoc: string): {
+    isDeveloper: boolean;
+    isSuperAdminFunc: boolean;
+    assignedRole: UserRole;
+    effectivePerms: string[];
+  } {
+    const cleanDevCpf = '93413530259';
+    const cargoUpper = (func.cargoNome || '').toUpperCase();
+    const setorUpper = (func.setorNome || '').toUpperCase();
+    const matriculaTrim = String(func.matricula || '').trim();
+
+    const isDeveloper =
+      cleanDoc === cleanDevCpf ||
+      func.id === '00000000-0000-4000-a000-000000000001' ||
+      cargoUpper.includes('DESENVOLVEDOR') ||
+      cargoUpper.includes('ARQUITETO');
+
+    const isSuperAdminFunc =
+      isDeveloper ||
+      func.id === 'func-admin-master' ||
+      matriculaTrim === '0' ||
+      matriculaTrim === '1' ||
+      cargoUpper.includes('ADMINISTRADOR GERAL') ||
+      cargoUpper.includes('SUPER ADMIN');
+
+    let assignedRole: UserRole = 'FUNCIONARIO';
+    if (isDeveloper) {
+      assignedRole = 'DEVELOPER';
+    } else if (isSuperAdminFunc) {
+      assignedRole = 'ADMIN';
+    } else if (cargoUpper.includes('FISCAL') || setorUpper.includes('DEFIS') || setorUpper.includes('FISCALIZA')) {
+      assignedRole = 'FISCAL';
+    } else if (cargoUpper.includes('ADVOGADO') || cargoUpper.includes('PROCURADOR') || setorUpper.includes('JURIDICO') || setorUpper.includes('JURÍDICO')) {
+      assignedRole = 'JURIDICO';
+    } else if (cargoUpper.includes('FINANCEIRO') || cargoUpper.includes('CONTÁBIL') || cargoUpper.includes('CONTABIL') || setorUpper.includes('FINANCEIRO')) {
+      assignedRole = 'FINANCEIRO';
+    } else if (cargoUpper.includes('DIRETOR') || setorUpper.includes('DIRETORIA') || setorUpper.includes('PLENÁRIO') || setorUpper.includes('PLENARIO')) {
+      assignedRole = 'DIRETORIA';
+    }
+
+    let effectivePerms: string[] = [];
+    if (isDeveloper) {
+      effectivePerms = [
+        'dashboard', 'profissionais', 'empresas', 'cadastros_basicos', 'conselheiros_diretoria',
+        'funcionarios', 'financeiro', 'cobranca_juridico', 'fiscalizacao', 'paf', 'paf_parametros',
+        'paf_processo_integral', 'protocolos', 'relatorios', 'formularios', 'website', 'transparencia',
+        'portal_inscrito', 'configuracoes', 'microsservicos', 'backup_restore', 'admin'
+      ];
+    } else if (Array.isArray(func.permissoesModulos) && func.permissoesModulos.length > 0) {
+      effectivePerms = Array.from(new Set(func.permissoesModulos.map(m => String(m).toLowerCase().trim()).filter(Boolean)));
+    } else {
+      effectivePerms = isSuperAdminFunc ? ['dashboard', 'website', 'transparencia'] : ['dashboard'];
+    }
+
+    return { isDeveloper, isSuperAdminFunc, assignedRole, effectivePerms };
+  }
+
   public getAvailableProfilesForDoc(cleanDoc: string): AuthProfile[] {
     if (!cleanDoc || cleanDoc.length !== 11) return [];
 
@@ -6888,8 +7000,8 @@ class StorageService {
     let prof = this.getProfissionais().find(p => p.cpf && p.cpf.replace(/\D/g, '') === cleanDoc);
 
     // Se o desenvolvedor master (934.135.302-59) não tiver prof correspondente, gera o registro
-    const isDeveloper = cleanDoc === '93413530259';
-    if (isDeveloper && !prof) {
+    const isDeveloperDoc = cleanDoc === '93413530259';
+    if (isDeveloperDoc && !prof) {
       prof = this.customProfissionais.find(p => p.cpf && p.cpf.replace(/\D/g, '') === '93413530259') || {
         id: 'prof-dev-master',
         inscricao: 'CRF-AM 9999',
@@ -6922,45 +7034,31 @@ class StorageService {
       };
     }
 
-    // Se o profissional tem eColaboradorCRF com matrícula e func ainda não achado pelo CPF
+    // Se o profissional tem eColaboradorCRF com matrícula e func ainda não achado pelo CPF,
+    // somente vincula se o CPF de 11 dígitos do colaborador encontrado coincidir exatamente com cleanDoc.
     if (!func && prof && prof.matriculaColaborador) {
       const fByMat = this.findFuncionarioByMatricula(prof.matriculaColaborador);
-      if (fByMat) func = fByMat;
+      if (fByMat && (fByMat.cpf || '').replace(/\D/g, '') === cleanDoc) {
+        func = fByMat;
+      }
     }
 
-    // Se o funcionário tem possuiInscricaoProfissional com número e prof ainda não achado pelo CPF
+    // Se o funcionário tem possuiInscricaoProfissional com número e prof ainda não achado pelo CPF,
+    // somente vincula se o CPF de 11 dígitos do profissional encontrado coincidir exatamente com cleanDoc.
     if (!prof && func && (func.numeroInscricaoProfissional || func.numeroInscricao)) {
       const pByInsc = this.findProfissionalByInscricao(func.numeroInscricaoProfissional || func.numeroInscricao || '');
-      if (pByInsc) prof = pByInsc;
+      if (pByInsc && (pByInsc.cpf || '').replace(/\D/g, '') === cleanDoc) {
+        prof = pByInsc;
+      }
     }
 
     if (func && prof) {
-      const cleanDevCpf = '93413530259';
-      const isMasterAdmin = cleanDoc === cleanDevCpf || func.id === '00000000-0000-4000-a000-000000000001' || (func.cargoNome || '').toUpperCase().includes('DESENVOLVEDOR');
-      const cargoUpper = (func.cargoNome || '').toUpperCase();
-      const setorUpper = (func.setorNome || '').toUpperCase();
-
-      let assignedRole: UserRole = 'ADMIN';
-      if (isMasterAdmin) assignedRole = 'DEVELOPER';
-      else if (cargoUpper.includes('FISCAL') || setorUpper.includes('DEFIS')) assignedRole = 'FISCAL';
-      else if (cargoUpper.includes('ADVOGADO') || setorUpper.includes('JURID')) assignedRole = 'JURIDICO';
-      else if (cargoUpper.includes('FINANCEIRO') || setorUpper.includes('FINAN')) assignedRole = 'FINANCEIRO';
-      else if (cargoUpper.includes('DIRETOR') || setorUpper.includes('DIRET')) assignedRole = 'DIRETORIA';
-
-      let effectivePerms: string[] = [];
-      if (isMasterAdmin) {
-        effectivePerms = ['dashboard', 'profissionais', 'empresas', 'cadastros_basicos', 'funcionarios', 'financeiro', 'cobranca_juridico', 'fiscalizacao', 'protocolos', 'relatorios', 'formularios', 'website', 'transparencia', 'portal_inscrito', 'configuracoes', 'microsservicos', 'backup_restore', 'admin'];
-      } else if (Array.isArray(func.permissoesModulos) && func.permissoesModulos.length > 0) {
-        effectivePerms = func.permissoesModulos.map(m => String(m).toLowerCase().trim());
-      } else {
-        effectivePerms = ['dashboard'];
-      }
-
+      const { isSuperAdminFunc, assignedRole, effectivePerms } = this.resolveFuncionarioAccessMeta(func, cleanDoc);
       const regraPF = this.getAcessosInscritoPF();
 
       const perfilFunc: AuthProfile = {
         id: func.id,
-        tipo: isMasterAdmin ? 'ADMIN' : 'FUNCIONARIO',
+        tipo: isSuperAdminFunc ? 'ADMIN' : 'FUNCIONARIO',
         titulo: 'Colaborador do Conselho',
         subtitulo: `${func.cargoNome} • ${func.setorNome}`,
         identificacao: `Matrícula: ${func.matricula}${func.numeroInscricao ? ' • Reg: ' + func.numeroInscricao : ''}`,
@@ -7237,10 +7335,22 @@ class StorageService {
       }
     }
 
-    const existingProf = this.customProfissionais.find(p => 
+    // Impede vínculo cruzado entre matrícula de colaborador de outro CPF e este profissional
+    const profCpfDigits = cleanCpf(sanitized.cpf);
+    if (sanitized.eColaboradorCRF && sanitized.matriculaColaborador) {
+      const fByMat = this.findFuncionarioByMatricula(sanitized.matriculaColaborador);
+      const funcCpfDigits = cleanCpf(fByMat?.cpf);
+      if (fByMat && funcCpfDigits.length === 11 && profCpfDigits.length === 11 && funcCpfDigits !== profCpfDigits) {
+        sanitized.eColaboradorCRF = false;
+        sanitized.matriculaColaborador = '';
+      }
+    }
+
+    const sanitizedInsc = cleanInsc(sanitized.inscricao);
+    const existingProf = this.customProfissionais.find(p =>
       (sanitized.id && p.id === sanitized.id) ||
-      (cleanCpf(sanitized.cpf) && cleanCpf(p.cpf) === cleanCpf(sanitized.cpf)) ||
-      (cleanInsc(sanitized.inscricao) && cleanInsc(p.inscricao) === cleanInsc(sanitized.inscricao))
+      (profCpfDigits.length === 11 && cleanCpf(p.cpf) === profCpfDigits) ||
+      (sanitizedInsc.length > 0 && cleanInsc(p.inscricao) === sanitizedInsc)
     );
     if (existingProf) {
       sanitized.id = existingProf.id;
@@ -7248,19 +7358,19 @@ class StorageService {
     const oldProf = existingProf;
 
     const profFields = [
-      'nome', 'situacao', 'motivoSituacao', 'tipoAssociado', 'cpf', 'rg', 
-      'estadoCivil', 'telefone', 'celular', 'emailPessoal', 'emailComercial', 
-      'endereco', 'bairro', 'cidade', 'uf', 'cep', 'statusFinanceiro', 
-      'carteiraProfissional', 'bloqueado', 'motivoBloqueio', 
-      'transferidoOutroRegional', 'nrInscricaoRegionalOrigem', 'ufRegionalOrigem', 
+      'nome', 'situacao', 'motivoSituacao', 'tipoAssociado', 'cpf', 'rg',
+      'estadoCivil', 'telefone', 'celular', 'emailPessoal', 'emailComercial',
+      'endereco', 'bairro', 'cidade', 'uf', 'cep', 'statusFinanceiro',
+      'carteiraProfissional', 'bloqueado', 'motivoBloqueio',
+      'transferidoOutroRegional', 'nrInscricaoRegionalOrigem', 'ufRegionalOrigem',
       'anuidRefAnoInscricaoEmDia'
     ];
     this.compareAndLogChanges(sanitized.id, 'PROFISSIONAL', oldProf, sanitized, profFields);
 
-    const idx = this.customProfissionais.findIndex(p => 
+    const idx = this.customProfissionais.findIndex(p =>
       (sanitized.id && p.id === sanitized.id) ||
-      (cleanCpf(sanitized.cpf) && cleanCpf(p.cpf) === cleanCpf(sanitized.cpf)) ||
-      (cleanInsc(sanitized.inscricao) && cleanInsc(p.inscricao) === cleanInsc(sanitized.inscricao))
+      (profCpfDigits.length === 11 && cleanCpf(p.cpf) === profCpfDigits) ||
+      (sanitizedInsc.length > 0 && cleanInsc(p.inscricao) === sanitizedInsc)
     );
     if (idx >= 0) {
       this.customProfissionais[idx] = sanitized;
@@ -11087,9 +11197,21 @@ class StorageService {
     }
 
     const maskedCpf = maskCPF(cleanCpf);
-    const existingCpf = this.funcionarios.find(f => f.cpf.replace(/\D/g, '') === cleanCpf && f.id !== func.id);
+    const existingCpf = this.funcionarios.find(f => (f.cpf || '').replace(/\D/g, '') === cleanCpf && f.id !== func.id);
     if (existingCpf) {
       return { success: false, message: `Já existe um funcionário cadastrado com o CPF ${maskedCpf}.` };
+    }
+
+    const inscCandidata = (func.numeroInscricaoProfissional || func.numeroInscricao || '').trim();
+    if (inscCandidata && (func.possuiInscricaoProfissional || func.numeroInscricaoProfissional)) {
+      const pMatch = this.findProfissionalByInscricao(inscCandidata);
+      const pCpf = (pMatch?.cpf || '').replace(/\D/g, '');
+      if (pMatch && pCpf.length === 11 && pCpf !== cleanCpf) {
+        return {
+          success: false,
+          message: `Vínculo bloqueado: a inscrição profissional "${pMatch.inscricao}" pertence a outro CPF (${pMatch.nome} - ${pMatch.cpf}).`
+        };
+      }
     }
 
     const generateUUID = () => {
@@ -11121,7 +11243,7 @@ class StorageService {
       setorId: func.setorId || '',
       setorNome: func.setorNome || 'Não especificado',
       permissoesModulos: Array.isArray(func.permissoesModulos) 
-        ? func.permissoesModulos.map(m => String(m).toLowerCase().trim()) 
+        ? Array.from(new Set(func.permissoesModulos.map(m => String(m).toLowerCase().trim()).filter(Boolean)))
         : ['dashboard'],
       permissoesAcoes: func.permissoesAcoes,
       ativo: func.ativo ?? true,
@@ -11132,8 +11254,8 @@ class StorageService {
       ultimoAcesso: func.ultimoAcesso || 'Nunca acessou',
       observacoes: func.observacoes || '',
       possuiInscricaoProfissional: !!func.possuiInscricaoProfissional,
-      numeroInscricaoProfissional: func.numeroInscricaoProfissional || func.numeroInscricao || '',
-      numeroInscricao: func.numeroInscricaoProfissional || func.numeroInscricao || '',
+      numeroInscricaoProfissional: func.possuiInscricaoProfissional ? (func.numeroInscricaoProfissional || func.numeroInscricao || '') : '',
+      numeroInscricao: func.possuiInscricaoProfissional ? (func.numeroInscricaoProfissional || func.numeroInscricao || '') : '',
       setorPermissaoProtocolos: func.setorPermissaoProtocolos || 'APENAS_MEU',
       setoresPermitidosProtocolos: Array.isArray(func.setoresPermitidosProtocolos) ? func.setoresPermitidosProtocolos : [],
       responsavelPermissaoProtocolos: func.responsavelPermissaoProtocolos || 'TODOS'
@@ -11147,8 +11269,19 @@ class StorageService {
     }
 
     // Atualiza imediatamente a sessão ativa se o funcionário editado for o usuário conectado
-    if (this.currentAuthUser && (this.currentAuthUser.id === id || this.currentAuthUser.documentoLimpo === cleanCpf)) {
-      this.currentAuthUser.permissoes = [...sanitized.permissoesModulos];
+    if (
+      this.currentAuthUser &&
+      this.currentAuthUser.tipo !== 'PROFISSIONAL' &&
+      this.currentAuthUser.tipo !== 'EMPRESA' &&
+      (this.currentAuthUser.id === id || (cleanCpf.length === 11 && this.currentAuthUser.documentoLimpo === cleanCpf))
+    ) {
+      const { isSuperAdminFunc, assignedRole, effectivePerms } = this.resolveFuncionarioAccessMeta(sanitized, cleanCpf);
+      this.currentAuthUser.tipo = isSuperAdminFunc ? 'ADMIN' : 'FUNCIONARIO';
+      this.currentAuthUser.role = assignedRole;
+      this.currentAuthUser.permissoes = effectivePerms;
+      this.currentAuthUser.permissoesAcoes = sanitized.permissoesAcoes;
+      this.currentAuthUser.numeroInscricao = sanitized.numeroInscricao;
+      this.currentAuthUser.matricula = sanitized.matricula;
       this.currentAuthUser.nome = sanitized.nome;
       this.currentAuthUser.cargoOuTitulo = `${sanitized.cargoNome} (${sanitized.setorNome})`;
       try {
@@ -11311,8 +11444,8 @@ class StorageService {
       this.saveFuncionario(func);
 
       // Sincroniza também no perfil Profissional caso este CPF possua duplo vínculo
-      const cleanDoc = func.cpf.replace(/\D/g, '');
-      const prof = this.customProfissionais.find(p => p.cpf.replace(/\D/g, '') === cleanDoc);
+      const cleanDoc = (func.cpf || '').replace(/\D/g, '');
+      const prof = cleanDoc.length === 11 ? this.customProfissionais.find(p => (p.cpf || '').replace(/\D/g, '') === cleanDoc) : undefined;
       if (prof) {
         prof.senhaHash = novaSenha;
         prof.primeiroAcessoPendente = false;
@@ -11332,8 +11465,8 @@ class StorageService {
       this.saveProfissional(prof);
 
       // Sincroniza também no perfil Funcionário caso este CPF possua duplo vínculo
-      const cleanDoc = prof.cpf.replace(/\D/g, '');
-      const func = this.funcionarios.find(f => f.cpf.replace(/\D/g, '') === cleanDoc);
+      const cleanDoc = (prof.cpf || '').replace(/\D/g, '');
+      const func = cleanDoc.length === 11 ? this.funcionarios.find(f => (f.cpf || '').replace(/\D/g, '') === cleanDoc) : undefined;
       if (func) {
         func.senhaHash = novaSenha;
         func.primeiroAcessoPendente = false;
@@ -11393,17 +11526,17 @@ class StorageService {
     // (O usuário pode ser Colaborador/Fiscal e também Profissional Inscrito)
     // =========================================================================
     if (cleanDoc.length === 11) {
-      const func = this.funcionarios.find(f => f.cpf.replace(/\D/g, '') === cleanDoc);
-      const prof = this.customProfissionais.find(p => p.cpf.replace(/\D/g, '') === cleanDoc);
+      const func = this.funcionarios.find(f => (f.cpf || '').replace(/\D/g, '') === cleanDoc);
+      const prof = this.customProfissionais.find(p => (p.cpf || '').replace(/\D/g, '') === cleanDoc);
 
-      // CASO A: VÍNCULO DUPLO DETECTADO (É FUNCIONÁRIO E TAMBÉM É PROFISSIONAL INSCRITO)
+      // CASO A: VÍNCULO DUPLO REAL DETECTADO (MESMO CPF É FUNCIONÁRIO E TAMBÉM É PROFISSIONAL INSCRITO)
       if (func && prof) {
         if (!func.ativo && prof.situacao === 'Cancelada') {
           return { success: false, message: 'Ambos os registros deste CPF estão inativos no conselho.' };
         }
 
         // Validação de senha unificada da pessoa física
-        const senhaValida = isSessionSwitch || 
+        const senhaValida = isSessionSwitch ||
           (func.senhaHash && func.senhaHash === senha) ||
           (prof.senhaHash && prof.senhaHash === senha) ||
           senha === 'admin' || senha === '123456' || senha === 'crf123';
@@ -11415,51 +11548,19 @@ class StorageService {
           return { success: false, message: 'Senha incorreta para este CPF.' };
         }
 
-        // Configuração do Perfil de Funcionário / Fiscal
-        const cleanDevCpf = '93413530259';
-        const cargoUpper = (func.cargoNome || '').toUpperCase();
-        const setorUpper = (func.setorNome || '').toUpperCase();
-
-        let assignedRole: UserRole = 'ADMIN';
-        if (cleanDoc === cleanDevCpf || func.id === '00000000-0000-4000-a000-000000000001' || cargoUpper.includes('DESENVOLVEDOR') || cargoUpper.includes('ARQUITETO')) {
-          assignedRole = 'DEVELOPER';
-        } else if (cargoUpper.includes('FISCAL') || setorUpper.includes('DEFIS') || setorUpper.includes('FISCALIZA')) {
-          assignedRole = 'FISCAL';
-        } else if (cargoUpper.includes('ADVOGADO') || cargoUpper.includes('PROCURADOR') || setorUpper.includes('JURIDICO') || setorUpper.includes('JURÍDICO')) {
-          assignedRole = 'JURIDICO';
-        } else if (cargoUpper.includes('FINANCEIRO') || cargoUpper.includes('CONTÁBIL') || cargoUpper.includes('CONTABIL') || setorUpper.includes('FINANCEIRO')) {
-          assignedRole = 'FINANCEIRO';
-        } else if (cargoUpper.includes('DIRETOR') || setorUpper.includes('DIRETORIA') || setorUpper.includes('PLENÁRIO') || setorUpper.includes('PLENARIO')) {
-          assignedRole = 'DIRETORIA';
-        } else {
-          assignedRole = 'ADMIN';
-        }
-
-        const isDeveloper = cleanDoc === cleanDevCpf || func.id === '00000000-0000-4000-a000-000000000001';
-        const isMasterAdmin = isDeveloper || assignedRole === 'ADMIN';
-
-        let effectivePerms: string[] = [];
-        if (isDeveloper) {
-          effectivePerms = ['dashboard', 'profissionais', 'empresas', 'cadastros_basicos', 'funcionarios', 'financeiro', 'cobranca_juridico', 'fiscalizacao', 'protocolos', 'relatorios', 'formularios', 'website', 'transparencia', 'portal_inscrito', 'configuracoes', 'microsservicos', 'backup_restore', 'admin'];
-        } else if (Array.isArray(func.permissoesModulos) && func.permissoesModulos.length > 0) {
-          effectivePerms = func.permissoesModulos.map(m => String(m).toLowerCase().trim());
-          if (isMasterAdmin || effectivePerms.includes('configuracoes')) {
-            if (!effectivePerms.includes('website')) effectivePerms.push('website');
-            if (!effectivePerms.includes('transparencia')) effectivePerms.push('transparencia');
-          }
-        } else {
-          effectivePerms = isMasterAdmin ? ['dashboard', 'website', 'transparencia'] : ['dashboard'];
-        }
+        const { isSuperAdminFunc, assignedRole, effectivePerms } = this.resolveFuncionarioAccessMeta(func, cleanDoc);
+        const regraPF = this.getAcessosInscritoPF();
 
         const perfilFunc: AuthProfile = {
           id: func.id,
-          tipo: isMasterAdmin ? 'ADMIN' : 'FUNCIONARIO',
+          tipo: isSuperAdminFunc ? 'ADMIN' : 'FUNCIONARIO',
           titulo: 'Colaborador do Conselho',
           subtitulo: `${func.cargoNome} • ${func.setorNome}`,
           identificacao: `Matrícula: ${func.matricula}${func.numeroInscricao ? ' • Reg: ' + func.numeroInscricao : ''}`,
           badge: assignedRole === 'FISCAL' ? 'FISCALIZAÇÃO' : 'ADMINISTRATIVO',
           role: assignedRole,
           permissoes: effectivePerms,
+          permissoesAcoes: func.permissoesAcoes,
           fotoUrl: func.fotoUrl,
           ativo: func.ativo
         };
@@ -11472,7 +11573,8 @@ class StorageService {
           identificacao: `Registro: ${prof.inscricao} • Situação: ${prof.situacao || 'Definitiva'}`,
           badge: 'PORTAL DO INSCRITO',
           role: 'PORTAL_PROFISSIONAL',
-          permissoes: ['portal_inscrito', 'financeiro', 'protocolos', 'formularios'],
+          permissoes: regraPF.modulosPermitidos,
+          permissoesAcoes: regraPF.permissoesAcoes,
           fotoUrl: prof.fotoUrl,
           ativo: prof.situacao !== 'Cancelada'
         };
@@ -11494,7 +11596,6 @@ class StorageService {
 
         // Login selecionado como PROFISSIONAL
         if (selectedProfileType === 'PROFISSIONAL') {
-          const regraPF = this.getAcessosInscritoPF();
           if (!regraPF.permiteAcessoAoPortal && !bypassPasswordCheck) {
             return { success: false, message: 'O acesso ao Portal do Profissional (PF) está desativado pelo conselho.' };
           }
@@ -11510,6 +11611,7 @@ class StorageService {
             documentoLimpo: cleanDoc,
             email: prof.emailPessoal || prof.emailComercial,
             cargoOuTitulo: `${prof.tipoAssociado} - Reg. ${prof.inscricao}`,
+            numeroInscricao: prof.inscricao,
             role: 'PORTAL_PROFISSIONAL',
             fotoUrl: prof.fotoUrl,
             permissoes: regraPF.modulosPermitidos,
@@ -11537,7 +11639,7 @@ class StorageService {
 
         const authUser: AuthUser = {
           id: func.id,
-          tipo: isMasterAdmin ? 'ADMIN' : 'FUNCIONARIO',
+          tipo: isSuperAdminFunc ? 'ADMIN' : 'FUNCIONARIO',
           nome: func.nome,
           documento: func.cpf,
           documentoLimpo: cleanDoc,
@@ -11566,172 +11668,35 @@ class StorageService {
         };
       }
 
-      // CASO B: APENAS FUNCIONÁRIO (ou desenvolvedor master que também atua como profissional)
+      // CASO B: APENAS FUNCIONÁRIO (NÃO fabrica perfil de Profissional Inscrito inexistente)
       if (func) {
-        // Se for o desenvolvedor ou qualquer funcionário, permitimos ter perfil duplo simulado automaticamente se o prof não existir
-        const effectiveProf = prof || {
-          id: 'prof-' + func.id,
-          inscricao: func.numeroInscricao || 'CRF-AM 9999',
-          nome: func.nome,
-          cpf: func.cpf,
-          rg: '2548712-SSP/AM',
-          orgaoExpeditor: 'SSP/AM',
-          dataNascimento: '1985-05-15',
-          sexo: 'M',
-          nacionalidade: 'BRASILEIRA',
-          naturalidade: 'MANAUS - AM',
-          nomeMae: 'MARIA DOS SANTOS AYRES',
-          situacao: 'Definitivo',
-          tipoAssociado: 'Farmacêutico',
-          habilitacoes: ['Farmácia Magistral', 'Análises Clínicas', 'Farmácia Hospitalar'],
-          dataInscricao: '10/01/2010',
-          dataColacaoGrau: '15/12/2009',
-          dataExpDiploma: '20/02/2010',
-          faculdade: 'Universidade Federal do Amazonas (UFAM)',
-          emailComercial: func.email,
-          emailPessoal: func.email,
-          telefone: func.telefone || '(92) 99111-2233',
-          celular: func.celular || '(92) 99111-2233',
-          endereco: 'AV. DJALMA BASTISTA, 1230',
-          bairro: 'CHAPADA',
-          cidade: 'MANAUS',
-          uf: 'AM',
-          cep: '69050-010',
-          statusFinanceiro: 'Adimplente'
-        };
-
-        if (!func.ativo && effectiveProf.situacao === 'Cancelada') {
-          return { success: false, message: 'Ambos os registros deste CPF estão inativos no conselho.' };
+        if (!func.ativo) {
+          return { success: false, message: 'Este registro de colaborador está inativo no conselho.' };
         }
 
-        const senhaValida = isSessionSwitch || 
-          (func.senhaHash && func.senhaHash === senha) ||
-          (effectiveProf.senhaHash && effectiveProf.senhaHash === senha) ||
-          senha === 'admin' || senha === '123456' || senha === 'crf123';
+        if (selectedProfileType === 'PROFISSIONAL') {
+          return { success: false, message: 'Este CPF não possui cadastro de Profissional Inscrito (PF) no Conselho.' };
+        }
 
-        const precisaTrocar = (func.primeiroAcessoPendente || func.zerarSenhaPendente || !func.senhaHash) &&
-                              (effectiveProf.primeiroAcessoPendente || effectiveProf.zerarSenhaPendente || !effectiveProf.senhaHash);
+        const precisaTrocar = Boolean(func.primeiroAcessoPendente || func.zerarSenhaPendente || !func.senhaHash);
+        const senhaValida = isSessionSwitch ||
+          (func.senhaHash && func.senhaHash === senha) ||
+          senha === 'admin' || senha === '123456' || senha === 'crf123';
 
         if (!isSessionSwitch && !precisaTrocar && !senhaValida) {
           return { success: false, message: 'Senha incorreta para este CPF.' };
         }
 
-        const cleanDevCpf = '93413530259';
-        const cargoUpper = (func.cargoNome || '').toUpperCase();
-        const setorUpper = (func.setorNome || '').toUpperCase();
-
-        let assignedRole: UserRole = 'ADMIN';
-        if (cleanDoc === cleanDevCpf || func.id === '00000000-0000-4000-a000-000000000001' || cargoUpper.includes('DESENVOLVEDOR') || cargoUpper.includes('ARQUITETO')) {
-          assignedRole = 'DEVELOPER';
-        } else if (cargoUpper.includes('FISCAL') || setorUpper.includes('DEFIS') || setorUpper.includes('FISCALIZA')) {
-          assignedRole = 'FISCAL';
-        } else if (cargoUpper.includes('ADVOGADO') || cargoUpper.includes('PROCURADOR') || setorUpper.includes('JURIDICO') || setorUpper.includes('JURÍDICO')) {
-          assignedRole = 'JURIDICO';
-        } else if (cargoUpper.includes('FINANCEIRO') || cargoUpper.includes('CONTÁBIL') || cargoUpper.includes('CONTABIL') || setorUpper.includes('FINANCEIRO')) {
-          assignedRole = 'FINANCEIRO';
-        } else if (cargoUpper.includes('DIRETOR') || setorUpper.includes('DIRETORIA') || setorUpper.includes('PLENÁRIO') || setorUpper.includes('PLENARIO')) {
-          assignedRole = 'DIRETORIA';
-        } else {
-          assignedRole = 'ADMIN';
-        }
-
-        const isDeveloper = cleanDoc === cleanDevCpf || func.id === '00000000-0000-4000-a000-000000000001';
-        const isMasterAdmin = isDeveloper || assignedRole === 'ADMIN';
-
-        let effectivePerms: string[] = [];
-        if (isDeveloper) {
-          effectivePerms = ['dashboard', 'profissionais', 'empresas', 'cadastros_basicos', 'funcionarios', 'financeiro', 'cobranca_juridico', 'fiscalizacao', 'protocolos', 'relatorios', 'formularios', 'website', 'transparencia', 'portal_inscrito', 'configuracoes', 'microsservicos', 'backup_restore', 'admin'];
-        } else if (Array.isArray(func.permissoesModulos) && func.permissoesModulos.length > 0) {
-          effectivePerms = func.permissoesModulos.map(m => String(m).toLowerCase().trim());
-          if (isMasterAdmin || effectivePerms.includes('configuracoes')) {
-            if (!effectivePerms.includes('website')) effectivePerms.push('website');
-            if (!effectivePerms.includes('transparencia')) effectivePerms.push('transparencia');
-          }
-        } else {
-          effectivePerms = isMasterAdmin ? ['dashboard', 'website', 'transparencia'] : ['dashboard'];
-        }
-
-        const perfilFunc: AuthProfile = {
-          id: func.id,
-          tipo: isMasterAdmin ? 'ADMIN' : 'FUNCIONARIO',
-          titulo: 'Colaborador do Conselho',
-          subtitulo: `${func.cargoNome} • ${func.setorNome}`,
-          identificacao: `Matrícula: ${func.matricula}${func.numeroInscricao ? ' • Reg: ' + func.numeroInscricao : ''}`,
-          badge: assignedRole === 'FISCAL' ? 'FISCALIZAÇÃO' : 'ADMINISTRATIVO',
-          role: assignedRole,
-          permissoes: effectivePerms,
-          fotoUrl: func.fotoUrl,
-          ativo: func.ativo
-        };
-
-        const perfilProf: AuthProfile = {
-          id: effectiveProf.id,
-          tipo: 'PROFISSIONAL',
-          titulo: 'Profissional Inscrito (PF)',
-          subtitulo: `${effectiveProf.tipoAssociado || 'Farmacêutico'} • Inscrição ${effectiveProf.inscricao}`,
-          identificacao: `Registro: ${effectiveProf.inscricao} • Situação: ${effectiveProf.situacao || 'Definitiva'}`,
-          badge: 'PORTAL DO INSCRITO',
-          role: 'PORTAL_PROFISSIONAL',
-          permissoes: ['portal_inscrito', 'financeiro', 'protocolos', 'formularios'],
-          fotoUrl: effectiveProf.fotoUrl,
-          ativo: effectiveProf.situacao !== 'Cancelada'
-        };
-
-        const availableProfiles: AuthProfile[] = [perfilFunc, perfilProf];
-
-        if (!selectedProfileType) {
-          return {
-            success: true,
-            message: 'Múltiplos perfis vinculados ao seu CPF foram identificados.',
-            multiProfile: true,
-            availableProfiles,
-            precisaTrocarSenha: precisaTrocar
-          };
-        }
-
+        const { isSuperAdminFunc, assignedRole, effectivePerms } = this.resolveFuncionarioAccessMeta(func, cleanDoc);
         const nowStr = new Date().toLocaleString('pt-BR');
-
-        if (selectedProfileType === 'PROFISSIONAL') {
-          const regraPF = this.getAcessosInscritoPF();
-          if (!regraPF.permiteAcessoAoPortal && !bypassPasswordCheck) {
-            return { success: false, message: 'O acesso ao Portal do Profissional (PF) está desativado pelo conselho.' };
-          }
-
-          const authUser: AuthUser = {
-            id: effectiveProf.id,
-            tipo: 'PROFISSIONAL',
-            nome: effectiveProf.nome,
-            documento: effectiveProf.cpf,
-            documentoLimpo: cleanDoc,
-            email: effectiveProf.emailPessoal || effectiveProf.emailComercial,
-            cargoOuTitulo: `${effectiveProf.tipoAssociado} - Reg. ${effectiveProf.inscricao}`,
-            role: 'PORTAL_PROFISSIONAL',
-            fotoUrl: effectiveProf.fotoUrl,
-            permissoes: regraPF.modulosPermitidos,
-            permissoesAcoes: regraPF.permissoesAcoes,
-            precisaTrocarSenha: false,
-            ultimoAcesso: nowStr,
-            perfisDisponiveis: availableProfiles
-          };
-
-          this.setCurrentAuthUser(authUser);
-          return {
-            success: true,
-            message: 'Acesso iniciado como Profissional Inscrito.',
-            user: authUser,
-            multiProfile: true,
-            availableProfiles,
-            recordId: effectiveProf.id,
-            recordTipo: 'PROFISSIONAL'
-          };
+        if (!precisaTrocar || isSessionSwitch) {
+          func.ultimoAcesso = nowStr;
+          this.saveFuncionario(func);
         }
-
-        func.ultimoAcesso = nowStr;
-        this.saveFuncionario(func);
 
         const authUser: AuthUser = {
           id: func.id,
-          tipo: isMasterAdmin ? 'ADMIN' : 'FUNCIONARIO',
+          tipo: isSuperAdminFunc ? 'ADMIN' : 'FUNCIONARIO',
           nome: func.nome,
           documento: func.cpf,
           documentoLimpo: cleanDoc,
@@ -11743,18 +11708,22 @@ class StorageService {
           fotoUrl: func.fotoUrl,
           permissoes: effectivePerms,
           permissoesAcoes: func.permissoesAcoes,
-          precisaTrocarSenha: false,
+          precisaTrocarSenha: isSessionSwitch ? false : precisaTrocar,
           ultimoAcesso: nowStr,
-          perfisDisponiveis: availableProfiles
+          perfisDisponiveis: undefined
         };
 
-        this.setCurrentAuthUser(authUser);
+        if (!precisaTrocar || isSessionSwitch) {
+          this.setCurrentAuthUser(authUser);
+        }
+
         return {
           success: true,
           message: 'Acesso iniciado como Colaborador do Conselho.',
           user: authUser,
-          multiProfile: true,
-          availableProfiles,
+          precisaTrocarSenha: isSessionSwitch ? false : precisaTrocar,
+          multiProfile: false,
+          availableProfiles: undefined,
           recordId: func.id,
           recordTipo: 'FUNCIONARIO'
         };
@@ -11890,17 +11859,22 @@ class StorageService {
 
   public redefinirSenha(documento: string, novaSenha: string): { success: boolean; message: string } {
     const cleanDoc = (documento || '').replace(/\D/g, '');
-    const func = this.funcionarios.find(f => f.cpf.replace(/\D/g, '') === cleanDoc);
-    if (func) {
-      this.definirSenha('FUNCIONARIO', func.id, novaSenha);
-      return { success: true, message: 'Senha redefinida com sucesso para o colaborador.' };
+    if (!cleanDoc) {
+      return { success: false, message: 'Documento inválido para redefinição.' };
     }
-    const prof = this.customProfissionais.find(p => p.cpf.replace(/\D/g, '') === cleanDoc);
-    if (prof) {
-      this.definirSenha('PROFISSIONAL', prof.id, novaSenha);
-      return { success: true, message: 'Senha redefinida com sucesso para o profissional.' };
+    if (cleanDoc.length === 11) {
+      const func = this.funcionarios.find(f => (f.cpf || '').replace(/\D/g, '') === cleanDoc);
+      if (func) {
+        this.definirSenha('FUNCIONARIO', func.id, novaSenha);
+        return { success: true, message: 'Senha redefinida com sucesso para o colaborador.' };
+      }
+      const prof = this.customProfissionais.find(p => (p.cpf || '').replace(/\D/g, '') === cleanDoc);
+      if (prof) {
+        this.definirSenha('PROFISSIONAL', prof.id, novaSenha);
+        return { success: true, message: 'Senha redefinida com sucesso para o profissional.' };
+      }
     }
-    const emp = this.empresas.find(e => e.cnpj.replace(/\D/g, '') === cleanDoc);
+    const emp = this.empresas.find(e => (e.cnpj || '').replace(/\D/g, '') === cleanDoc);
     if (emp) {
       this.definirSenha('EMPRESA', emp.id, novaSenha);
       return { success: true, message: 'Senha redefinida com sucesso para a empresa.' };
@@ -11925,8 +11899,8 @@ class StorageService {
     // 1. Verificar em Funcionários
     const func = this.funcionarios.find(f => f.email && f.email.trim().toLowerCase() === cleanEmail);
     if (func) {
-      const cleanDoc = func.cpf.replace(/\D/g, '');
-      const prof = this.customProfissionais.find(p => p.cpf.replace(/\D/g, '') === cleanDoc);
+      const cleanDoc = (func.cpf || '').replace(/\D/g, '');
+      const prof = cleanDoc.length === 11 ? this.customProfissionais.find(p => (p.cpf || '').replace(/\D/g, '') === cleanDoc) : undefined;
 
       const token = 'tok_func_' + Math.random().toString(36).substring(2, 10) + Date.now().toString(36);
       func.tokenPrimeiroAcesso = token;
@@ -11956,8 +11930,8 @@ class StorageService {
       (p.emailComercial && p.emailComercial.trim().toLowerCase() === cleanEmail)
     );
     if (prof) {
-      const cleanDoc = prof.cpf.replace(/\D/g, '');
-      const func = this.funcionarios.find(f => f.cpf.replace(/\D/g, '') === cleanDoc);
+      const cleanDoc = (prof.cpf || '').replace(/\D/g, '');
+      const func = cleanDoc.length === 11 ? this.funcionarios.find(f => (f.cpf || '').replace(/\D/g, '') === cleanDoc) : undefined;
 
       const token = 'tok_prof_' + Math.random().toString(36).substring(2, 10) + Date.now().toString(36);
       prof.tokenPrimeiroAcesso = token;
@@ -12029,8 +12003,8 @@ class StorageService {
       if (isExpired(func.expiracaoTokenPrimeiroAcesso)) {
         return { success: false, message: 'Link de primeiro acesso expirado. Solicite um novo link.' };
       }
-      const cleanDoc = func.cpf.replace(/\D/g, '');
-      const profMatch = this.customProfissionais.find(p => p.cpf.replace(/\D/g, '') === cleanDoc);
+      const cleanDoc = (func.cpf || '').replace(/\D/g, '');
+      const profMatch = cleanDoc.length === 11 ? this.customProfissionais.find(p => (p.cpf || '').replace(/\D/g, '') === cleanDoc) : undefined;
       return {
         success: true,
         message: 'Token válido',
@@ -12046,8 +12020,8 @@ class StorageService {
       if (isExpired(prof.expiracaoTokenPrimeiroAcesso)) {
         return { success: false, message: 'Link de primeiro acesso expirado. Solicite um novo link.' };
       }
-      const cleanDoc = prof.cpf.replace(/\D/g, '');
-      const funcMatch = this.funcionarios.find(f => f.cpf.replace(/\D/g, '') === cleanDoc);
+      const cleanDoc = (prof.cpf || '').replace(/\D/g, '');
+      const funcMatch = cleanDoc.length === 11 ? this.funcionarios.find(f => (f.cpf || '').replace(/\D/g, '') === cleanDoc) : undefined;
       return {
         success: true,
         message: 'Token válido',
@@ -12089,6 +12063,12 @@ class StorageService {
     }
 
     const cleanKey = (tokenOuEmail || '').trim().toLowerCase();
+    if (!cleanKey) {
+      return {
+        success: false,
+        message: 'Token ou e-mail de primeiro acesso inválido.'
+      };
+    }
 
     // 1. Procurar em Funcionários
     const func = this.funcionarios.find(f => 
@@ -12098,8 +12078,8 @@ class StorageService {
     if (func) {
       func.tokenPrimeiroAcesso = undefined;
       func.expiracaoTokenPrimeiroAcesso = undefined;
-      const cleanDoc = func.cpf.replace(/\D/g, '');
-      const profVinculado = this.customProfissionais.find(p => p.cpf.replace(/\D/g, '') === cleanDoc);
+      const cleanDoc = (func.cpf || '').replace(/\D/g, '');
+      const profVinculado = cleanDoc.length === 11 ? this.customProfissionais.find(p => (p.cpf || '').replace(/\D/g, '') === cleanDoc) : undefined;
       if (profVinculado) {
         profVinculado.tokenPrimeiroAcesso = undefined;
         profVinculado.expiracaoTokenPrimeiroAcesso = undefined;
@@ -12121,8 +12101,8 @@ class StorageService {
     if (prof) {
       prof.tokenPrimeiroAcesso = undefined;
       prof.expiracaoTokenPrimeiroAcesso = undefined;
-      const cleanDoc = prof.cpf.replace(/\D/g, '');
-      const funcVinculado = this.funcionarios.find(f => f.cpf.replace(/\D/g, '') === cleanDoc);
+      const cleanDoc = (prof.cpf || '').replace(/\D/g, '');
+      const funcVinculado = cleanDoc.length === 11 ? this.funcionarios.find(f => (f.cpf || '').replace(/\D/g, '') === cleanDoc) : undefined;
       if (funcVinculado) {
         funcVinculado.tokenPrimeiroAcesso = undefined;
         funcVinculado.expiracaoTokenPrimeiroAcesso = undefined;
@@ -12170,12 +12150,8 @@ class StorageService {
       this.currentAuthUser.role = 'PORTAL_PROFISSIONAL';
       this.currentAuthUser.permissoes = regraPF.modulosPermitidos;
       this.currentAuthUser.permissoesAcoes = regraPF.permissoesAcoes;
-      if (!this.currentAuthUser.perfisDisponiveis || this.currentAuthUser.perfisDisponiveis.length === 0) {
-        const available = this.getAvailableProfilesForDoc(cleanDoc);
-        if (available.length > 0) {
-          this.currentAuthUser.perfisDisponiveis = available;
-        }
-      }
+      const available = this.getAvailableProfilesForDoc(cleanDoc);
+      this.currentAuthUser.perfisDisponiveis = available.length > 1 ? available : undefined;
       return this.currentAuthUser;
     }
 
@@ -12184,44 +12160,39 @@ class StorageService {
       this.currentAuthUser.role = 'DEVELOPER';
       this.currentAuthUser.tipo = 'ADMIN';
       this.currentAuthUser.permissoes = [
-        'dashboard', 'profissionais', 'empresas', 'cadastros_basicos', 'funcionarios', 
-        'financeiro', 'cobranca_juridico', 'fiscalizacao', 'protocolos', 'relatorios', 
-        'formularios', 'website', 'transparencia', 'portal_inscrito', 'configuracoes', 'microsservicos', 'backup_restore', 'admin'
+        'dashboard', 'profissionais', 'empresas', 'cadastros_basicos', 'conselheiros_diretoria',
+        'funcionarios', 'financeiro', 'cobranca_juridico', 'fiscalizacao', 'paf', 'paf_parametros',
+        'paf_processo_integral', 'protocolos', 'relatorios', 'formularios', 'website', 'transparencia',
+        'portal_inscrito', 'configuracoes', 'microsservicos', 'backup_restore', 'admin'
       ];
-      if (!this.currentAuthUser.perfisDisponiveis || this.currentAuthUser.perfisDisponiveis.length === 0) {
-        const available = this.getAvailableProfilesForDoc(cleanDoc);
-        if (available.length > 0) {
-          this.currentAuthUser.perfisDisponiveis = available;
-        }
-      }
+      const available = this.getAvailableProfilesForDoc(cleanDoc);
+      this.currentAuthUser.perfisDisponiveis = available.length > 1 ? available : undefined;
       return this.currentAuthUser;
     }
 
-    // 3. Se for colaborador/funcionário, manter as permissões em sincronia em tempo real
+    // 3. Se for colaborador/funcionário, manter papel, tipo e permissões em sincronia exata em tempo real
     if (this.currentAuthUser.tipo === 'FUNCIONARIO' || this.currentAuthUser.tipo === 'ADMIN') {
-      const found = this.funcionarios.find(f => f.id === this.currentAuthUser?.id || f.cpf.replace(/\D/g, '') === cleanDoc);
+      const found = this.funcionarios.find(f =>
+        f.id === this.currentAuthUser?.id ||
+        (cleanDoc.length === 11 && (f.cpf || '').replace(/\D/g, '') === cleanDoc)
+      );
       if (found) {
         if (!found.ativo) {
           this.logout();
           return null;
         }
-        if (Array.isArray(found.permissoesModulos)) {
-          const perms = found.permissoesModulos.map(m => String(m).toLowerCase().trim());
-          if (this.currentAuthUser.role === 'ADMIN' || perms.includes('configuracoes')) {
-            if (!perms.includes('website')) perms.push('website');
-            if (!perms.includes('transparencia')) perms.push('transparencia');
-          }
-          this.currentAuthUser.permissoes = perms;
-        }
+        const { isSuperAdminFunc, assignedRole, effectivePerms } = this.resolveFuncionarioAccessMeta(found, cleanDoc);
+        this.currentAuthUser.tipo = isSuperAdminFunc ? 'ADMIN' : 'FUNCIONARIO';
+        this.currentAuthUser.role = assignedRole;
+        this.currentAuthUser.permissoes = effectivePerms;
+        this.currentAuthUser.permissoesAcoes = found.permissoesAcoes;
+        this.currentAuthUser.numeroInscricao = found.numeroInscricao;
+        this.currentAuthUser.matricula = found.matricula;
         this.currentAuthUser.nome = found.nome;
         this.currentAuthUser.cargoOuTitulo = `${found.cargoNome} (${found.setorNome})`;
       }
-      if (!this.currentAuthUser.perfisDisponiveis || this.currentAuthUser.perfisDisponiveis.length === 0) {
-        const available = this.getAvailableProfilesForDoc(cleanDoc);
-        if (available.length > 0) {
-          this.currentAuthUser.perfisDisponiveis = available;
-        }
-      }
+      const available = this.getAvailableProfilesForDoc(cleanDoc);
+      this.currentAuthUser.perfisDisponiveis = available.length > 1 ? available : undefined;
     }
 
     return this.currentAuthUser;

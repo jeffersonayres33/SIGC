@@ -1,6 +1,7 @@
 export type UserRole = 
   | 'DEVELOPER'
   | 'ADMIN'
+  | 'FUNCIONARIO'
   | 'FISCAL'
   | 'JURIDICO'
   | 'FINANCEIRO'
