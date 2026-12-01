@@ -14,10 +14,13 @@ import {
   Save,
   Filter,
   GitBranch,
-  Bell,
   Gavel,
   FileStack,
-  Lock
+  Lock,
+  Building2,
+  UserCheck,
+  AlertCircle,
+  RotateCcw
 } from 'lucide-react';
 import { AuthUser, FasePAF, PafRegraVisual, ProcessoAdministrativoFiscal, UserRole } from '../../types';
 import { storageService } from '../../services/storageService';
@@ -25,11 +28,14 @@ import { toastService } from '../../services/toastService';
 import {
   FASES_PAF_META,
   NATUREZAS_INFRACAO_POP,
+  PAF_MACRO_ETAPAS,
   calcularDiasRestantesYmd,
   getActiveDiligenciaPaf,
-  getDiligenciaSetorLabel,
   getDiligenciaTargetCompetencia,
+  getMacroEtapaPAF,
   parseAnyDateToYmd,
+  resolveResponsavelAtualPAF,
+  resolveSetorAtualPAF,
   resolveUserPafCompetencias,
   ymdToBr
 } from '../../utils/pafUtils';
@@ -83,6 +89,7 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
   const [queueFilter, setQueueFilter] = useState<SetorQueueFilter>('TODOS');
+  const [macroEtapaFilter, setMacroEtapaFilter] = useState<number | null>(null);
   const [faseFilter, setFaseFilter] = useState<string>('TODOS');
   const [naturezaFilter, setNaturezaFilter] = useState<string>('TODOS');
   const [localidadeFilter, setLocalidadeFilter] = useState<'TODOS' | 'CAPITAL' | 'INTERIOR'>('TODOS');
@@ -99,6 +106,7 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
   const allPafs = useMemo(() => storageService.getPafs(), [tick]);
   const termos = useMemo(() => storageService.getTermosFiscalizacao(), [tick]);
   const council = storageService.getCouncilConfig();
+  const diretoriaDocs = useMemo(() => storageService.getDiretoriaAtivaForDocs(), [tick]);
   const effectiveAuthUser = authUser ?? storageService.getCurrentAuthUser();
   const funcionarios = useMemo(() => storageService.getFuncionarios(), [tick]);
   const userPafAccess = useMemo(
@@ -237,9 +245,13 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
     let novosAutosFiscais = 0;
     let diligenciasSetoriais = 0;
     let cdaAlerta120d = 0;
+    const macroCounts: Record<1 | 2 | 3 | 4 | 5, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
 
     allPafs.forEach(p => {
       const ev = evaluationsByPafId.get(p.id);
+      const macro = getMacroEtapaPAF(p);
+      macroCounts[macro.etapaNumero] += 1;
+
       if (p.defesaPendenteAcao) {
         defesasPendentes += 1;
       }
@@ -290,7 +302,8 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
       juridico,
       tesouraria,
       arquivados,
-      vencidos
+      vencidos,
+      macroCounts
     };
   }, [allPafs, evaluationsByPafId]);
 
@@ -330,6 +343,7 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
           if (pr.diasRestantes === null || pr.diasRestantes >= 0) return false;
         }
 
+        if (macroEtapaFilter !== null && getMacroEtapaPAF(p).etapaNumero !== macroEtapaFilter) return false;
         if (faseFilter !== 'TODOS' && p.faseAtual !== faseFilter) return false;
         if (naturezaFilter !== 'TODOS' && p.naturezaInfracao !== naturezaFilter) return false;
         if (localidadeFilter === 'CAPITAL' && p.isInterior) return false;
@@ -338,6 +352,8 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
         if (reincidenteFilter === 'NAO' && p.reincidenciaVerificada) return false;
 
         if (q) {
+          const setorInfo = resolveSetorAtualPAF(p);
+          const respInfo = resolveResponsavelAtualPAF(p, diretoriaDocs);
           const haystack = [
             p.numeroProcessoFisc,
             p.numeroAutoInfracao,
@@ -351,7 +367,13 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
             p.empresaCnpj,
             p.empresaInscricao,
             p.empresaCidade,
-            p.fiscalNome
+            p.fiscalNome,
+            p.conselheiroRelatorNome,
+            p.instruidoPor,
+            setorInfo.setor,
+            setorInfo.acaoCurta,
+            respInfo.nome,
+            respInfo.papel
           ]
             .filter(Boolean)
             .join(' ')
@@ -361,11 +383,9 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
         return true;
       })
       .sort((a, b) => {
-        // Prioridade 1: Defesas recebidas aguardando ação do funcionário (Amarelo)
         if (Boolean(a.defesaPendenteAcao) !== Boolean(b.defesaPendenteAcao)) {
           return a.defesaPendenteAcao ? -1 : 1;
         }
-        // Prioridade 2: Novos PAFs gerados pela Fiscalização Eletrônica (Azul)
         const evA = evaluationsByPafId.get(a.id);
         const evB = evaluationsByPafId.get(b.id);
         const isNewBlueA = Boolean(evA?.notifyBlueMenu || evA?.highlightBlueRow);
@@ -389,7 +409,20 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
         }
         return sortAsc ? cmp : -cmp;
       });
-  }, [allPafs, evaluationsByPafId, queueFilter, faseFilter, naturezaFilter, localidadeFilter, reincidenteFilter, searchTerm, sortKey, sortAsc]);
+  }, [
+    allPafs,
+    evaluationsByPafId,
+    diretoriaDocs,
+    queueFilter,
+    macroEtapaFilter,
+    faseFilter,
+    naturezaFilter,
+    localidadeFilter,
+    reincidenteFilter,
+    searchTerm,
+    sortKey,
+    sortAsc
+  ]);
 
   const handleSort = (key: SortKey) => {
     if (sortKey === key) setSortAsc(!sortAsc);
@@ -397,6 +430,25 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
       setSortKey(key);
       setSortAsc(true);
     }
+  };
+
+  const hasActiveFilters =
+    queueFilter !== 'TODOS' ||
+    macroEtapaFilter !== null ||
+    faseFilter !== 'TODOS' ||
+    naturezaFilter !== 'TODOS' ||
+    localidadeFilter !== 'TODOS' ||
+    reincidenteFilter !== 'TODOS' ||
+    searchTerm.trim() !== '';
+
+  const resetAllFilters = () => {
+    setQueueFilter('TODOS');
+    setMacroEtapaFilter(null);
+    setFaseFilter('TODOS');
+    setNaturezaFilter('TODOS');
+    setLocalidadeFilter('TODOS');
+    setReincidenteFilter('TODOS');
+    setSearchTerm('');
   };
 
   const handleSincronizarAutos = () => {
@@ -460,21 +512,40 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
   };
 
   const handleExportCsv = () => {
-    const header = ['PAF Nº', 'AI Nº', 'Termo Nº', 'Data Infração', 'Empresa', 'CNPJ', 'Município', 'Natureza', 'Defesa', 'Etapa Atual', 'Multa (R$)', 'Situação'];
-    const rows = filteredPafs.map(p => [
-      p.numeroProcessoFisc,
-      p.numeroAutoInfracao,
-      p.numeroTermo,
-      p.dataInfracao,
-      `"${(p.empresaRazaoSocial || '').replace(/"/g, '""')}"`,
-      p.empresaCnpj,
-      `${p.empresaCidade}/${p.empresaUf}`,
-      `"${p.naturezaInfracao}"`,
-      p.classificacaoDefesa,
-      `"${FASES_PAF_META[p.faseAtual]?.shortLabel || p.faseAtual}"`,
-      String(p.valorMulta ?? 0),
-      p.statusGeral
-    ]);
+    const header = [
+      'PAF Nº',
+      'AI Nº',
+      'Termo Nº',
+      'Data Infração',
+      'Empresa',
+      'CNPJ',
+      'Município',
+      'Setor Atual',
+      'Relator / Funcionário / Diretor',
+      'Etapa Atual',
+      'Defesa',
+      'Multa (R$)',
+      'Situação'
+    ];
+    const rows = filteredPafs.map(p => {
+      const setorInfo = resolveSetorAtualPAF(p);
+      const respInfo = resolveResponsavelAtualPAF(p, diretoriaDocs);
+      return [
+        p.numeroProcessoFisc,
+        p.numeroAutoInfracao,
+        p.numeroTermo,
+        p.dataInfracao,
+        `"${(p.empresaRazaoSocial || '').replace(/"/g, '""')}"`,
+        p.empresaCnpj,
+        `${p.empresaCidade}/${p.empresaUf}`,
+        `"${setorInfo.setor.replace(/"/g, '""')}"`,
+        `"${respInfo.papel}: ${respInfo.nome.replace(/"/g, '""')}"`,
+        `"${FASES_PAF_META[p.faseAtual]?.shortLabel || p.faseAtual}"`,
+        p.classificacaoDefesa,
+        String(p.valorMulta ?? 0),
+        p.statusGeral
+      ];
+    });
     const csv = [header.join(';'), ...rows.map(r => r.join(';'))].join('\n');
     const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -492,27 +563,29 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
       <table style="width: 100%; border-collapse: collapse; font-size: 8.5pt;">
         <thead>
           <tr style="background: #f1f5f9;">
-            <th style="padding: 6px; border: 1px solid #cbd5e1; text-align: left;">PAF Nº</th>
-            <th style="padding: 6px; border: 1px solid #cbd5e1; text-align: left;">AI Nº</th>
-            <th style="padding: 6px; border: 1px solid #cbd5e1; text-align: left;">Data</th>
+            <th style="padding: 6px; border: 1px solid #cbd5e1; text-align: left;">PAF / AI</th>
             <th style="padding: 6px; border: 1px solid #cbd5e1; text-align: left;">Estabelecimento</th>
-            <th style="padding: 6px; border: 1px solid #cbd5e1; text-align: left;">Defesa</th>
+            <th style="padding: 6px; border: 1px solid #cbd5e1; text-align: left;">Setor Atual</th>
+            <th style="padding: 6px; border: 1px solid #cbd5e1; text-align: left;">Relator / Funci / Diretor</th>
             <th style="padding: 6px; border: 1px solid #cbd5e1; text-align: left;">Etapa Atual</th>
             <th style="padding: 6px; border: 1px solid #cbd5e1; text-align: right;">Multa</th>
           </tr>
         </thead>
         <tbody>
-          ${filteredPafs.map(p => `
+          ${filteredPafs.map(p => {
+            const setorInfo = resolveSetorAtualPAF(p);
+            const respInfo = resolveResponsavelAtualPAF(p, diretoriaDocs);
+            return `
             <tr>
-              <td style="padding: 5px; border: 1px solid #cbd5e1; font-weight: 700;">${p.numeroProcessoFisc}</td>
-              <td style="padding: 5px; border: 1px solid #cbd5e1;">${p.numeroAutoInfracao}</td>
-              <td style="padding: 5px; border: 1px solid #cbd5e1;">${p.dataInfracao}</td>
+              <td style="padding: 5px; border: 1px solid #cbd5e1;"><strong>${p.numeroProcessoFisc}</strong><br/><span style="color:#64748b;">AI ${p.numeroAutoInfracao} · ${p.dataInfracao}</span></td>
               <td style="padding: 5px; border: 1px solid #cbd5e1;">${p.empresaRazaoSocial} (${p.empresaCidade}/${p.empresaUf})</td>
-              <td style="padding: 5px; border: 1px solid #cbd5e1;">${p.classificacaoDefesa}</td>
+              <td style="padding: 5px; border: 1px solid #cbd5e1;">${setorInfo.setor}</td>
+              <td style="padding: 5px; border: 1px solid #cbd5e1;"><strong>${respInfo.papel}:</strong> ${respInfo.nome}</td>
               <td style="padding: 5px; border: 1px solid #cbd5e1;">${FASES_PAF_META[p.faseAtual]?.shortLabel || p.faseAtual}</td>
               <td style="padding: 5px; border: 1px solid #cbd5e1; text-align: right;">R$ ${Number(p.valorMulta || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</td>
             </tr>
-          `).join('')}
+          `;
+          }).join('')}
         </tbody>
       </table>
     `;
@@ -526,37 +599,101 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
     });
   };
 
+  const pendingAlerts = [
+    kpis.novosAutosFiscais > 0
+      ? {
+          id: 'NOVOS_AUTOS' as SetorQueueFilter,
+          label: 'Novos autos da fiscalização',
+          count: kpis.novosAutosFiscais,
+          dotClass: 'bg-sky-500',
+          idleClass: 'bg-sky-50/70 text-sky-900 border-sky-200 hover:bg-sky-100/70',
+          activeClass: 'bg-sky-600 text-white border-sky-600'
+        }
+      : null,
+    kpis.defesasPendentes > 0
+      ? {
+          id: 'DEFESA_PENDENTE' as SetorQueueFilter,
+          label: 'Defesas recebidas aguardando análise',
+          count: kpis.defesasPendentes,
+          dotClass: 'bg-amber-500',
+          idleClass: 'bg-amber-50/80 text-amber-950 border-amber-200 hover:bg-amber-100/70',
+          activeClass: 'bg-amber-500 text-slate-950 border-amber-500'
+        }
+      : null,
+    kpis.diligenciasSetoriais > 0
+      ? {
+          id: 'DILIGENCIA_SETORIAL' as SetorQueueFilter,
+          label: 'Diligências aguardando resposta',
+          count: kpis.diligenciasSetoriais,
+          dotClass: 'bg-orange-500',
+          idleClass: 'bg-orange-50/80 text-orange-950 border-orange-200 hover:bg-orange-100/70',
+          activeClass: 'bg-orange-600 text-white border-orange-600'
+        }
+      : null,
+    kpis.cdaAlerta120d > 0
+      ? {
+          id: 'CDA_ALERTA_120D' as SetorQueueFilter,
+          label: 'Dívida ativa sem execução (120d)',
+          count: kpis.cdaAlerta120d,
+          dotClass: 'bg-rose-500',
+          idleClass: 'bg-rose-50/80 text-rose-950 border-rose-200 hover:bg-rose-100/70',
+          activeClass: 'bg-rose-600 text-white border-rose-600'
+        }
+      : null
+  ].filter(Boolean) as {
+    id: SetorQueueFilter;
+    label: string;
+    count: number;
+    dotClass: string;
+    idleClass: string;
+    activeClass: string;
+  }[];
+
+  const setorTabs: {
+    id: SetorQueueFilter;
+    label: string;
+    count: number;
+    accentDot: string;
+  }[] = [
+    { id: 'TODOS', label: 'Todos', count: kpis.total, accentDot: 'bg-slate-400' },
+    { id: 'FISCALIZACAO', label: 'Fiscalização', count: kpis.fiscalizacao, accentDot: 'bg-sky-500' },
+    { id: 'DIRETORIA_PLENARIA', label: 'Diretoria & Plenário', count: kpis.diretoria, accentDot: 'bg-amber-500' },
+    { id: 'JURIDICO', label: 'Jurídico', count: kpis.juridico, accentDot: 'bg-purple-500' },
+    { id: 'TESOURARIA', label: 'Tesouraria', count: kpis.tesouraria, accentDot: 'bg-rose-500' },
+    { id: 'VENCIDOS', label: 'Prazos vencidos', count: kpis.vencidos, accentDot: 'bg-red-500' },
+    { id: 'ARQUIVADOS', label: 'Concluídos', count: kpis.arquivados, accentDot: 'bg-emerald-500' }
+  ];
+
   return (
-    <div className="space-y-5">
-      {/* Header */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="flex items-start gap-3.5">
-          <div className="p-3 rounded-xl bg-indigo-600 text-white shadow-sm shrink-0">
-            <Scale className="w-6 h-6" />
+    <div className="space-y-4">
+      {/* Header minimalista e direto */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="w-11 h-11 rounded-xl bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center shrink-0">
+            <Scale className="w-5 h-5" />
           </div>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">
-                PAF — Processo Administrativo Fiscal (100% Digital)
-              </h1>
-              <span className="px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-bold">
-                POP 002 • Sem Papel
-              </span>
-            </div>
+          <div className="min-w-0">
+            <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
+              Processo Administrativo Fiscal (PAF)
+            </h1>
             <p className="text-xs text-slate-500 mt-0.5">
-              Instauração automática via Auto de Infração, prazos contínuos (5d/15d/30d/120d), reincidência de 5 anos, Ad Referendum, Parecer Jurídico, Plenária, Auto de Multa, CFF e Dívida Ativa.
+              Acompanhe em qual setor o processo está, quem é o responsável atual e o andamento de cada etapa.
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           {canSyncAutos && (
             <button
               onClick={handleSincronizarAutos}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-xs transition-colors cursor-pointer"
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                autosSemPaf > 0
+                  ? 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                  : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200'
+              }`}
             >
               <RefreshCw className="w-3.5 h-3.5" />
-              Sincronizar Autos p/ PAF {autosSemPaf > 0 ? `(${autosSemPaf})` : ''}
+              <span>Sincronizar Autos{autosSemPaf > 0 ? ` (${autosSemPaf})` : ''}</span>
             </button>
           )}
           {canConfigPaf && (
@@ -565,61 +702,70 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
                 setConfigModalTab('parametros');
                 setShowConfigModal(true);
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold border border-slate-200 cursor-pointer"
-              title="Configurar Parâmetros, Multas e Motor de Regras Visual (Permissão em Cadastro de Funcionário > Módulos da Plataforma)"
+              className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-semibold border border-slate-200 cursor-pointer"
+              title="Configurar Parâmetros, Multas e Motor de Regras Visual"
             >
-              <Sliders className="w-3.5 h-3.5" />
-              Parâmetros & Multas
+              <Sliders className="w-3.5 h-3.5 text-slate-500" />
+              <span>Parâmetros</span>
             </button>
           )}
           <button
             onClick={() => setShowSqlModal(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-semibold border border-slate-200 cursor-pointer"
           >
-            <Database className="w-3.5 h-3.5 text-emerald-400" />
-            SQL do Banco
+            <Database className="w-3.5 h-3.5 text-emerald-600" />
+            <span>Banco SQL</span>
           </button>
         </div>
       </div>
 
-      {/* Abas Principais: Processos Fiscais vs Pauta & Julgamento do Plenário */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-1.5 inline-flex flex-wrap gap-1 shadow-xs">
-        <button
-          type="button"
-          onClick={() => setMainViewTab('processos')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold transition-colors cursor-pointer ${
-            mainViewTab === 'processos'
-              ? 'bg-indigo-600 text-white shadow-xs'
-              : 'text-slate-600 hover:bg-slate-100'
-          }`}
-        >
-          <Scale className="w-3.5 h-3.5" />
-          Processos Fiscais (PAF)
-          <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold tabular-nums ${
-            mainViewTab === 'processos' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
-          }`}>
-            {allPafs.length}
-          </span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setMainViewTab('plenaria')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold transition-colors cursor-pointer ${
-            mainViewTab === 'plenaria'
-              ? 'bg-indigo-600 text-white shadow-xs'
-              : 'text-slate-600 hover:bg-slate-100'
-          }`}
-        >
-          <Gavel className="w-3.5 h-3.5" />
-          Pauta & Julgamento do Plenário
-          {kpis.diretoria > 0 && (
-            <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold tabular-nums ${
-              mainViewTab === 'plenaria' ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-800'
-            }`}>
-              {kpis.diretoria}
+      {/* Navegação principal: Processos vs Pauta do Plenário */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="bg-white rounded-xl border border-slate-200 p-1 inline-flex gap-1">
+          <button
+            type="button"
+            onClick={() => setMainViewTab('processos')}
+            className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              mainViewTab === 'processos'
+                ? 'bg-indigo-600 text-white'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <Scale className="w-3.5 h-3.5" />
+            <span>Processos em Trâmite</span>
+            <span className={`text-[11px] font-bold tabular-nums ${mainViewTab === 'processos' ? 'text-indigo-100' : 'text-slate-400'}`}>
+              {allPafs.length}
             </span>
-          )}
-        </button>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMainViewTab('plenaria')}
+            className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              mainViewTab === 'plenaria'
+                ? 'bg-indigo-600 text-white'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <Gavel className="w-3.5 h-3.5" />
+            <span>Pauta do Plenário</span>
+            {kpis.diretoria > 0 && (
+              <span className={`text-[11px] font-bold tabular-nums ${mainViewTab === 'plenaria' ? 'text-indigo-100' : 'text-amber-600'}`}>
+                {kpis.diretoria}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {hasActiveFilters && mainViewTab === 'processos' && (
+          <button
+            type="button"
+            onClick={resetAllFilters}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-600 cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            Limpar filtros ({filteredPafs.length} de {allPafs.length})
+          </button>
+        )}
       </div>
 
       {mainViewTab === 'plenaria' ? (
@@ -630,529 +776,520 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
         />
       ) : (
         <>
-      {/* Banner Azul de Novos PAFs Gerados pela Fiscalização Eletrônica */}
-      {kpis.novosAutosFiscais > 0 && (
-        <div className="bg-blue-50 border-2 border-blue-300 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-          <div className="flex items-start sm:items-center gap-3">
-            <span className="w-3.5 h-3.5 rounded-full bg-blue-600 border-2 border-blue-800 animate-pulse shrink-0 mt-0.5 sm:mt-0" />
-            <div>
-              <p className="text-xs font-extrabold text-blue-950 flex items-center gap-1.5">
-                <Bell className="w-3.5 h-3.5 text-blue-700 shrink-0" />
-                {kpis.novosAutosFiscais} Novo(s) PAF(s) Gerado(s) pela Fiscalização Eletrônica — Aguardando Conferência
-              </p>
-              <p className="text-[11px] text-blue-800">
-                Os processos destacados em azul foram instaurados automaticamente a partir de Autos de Infração lavrados por fiscais.
-              </p>
+          {/* Linha do Tempo Intuitiva — 5 Etapas Simples */}
+          <div className="bg-white rounded-2xl border border-slate-200/90 p-3.5 sm:p-4">
+            <div className="flex items-center justify-between mb-2.5 px-0.5">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                Visão Geral do Fluxo — Clique em uma etapa para filtrar
+              </span>
+              {macroEtapaFilter !== null && (
+                <button
+                  type="button"
+                  onClick={() => setMacroEtapaFilter(null)}
+                  className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                >
+                  Mostrar todas as etapas
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+              {PAF_MACRO_ETAPAS.map(step => {
+                const count = kpis.macroCounts[step.numero];
+                const isSelected = macroEtapaFilter === step.numero;
+                const stepColors: Record<1 | 2 | 3 | 4 | 5, { dot: string; active: string; idle: string }> = {
+                  1: {
+                    dot: 'bg-sky-500',
+                    active: 'bg-sky-50 border-sky-300 text-sky-950',
+                    idle: 'bg-slate-50/70 border-slate-200/80 text-slate-800 hover:bg-sky-50/40 hover:border-sky-200'
+                  },
+                  2: {
+                    dot: 'bg-indigo-500',
+                    active: 'bg-indigo-50 border-indigo-300 text-indigo-950',
+                    idle: 'bg-slate-50/70 border-slate-200/80 text-slate-800 hover:bg-indigo-50/40 hover:border-indigo-200'
+                  },
+                  3: {
+                    dot: 'bg-amber-500',
+                    active: 'bg-amber-50 border-amber-300 text-amber-950',
+                    idle: 'bg-slate-50/70 border-slate-200/80 text-slate-800 hover:bg-amber-50/40 hover:border-amber-200'
+                  },
+                  4: {
+                    dot: 'bg-rose-500',
+                    active: 'bg-rose-50 border-rose-300 text-rose-950',
+                    idle: 'bg-slate-50/70 border-slate-200/80 text-slate-800 hover:bg-rose-50/40 hover:border-rose-200'
+                  },
+                  5: {
+                    dot: 'bg-emerald-500',
+                    active: 'bg-emerald-50 border-emerald-300 text-emerald-950',
+                    idle: 'bg-slate-50/70 border-slate-200/80 text-slate-800 hover:bg-emerald-50/40 hover:border-emerald-200'
+                  }
+                };
+                const palette = stepColors[step.numero];
+                return (
+                  <button
+                    key={step.numero}
+                    type="button"
+                    onClick={() => setMacroEtapaFilter(isSelected ? null : step.numero)}
+                    className={`rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer ${
+                      isSelected ? palette.active : palette.idle
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-bold truncate">
+                        <span className={`w-2 h-2 rounded-full shrink-0 ${palette.dot}`} />
+                        <span className="truncate">{step.titulo}</span>
+                      </span>
+                      <span className="text-sm font-extrabold tabular-nums shrink-0">{count}</span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-1 line-clamp-1">{step.descricao}</p>
+                  </button>
+                );
+              })}
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setQueueFilter(queueFilter === 'NOVOS_AUTOS' ? 'TODOS' : 'NOVOS_AUTOS')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors shrink-0 cursor-pointer ${
-              queueFilter === 'NOVOS_AUTOS'
-                ? 'bg-blue-700 text-white border-blue-800'
-                : 'bg-white text-blue-900 border-blue-300 hover:bg-blue-100'
-            }`}
-          >
-            {queueFilter === 'NOVOS_AUTOS' ? 'Mostrar Todos os PAFs' : `Filtrar Novos Autos (${kpis.novosAutosFiscais})`}
-          </button>
-        </div>
-      )}
 
-      {/* Banner de Defesa Online Aguardando Ação */}
-      {kpis.defesasPendentes > 0 && (
-        <div className="bg-amber-50 border-2 border-amber-300 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-          <div className="flex items-start sm:items-center gap-3">
-            <span className="w-3.5 h-3.5 rounded-full bg-amber-400 border-2 border-amber-600 animate-pulse shrink-0 mt-0.5 sm:mt-0" />
-            <div>
-              <p className="text-xs font-extrabold text-amber-950">
-                {kpis.defesasPendentes} Defesa(s) Administrativa(s) Recebida(s) Aguardando Ação do Funcionário
-              </p>
-              <p className="text-[11px] text-amber-800">
-                Os processos destacados em amarelo no topo da tabela tiveram Defesa Administrativa protocolada e validada automaticamente via Portal.
-              </p>
+          {/* Barra Unificada de Setores + Pendências */}
+          <div className="bg-white rounded-2xl border border-slate-200/90 p-3.5 space-y-3">
+            {/* Filas por Setor */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {setorTabs.map(tab => {
+                const active = queueFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setQueueFilter(tab.id)}
+                    className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className={`w-2 h-2 rounded-full shrink-0 ${active ? 'bg-white' : tab.accentDot}`} />
+                    <span>{tab.label}</span>
+                    <span className={`text-[11px] font-bold tabular-nums ${active ? 'text-slate-300' : 'text-slate-400'}`}>
+                      {tab.count}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setQueueFilter(queueFilter === 'DEFESA_PENDENTE' ? 'TODOS' : 'DEFESA_PENDENTE')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors shrink-0 cursor-pointer ${
-              queueFilter === 'DEFESA_PENDENTE'
-                ? 'bg-amber-600 text-white border-amber-700'
-                : 'bg-white text-amber-900 border-amber-300 hover:bg-amber-100'
-            }`}
-          >
-            {queueFilter === 'DEFESA_PENDENTE' ? 'Mostrar Todos os PAFs' : `Filtrar Pendentes (${kpis.defesasPendentes})`}
-          </button>
-        </div>
-      )}
 
-      {/* Banner de Diligência Setorial Aberta pelo Relator */}
-      {kpis.diligenciasSetoriais > 0 && (
-        <div className="bg-orange-50 border-2 border-orange-300 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-          <div className="flex items-start sm:items-center gap-3">
-            <span className="w-3.5 h-3.5 rounded-full bg-orange-500 border-2 border-orange-700 animate-pulse shrink-0 mt-0.5 sm:mt-0" />
-            <div>
-              <p className="text-xs font-extrabold text-orange-950">
-                {kpis.diligenciasSetoriais} Diligência(s) Solicitada(s) pelo Conselheiro Relator Aguardando Resposta Setorial
-              </p>
-              <p className="text-[11px] text-orange-800">
-                Ao responder a diligência dentro do processo, o PAF retorna automaticamente para o mesmo Relator na Plenária (Passo 6).
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setQueueFilter(queueFilter === 'DILIGENCIA_SETORIAL' ? 'TODOS' : 'DILIGENCIA_SETORIAL')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors shrink-0 cursor-pointer ${
-              queueFilter === 'DILIGENCIA_SETORIAL'
-                ? 'bg-orange-600 text-white border-orange-700'
-                : 'bg-white text-orange-900 border-orange-300 hover:bg-orange-100'
-            }`}
-          >
-            {queueFilter === 'DILIGENCIA_SETORIAL' ? 'Mostrar Todos os PAFs' : `Filtrar Diligências (${kpis.diligenciasSetoriais})`}
-          </button>
-        </div>
-      )}
-
-      {/* Banner de Controle de Prazo de 120 dias para Execução Fiscal / CDA */}
-      {kpis.cdaAlerta120d > 0 && (
-        <div className="bg-rose-50 border-2 border-rose-300 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-          <div className="flex items-start sm:items-center gap-3">
-            <span className="w-3.5 h-3.5 rounded-full bg-rose-600 border-2 border-rose-800 animate-pulse shrink-0 mt-0.5 sm:mt-0" />
-            <div>
-              <p className="text-xs font-extrabold text-rose-950">
-                {kpis.cdaAlerta120d} PAF(s) em Dívida Ativa sob Prazo de 120 dias sem Ação de Execução Fiscal (Modelo G)
-              </p>
-              <p className="text-[11px] text-rose-800">
-                Preencha o Nº da CDA e o Nº da Ação de Execução Fiscal no Modelo G do processo para encerrar o alerta de vencimento de 120 dias.
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setQueueFilter(queueFilter === 'CDA_ALERTA_120D' ? 'TODOS' : 'CDA_ALERTA_120D')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors shrink-0 cursor-pointer ${
-              queueFilter === 'CDA_ALERTA_120D'
-                ? 'bg-rose-700 text-white border-rose-800'
-                : 'bg-white text-rose-900 border-rose-300 hover:bg-rose-100'
-            }`}
-          >
-            {queueFilter === 'CDA_ALERTA_120D' ? 'Mostrar Todos os PAFs' : `Filtrar CDA 120d (${kpis.cdaAlerta120d})`}
-          </button>
-        </div>
-      )}
-
-      {/* KPIs & Filas por Setor */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
-        <button
-          onClick={() => setQueueFilter('TODOS')}
-          className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
-            queueFilter === 'TODOS' ? 'bg-slate-900 text-white border-slate-900 shadow-sm' : 'bg-white border-slate-200 hover:border-slate-300'
-          }`}
-        >
-          <div className={`text-[10px] font-bold uppercase ${queueFilter === 'TODOS' ? 'text-slate-300' : 'text-slate-500'}`}>Total PAFs</div>
-          <div className="text-xl font-black mt-0.5">{kpis.total}</div>
-        </button>
-
-        <button
-          onClick={() => setQueueFilter('FISCALIZACAO')}
-          className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
-            queueFilter === 'FISCALIZACAO' ? 'bg-sky-700 text-white border-sky-700 shadow-sm' : 'bg-white border-slate-200 hover:border-sky-300'
-          }`}
-        >
-          <div className={`text-[10px] font-bold uppercase ${queueFilter === 'FISCALIZACAO' ? 'text-sky-100' : 'text-sky-700'}`}>Fiscalização</div>
-          <div className="text-xl font-black mt-0.5">{kpis.fiscalizacao}</div>
-        </button>
-
-        <button
-          onClick={() => setQueueFilter('DIRETORIA_PLENARIA')}
-          className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
-            queueFilter === 'DIRETORIA_PLENARIA' ? 'bg-amber-600 text-white border-amber-600 shadow-sm' : 'bg-white border-slate-200 hover:border-amber-300'
-          }`}
-        >
-          <div className={`text-[10px] font-bold uppercase ${queueFilter === 'DIRETORIA_PLENARIA' ? 'text-amber-100' : 'text-amber-700'}`}>Diretoria/Plenária</div>
-          <div className="text-xl font-black mt-0.5">{kpis.diretoria}</div>
-        </button>
-
-        <button
-          onClick={() => setQueueFilter('JURIDICO')}
-          className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
-            queueFilter === 'JURIDICO' ? 'bg-purple-700 text-white border-purple-700 shadow-sm' : 'bg-white border-slate-200 hover:border-purple-300'
-          }`}
-        >
-          <div className={`text-[10px] font-bold uppercase ${queueFilter === 'JURIDICO' ? 'text-purple-100' : 'text-purple-700'}`}>Setor Jurídico</div>
-          <div className="text-xl font-black mt-0.5">{kpis.juridico}</div>
-        </button>
-
-        <button
-          onClick={() => setQueueFilter('TESOURARIA')}
-          className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
-            queueFilter === 'TESOURARIA' ? 'bg-rose-700 text-white border-rose-700 shadow-sm' : 'bg-white border-slate-200 hover:border-rose-300'
-          }`}
-        >
-          <div className={`text-[10px] font-bold uppercase ${queueFilter === 'TESOURARIA' ? 'text-rose-100' : 'text-rose-700'}`}>Tesouraria</div>
-          <div className="text-xl font-black mt-0.5">{kpis.tesouraria}</div>
-        </button>
-
-        <button
-          onClick={() => setQueueFilter('VENCIDOS')}
-          className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
-            queueFilter === 'VENCIDOS' ? 'bg-red-700 text-white border-red-700 shadow-sm' : 'bg-white border-slate-200 hover:border-red-300'
-          }`}
-        >
-          <div className={`text-[10px] font-bold uppercase ${queueFilter === 'VENCIDOS' ? 'text-red-100' : 'text-red-700'}`}>Prazos Vencidos</div>
-          <div className="text-xl font-black mt-0.5">{kpis.vencidos}</div>
-        </button>
-
-        <button
-          onClick={() => setQueueFilter('ARQUIVADOS')}
-          className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
-            queueFilter === 'ARQUIVADOS' ? 'bg-emerald-700 text-white border-emerald-700 shadow-sm' : 'bg-white border-slate-200 hover:border-emerald-300'
-          }`}
-        >
-          <div className={`text-[10px] font-bold uppercase ${queueFilter === 'ARQUIVADOS' ? 'text-emerald-100' : 'text-emerald-700'}`}>Arquivados</div>
-          <div className="text-xl font-black mt-0.5">{kpis.arquivados}</div>
-        </button>
-      </div>
-
-      {/* Search & Actions Bar */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-xs">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchTerm}
-              onChange={e => setSearchTerm(e.target.value)}
-              placeholder="Buscar por Nº PAF (FISC), AI, Termo, Auto de Multa, CNPJ, Razão Social, Município..."
-              className="w-full pl-10 pr-4 py-2 text-xs rounded-xl border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={() => setShowFiltrosAvancados(!showFiltrosAvancados)}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border cursor-pointer ${
-                showFiltrosAvancados ? 'bg-indigo-50 text-indigo-700 border-indigo-300' : 'bg-slate-50 text-slate-700 border-slate-200'
-              }`}
-            >
-              <Filter className="w-3.5 h-3.5" />
-              Filtros
-            </button>
-            <button
-              onClick={handleExportCsv}
-              className="inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold cursor-pointer"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              CSV
-            </button>
-            <button
-              onClick={handlePrintRelatorio}
-              className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 rounded-xl text-xs font-bold cursor-pointer"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              Relatório
-            </button>
-          </div>
-        </div>
-
-        {showFiltrosAvancados && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-3 border-t border-slate-100">
-            <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1">Etapa Específica</label>
-              <select
-                value={faseFilter}
-                onChange={e => setFaseFilter(e.target.value)}
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
-              >
-                <option value="TODOS">Todas as Etapas</option>
-                {(Object.keys(FASES_PAF_META) as FasePAF[]).map(fk => (
-                  <option key={fk} value={fk}>{FASES_PAF_META[fk].shortLabel}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1">Natureza da Infração</label>
-              <select
-                value={naturezaFilter}
-                onChange={e => setNaturezaFilter(e.target.value)}
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
-              >
-                <option value="TODOS">Todas as Naturezas</option>
-                {NATUREZAS_INFRACAO_POP.map(n => (
-                  <option key={n} value={n}>{n}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1">Localidade (Prazo Instrução)</label>
-              <select
-                value={localidadeFilter}
-                onChange={e => setLocalidadeFilter(e.target.value as any)}
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
-              >
-                <option value="TODOS">Capital e Interior</option>
-                <option value="CAPITAL">Capital (15 dias)</option>
-                <option value="INTERIOR">Interior (30 dias)</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1">Reincidência (5 anos)</label>
-              <select
-                value={reincidenteFilter}
-                onChange={e => setReincidenteFilter(e.target.value as any)}
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
-              >
-                <option value="TODOS">Todos</option>
-                <option value="SIM">Reincidentes</option>
-                <option value="NAO">Primários</option>
-              </select>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Table */}
-      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-        {filteredPafs.length === 0 ? (
-          <div className="p-10 text-center space-y-3">
-            <Scale className="w-10 h-10 text-slate-300 mx-auto" />
-            <h3 className="font-bold text-sm text-slate-700">Nenhum PAF localizado</h3>
-            <p className="text-xs text-slate-500 max-w-md mx-auto">
-              Todo Termo de Inspeção finalizado com Auto de Infração gera um PAF automaticamente. Caso existam autos antigos sem PAF, clique em "Sincronizar Autos p/ PAF".
-            </p>
-            {autosSemPaf > 0 && (
-              <button
-                onClick={handleSincronizarAutos}
-                className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold cursor-pointer"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                Instaurar {autosSemPaf} PAF(s) Pendente(s) Agora
-              </button>
-            )}
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[11px]">
-                <tr>
-                  <th onClick={() => handleSort('numeroProcessoFisc')} className="px-4 py-3 cursor-pointer hover:text-slate-900">
-                    <span className="inline-flex items-center gap-1">PAF / AI <ArrowUpDown className="w-3 h-3" /></span>
-                  </th>
-                  <th onClick={() => handleSort('dataInfracao')} className="px-4 py-3 cursor-pointer hover:text-slate-900">
-                    <span className="inline-flex items-center gap-1">Autuação <ArrowUpDown className="w-3 h-3" /></span>
-                  </th>
-                  <th onClick={() => handleSort('empresaRazaoSocial')} className="px-4 py-3 cursor-pointer hover:text-slate-900">
-                    <span className="inline-flex items-center gap-1">Estabelecimento <ArrowUpDown className="w-3 h-3" /></span>
-                  </th>
-                  <th className="px-4 py-3">Defesa / Multa</th>
-                  <th onClick={() => handleSort('faseAtual')} className="px-4 py-3 cursor-pointer hover:text-slate-900">
-                    <span className="inline-flex items-center gap-1">Etapa Atual <ArrowUpDown className="w-3 h-3" /></span>
-                  </th>
-                  <th onClick={() => handleSort('prazo')} className="px-4 py-3 cursor-pointer hover:text-slate-900">
-                    <span className="inline-flex items-center gap-1">Prazo Etapa <ArrowUpDown className="w-3 h-3" /></span>
-                  </th>
-                  <th className="px-4 py-3 text-right">Ações</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredPafs.map(paf => {
-                  const meta = FASES_PAF_META[paf.faseAtual];
-                  const prazo = getPrazoAtivoPaf(paf);
-                  const isPendenteAcao = Boolean(paf.defesaPendenteAcao);
-                  const ev = evaluationsByPafId.get(paf.id);
-                  const isNovoAutoAzul = Boolean(ev?.highlightBlueRow || ev?.notifyBlueMenu);
-                  const effectiveColor = isPendenteAcao
-                    ? 'amarelo'
-                    : ev?.rowColor || (isNovoAutoAzul ? 'azul' : null);
-                  const colorStyle = effectiveColor ? PAF_ROW_COLOR_STYLES[effectiveColor] : null;
-                  const alertTags = ev?.alerts || [];
-
+            {/* Pendências (exibidas de forma limpa apenas se existirem) */}
+            {pendingAlerts.length > 0 && (
+              <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 mr-1">
+                  <AlertCircle className="w-3.5 h-3.5 text-amber-600" />
+                  Atenção:
+                </span>
+                {pendingAlerts.map(al => {
+                  const active = queueFilter === al.id;
                   return (
-                    <tr
-                      key={paf.id}
-                      onClick={() => setSelectedPaf(paf)}
-                      className={`transition-colors cursor-pointer ${
-                        colorStyle ? colorStyle.rowClass : 'hover:bg-indigo-50/40'
+                    <button
+                      key={al.id}
+                      type="button"
+                      onClick={() => setQueueFilter(active ? 'TODOS' : al.id)}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
+                        active ? al.activeClass : al.idleClass
                       }`}
                     >
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        <div className="flex items-center gap-1.5">
-                          {isPendenteAcao && (
-                            <span
-                              className="w-2.5 h-2.5 rounded-full bg-amber-400 border border-amber-600 animate-pulse shrink-0"
-                              title="Nova defesa recebida aguardando ação do funcionário"
-                            />
-                          )}
-                          {!isPendenteAcao && isNovoAutoAzul && (
-                            <span
-                              className="w-2.5 h-2.5 rounded-full bg-blue-600 border border-blue-800 animate-pulse shrink-0"
-                              title="Novo PAF gerado por Auto de Infração da Fiscalização Eletrônica"
-                            />
-                          )}
-                          {!isPendenteAcao && !isNovoAutoAzul && colorStyle && (
-                            <span
-                              className={`w-2.5 h-2.5 rounded-full border shrink-0 ${colorStyle.dotClass}`}
-                              title={`Regra visual ativa: ${colorStyle.label}`}
-                            />
-                          )}
-                          <span
-                            className={`font-mono font-extrabold ${
-                              colorStyle ? colorStyle.titleTextClass : 'text-indigo-900'
-                            }`}
-                          >
-                            {paf.numeroProcessoFisc}
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-rose-700 font-semibold">AI: {paf.numeroAutoInfracao}</div>
-                        {paf.numeroAutoMulta && (
-                          <div className="text-[10px] text-orange-700 font-bold">Multa: {paf.numeroAutoMulta}</div>
-                        )}
-                        {paf.codigoRastreamentoNotificacao && (
-                          <div className="text-[10px] text-teal-800 font-mono font-bold">Rastreio: {paf.codigoRastreamentoNotificacao}</div>
-                        )}
-                        {isPendenteAcao && (
-                          <div className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-200/80 border border-amber-400 text-[10px] font-extrabold text-amber-950">
-                            Defesa Recebida • Aguardando Ação
-                          </div>
-                        )}
-                        {paf.faseAtual === 'EM_DILIGENCIA_SETORIAL' && (
-                          <div className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-orange-100 border border-orange-400 text-[10px] font-extrabold text-orange-950">
-                            Diligência → {getDiligenciaSetorLabel(getActiveDiligenciaPaf(paf)?.setorDestino)}
-                          </div>
-                        )}
-                        {paf.modeloA?.cienciaPlenarioPendente && (
-                          <div className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-purple-100 border border-purple-300 text-[10px] font-bold text-purple-900">
-                            Simples Ciência Pendente
-                          </div>
-                        )}
-                        {paf.faseAtual === 'DIVIDA_ATIVA_JURIDICO' && !paf.modeloG?.acaoExecucaoNumero && (
-                          <div className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-100 border border-rose-300 text-[10px] font-bold text-rose-900">
-                            CDA 120d • Sem Execução
-                          </div>
-                        )}
-                        {!isPendenteAcao && isNovoAutoAzul && (
-                          <div className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-100 border border-blue-400 text-[10px] font-extrabold text-blue-950">
-                            Novo Auto • Fiscalização Eletrônica
-                          </div>
-                        )}
-                        {alertTags.length > 0 && !isPendenteAcao && !isNovoAutoAzul && (
-                          <div
-                            className={`mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-bold max-w-[220px] truncate ${
-                              colorStyle ? colorStyle.badgeClass : 'bg-slate-100 border-slate-300 text-slate-800'
-                            }`}
-                            title={alertTags.join(' • ')}
-                          >
-                            {alertTags[0]}
-                          </div>
-                        )}
-                        {(ev?.setorTag || paf.setorAtribuidoRegra) && (
-                          <div className="mt-0.5 text-[10px] font-semibold text-indigo-700">
-                            Setor Regra: {ev?.setorTag || paf.setorAtribuidoRegra}
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        <div className="font-semibold text-slate-800 tabular-nums">{paf.dataInfracao}</div>
-                        <div className="text-[11px] text-slate-500 truncate max-w-[150px]">{paf.fiscalNome}</div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="font-bold text-slate-900 max-w-[260px] truncate">{paf.empresaRazaoSocial}</div>
-                        <div className="text-[11px] text-slate-500">
-                          {paf.empresaCnpj} • {paf.empresaCidade}/{paf.empresaUf}
-                          <span className={`ml-1.5 font-bold ${paf.isInterior ? 'text-amber-700' : 'text-emerald-700'}`}>
-                            ({paf.isInterior ? 'Interior' : 'Capital'})
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        <div className="font-bold text-slate-700">{paf.classificacaoDefesa}</div>
-                        {paf.defesaProtocoloNumero && (
-                          <div className="text-[10px] text-amber-800 font-semibold">Prot. {paf.defesaProtocoloNumero}</div>
-                        )}
-                        <div className="text-[11px] text-slate-500">
-                          {paf.grauMulta ? `${paf.grauMulta}ª Multa` : '1ª Multa'} • R$ {Number(paf.valorMulta || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <span className={`inline-block px-2 py-0.5 rounded-md border text-[11px] font-bold ${meta.badgeClass}`}>
-                          {meta.shortLabel}
-                        </span>
-                        <div className="text-[10px] text-slate-500 mt-0.5">{meta.setorResponsavel}</div>
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        {prazo.diasRestantes !== null ? (
-                          <div>
-                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold ${
-                              prazo.diasRestantes < 0
-                                ? 'bg-red-100 text-red-800'
-                                : prazo.diasRestantes <= 3
-                                ? 'bg-amber-100 text-amber-900'
-                                : 'bg-sky-100 text-sky-800'
-                            }`}>
-                              <Clock className="w-3 h-3" />
-                              {prazo.diasRestantes < 0 ? `${Math.abs(prazo.diasRestantes)}d vencido` : `${prazo.diasRestantes}d`}
-                            </span>
-                            <div className="text-[10px] text-slate-500 mt-0.5">{prazo.label}: {ymdToBr(prazo.dataYmd)}</div>
-                          </div>
-                        ) : (
-                          <span className="text-slate-400 text-[11px]">Concluído</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-right whitespace-nowrap" onClick={e => e.stopPropagation()}>
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenProcessoIntegral(paf)}
-                            title={
-                              canViewProcessoIntegral
-                                ? 'Consultar Processo Integral (Ficha PJ, Auto, Defesa com Anexos e Decisões)'
-                                : 'Acesso ao Processo Integral requer liberação prévia do Administrador'
-                            }
-                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap cursor-pointer ${
-                              canViewProcessoIntegral
-                                ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200'
-                                : 'bg-slate-100 hover:bg-slate-200 text-slate-500 border border-slate-200'
-                            }`}
-                          >
-                            {canViewProcessoIntegral ? (
-                              <FileStack className="w-3.5 h-3.5 shrink-0" />
-                            ) : (
-                              <Lock className="w-3.5 h-3.5 shrink-0" />
-                            )}
-                            <span>Integral</span>
-                          </button>
-                          <button
-                            onClick={() => setSelectedPaf(paf)}
-                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap cursor-pointer ${
-                              isPendenteAcao
-                                ? 'bg-amber-500 hover:bg-amber-600 text-slate-950 shadow-xs'
-                                : isNovoAutoAzul
-                                ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-xs'
-                                : 'bg-indigo-600 hover:bg-indigo-700 text-white'
-                            }`}
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            {isPendenteAcao ? 'Analisar Defesa' : isNovoAutoAzul ? 'Conferir Auto' : 'Tramitar'}
-                          </button>
-                          <button
-                            onClick={() => printDossieCompletoPaf(paf, council)}
-                            className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg border border-slate-200 cursor-pointer"
-                            title="Imprimir Dossiê Digital"
-                          >
-                            <Printer className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
+                      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${active ? 'bg-current' : al.dotClass}`} />
+                      <span>{al.label}</span>
+                      <span className="font-extrabold tabular-nums">({al.count})</span>
+                    </button>
                   );
                 })}
-              </tbody>
-            </table>
+              </div>
+            )}
+
+            {/* Busca e Ações */}
+            <div className="pt-2.5 border-t border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchTerm}
+                  onChange={e => setSearchTerm(e.target.value)}
+                  placeholder="Buscar por Nº PAF, Auto de Infração, Empresa, CNPJ, Setor ou Relator/Funcionário..."
+                  className="w-full pl-10 pr-4 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 outline-none transition-colors"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={() => setShowFiltrosAvancados(!showFiltrosAvancados)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border cursor-pointer transition-colors ${
+                    showFiltrosAvancados ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  <Filter className="w-3.5 h-3.5" />
+                  Filtros
+                </button>
+                <button
+                  onClick={handleExportCsv}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-emerald-50 text-emerald-700 border border-slate-200 hover:border-emerald-200 rounded-xl text-xs font-semibold cursor-pointer transition-colors"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  CSV
+                </button>
+                <button
+                  onClick={handlePrintRelatorio}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-semibold cursor-pointer transition-colors"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  Imprimir
+                </button>
+              </div>
+            </div>
+
+            {showFiltrosAvancados && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-3 border-t border-slate-100">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Etapa Específica</label>
+                  <select
+                    value={faseFilter}
+                    onChange={e => setFaseFilter(e.target.value)}
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 bg-white"
+                  >
+                    <option value="TODOS">Todas as Etapas</option>
+                    {(Object.keys(FASES_PAF_META) as FasePAF[]).map(fk => (
+                      <option key={fk} value={fk}>{FASES_PAF_META[fk].shortLabel}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Natureza da Infração</label>
+                  <select
+                    value={naturezaFilter}
+                    onChange={e => setNaturezaFilter(e.target.value)}
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 bg-white"
+                  >
+                    <option value="TODOS">Todas as Naturezas</option>
+                    {NATUREZAS_INFRACAO_POP.map(n => (
+                      <option key={n} value={n}>{n}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Localidade (Prazo Instrução)</label>
+                  <select
+                    value={localidadeFilter}
+                    onChange={e => setLocalidadeFilter(e.target.value as any)}
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 bg-white"
+                  >
+                    <option value="TODOS">Capital e Interior</option>
+                    <option value="CAPITAL">Capital (15 dias)</option>
+                    <option value="INTERIOR">Interior (30 dias)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Reincidência (5 anos)</label>
+                  <select
+                    value={reincidenteFilter}
+                    onChange={e => setReincidenteFilter(e.target.value as any)}
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 bg-white"
+                  >
+                    <option value="TODOS">Todos</option>
+                    <option value="SIM">Reincidentes</option>
+                    <option value="NAO">Primários</option>
+                  </select>
+                </div>
+              </div>
+            )}
           </div>
-        )}
-      </div>
+
+          {/* Lista Limpa de Processos */}
+          <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden">
+            {filteredPafs.length === 0 ? (
+              <div className="p-12 text-center space-y-3">
+                <Scale className="w-9 h-9 text-slate-300 mx-auto" />
+                <h3 className="font-semibold text-sm text-slate-700">Nenhum processo encontrado</h3>
+                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                  {hasActiveFilters
+                    ? 'Tente ajustar ou limpar os filtros aplicados para visualizar os processos.'
+                    : 'Todo Termo de Inspeção finalizado com Auto de Infração gera um PAF automaticamente.'}
+                </p>
+                {hasActiveFilters ? (
+                  <button
+                    type="button"
+                    onClick={resetAllFilters}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Limpar filtros
+                  </button>
+                ) : (
+                  autosSemPaf > 0 && (
+                    <button
+                      onClick={handleSincronizarAutos}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Instaurar {autosSemPaf} PAF(s) Pendente(s)
+                    </button>
+                  )
+                )}
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50/90 border-b border-slate-200 text-slate-500 font-semibold text-[11px] uppercase tracking-wider">
+                    <tr>
+                      <th onClick={() => handleSort('numeroProcessoFisc')} className="px-4 py-3 cursor-pointer hover:text-slate-900">
+                        <span className="inline-flex items-center gap-1">Processo / Auto <ArrowUpDown className="w-3 h-3" /></span>
+                      </th>
+                      <th onClick={() => handleSort('empresaRazaoSocial')} className="px-4 py-3 cursor-pointer hover:text-slate-900">
+                        <span className="inline-flex items-center gap-1">Estabelecimento <ArrowUpDown className="w-3 h-3" /></span>
+                      </th>
+                      <th className="px-4 py-3">
+                        <span className="inline-flex items-center gap-1"><Building2 className="w-3.5 h-3.5 text-slate-400" /> Setor Atual</span>
+                      </th>
+                      <th className="px-4 py-3">
+                        <span className="inline-flex items-center gap-1"><UserCheck className="w-3.5 h-3.5 text-slate-400" /> Relator / Funci / Diretor</span>
+                      </th>
+                      <th onClick={() => handleSort('faseAtual')} className="px-4 py-3 cursor-pointer hover:text-slate-900">
+                        <span className="inline-flex items-center gap-1">Andamento <ArrowUpDown className="w-3 h-3" /></span>
+                      </th>
+                      <th onClick={() => handleSort('prazo')} className="px-4 py-3 cursor-pointer hover:text-slate-900">
+                        <span className="inline-flex items-center gap-1">Prazo & Multa <ArrowUpDown className="w-3 h-3" /></span>
+                      </th>
+                      <th className="px-4 py-3 text-right">Ações</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredPafs.map(paf => {
+                      const meta = FASES_PAF_META[paf.faseAtual];
+                      const prazo = getPrazoAtivoPaf(paf);
+                      const setorAtual = resolveSetorAtualPAF(paf);
+                      const responsavelAtual = resolveResponsavelAtualPAF(paf, diretoriaDocs);
+                      const macro = getMacroEtapaPAF(paf);
+                      const isPendenteAcao = Boolean(paf.defesaPendenteAcao);
+                      const ev = evaluationsByPafId.get(paf.id);
+                      const isNovoAutoAzul = Boolean(ev?.highlightBlueRow || ev?.notifyBlueMenu);
+                      const effectiveColor = isPendenteAcao
+                        ? 'amarelo'
+                        : ev?.rowColor || (isNovoAutoAzul ? 'azul' : null);
+                      const colorStyle = effectiveColor ? PAF_ROW_COLOR_STYLES[effectiveColor] : null;
+                      const alertTags = ev?.alerts || [];
+
+                      // Destaque único e legível quando houver pendência imediata
+                      const destaqueAviso = isPendenteAcao
+                        ? { texto: 'Defesa recebida — analisar', cls: 'bg-amber-100 text-amber-900 border-amber-200' }
+                        : isNovoAutoAzul
+                        ? { texto: 'Novo auto eletrônico', cls: 'bg-sky-100 text-sky-900 border-sky-200' }
+                        : paf.faseAtual === 'DIVIDA_ATIVA_JURIDICO' && !paf.modeloG?.acaoExecucaoNumero
+                        ? { texto: 'CDA 120d sem execução', cls: 'bg-rose-100 text-rose-900 border-rose-200' }
+                        : paf.modeloA?.cienciaPlenarioPendente
+                        ? { texto: 'Ciência do Plenário pendente', cls: 'bg-violet-100 text-violet-900 border-violet-200' }
+                        : alertTags.length > 0
+                        ? { texto: alertTags[0], cls: 'bg-slate-100 text-slate-700 border-slate-200' }
+                        : null;
+
+                      return (
+                        <tr
+                          key={paf.id}
+                          onClick={() => setSelectedPaf(paf)}
+                          className={`transition-colors cursor-pointer ${
+                            isPendenteAcao
+                              ? 'bg-amber-50/45 hover:bg-amber-50/80'
+                              : isNovoAutoAzul
+                              ? 'bg-sky-50/40 hover:bg-sky-50/75'
+                              : 'hover:bg-slate-50/80'
+                          }`}
+                        >
+                          {/* 1. Processo / Auto */}
+                          <td className="px-4 py-3.5 whitespace-nowrap align-top">
+                            <div className="flex items-center gap-2">
+                              {colorStyle && (
+                                <span
+                                  className={`w-2 h-2 rounded-full shrink-0 ${
+                                    isPendenteAcao
+                                      ? 'bg-amber-500'
+                                      : isNovoAutoAzul
+                                      ? 'bg-sky-500'
+                                      : 'bg-indigo-500'
+                                  }`}
+                                  title={colorStyle.label}
+                                />
+                              )}
+                              <span className="font-mono font-bold text-slate-900 tabular-nums text-[13px]">
+                                {paf.numeroProcessoFisc}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                              AI {paf.numeroAutoInfracao} · {paf.dataInfracao}
+                            </div>
+                            {paf.numeroAutoMulta && (
+                              <div className="text-[11px] text-amber-700 font-medium tabular-nums">
+                                Multa nº {paf.numeroAutoMulta}
+                              </div>
+                            )}
+                            {destaqueAviso && (
+                              <div className={`mt-1.5 inline-block px-2 py-0.5 rounded-md border text-[10px] font-semibold max-w-[200px] truncate ${destaqueAviso.cls}`}>
+                                {destaqueAviso.texto}
+                              </div>
+                            )}
+                          </td>
+
+                          {/* 2. Estabelecimento */}
+                          <td className="px-4 py-3.5 align-top max-w-[260px]">
+                            <div className="font-semibold text-slate-900 truncate" title={paf.empresaRazaoSocial}>
+                              {paf.empresaRazaoSocial}
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums truncate">
+                              {paf.empresaCnpj} · {paf.empresaCidade}/{paf.empresaUf}
+                            </div>
+                            <div className="text-[10px] text-slate-400 mt-0.5 truncate" title={paf.naturezaInfracao}>
+                              {paf.isInterior ? 'Interior (30d)' : 'Capital (15d)'} · {paf.naturezaInfracao}
+                            </div>
+                          </td>
+
+                          {/* 3. Setor Atual */}
+                          <td className="px-4 py-3.5 align-top min-w-[185px]">
+                            <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold ${setorAtual.chipClass}`}>
+                              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${setorAtual.dotClass}`} />
+                              <span>{setorAtual.setor}</span>
+                            </span>
+                            <div className="text-[11px] text-slate-500 mt-1 leading-snug max-w-[210px]">
+                              {setorAtual.acaoCurta}
+                            </div>
+                          </td>
+
+                          {/* 4. Relator / Funcionário / Diretor */}
+                          <td className="px-4 py-3.5 align-top min-w-[195px]">
+                            <div className="flex items-center gap-1.5">
+                              <span className={`inline-block px-1.5 py-0.5 rounded border text-[10px] font-semibold shrink-0 ${responsavelAtual.badgeClass}`}>
+                                {responsavelAtual.papel}
+                              </span>
+                              <span className="font-semibold text-slate-800 truncate max-w-[165px]" title={responsavelAtual.nome}>
+                                {responsavelAtual.nome}
+                              </span>
+                            </div>
+                            {responsavelAtual.contexto && (
+                              <div className="text-[11px] text-slate-500 mt-1 truncate max-w-[210px]" title={responsavelAtual.contexto}>
+                                {responsavelAtual.contexto}
+                              </div>
+                            )}
+                          </td>
+
+                          {/* 5. Andamento do Processo (5 passos simples + barra intuitiva) */}
+                          <td className="px-4 py-3.5 align-top min-w-[185px]">
+                            <div className="flex items-center justify-between gap-2 mb-1">
+                              <span className={`text-[11px] font-semibold ${macro.textColorClass}`}>
+                                {macro.titulo}
+                              </span>
+                              <span className="text-[10px] font-bold text-slate-400 tabular-nums">
+                                {macro.etapaNumero}/5
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-5 gap-1 w-full max-w-[170px]" title={`Passo ${macro.passoDetalhado} de 15`}>
+                              {[1, 2, 3, 4, 5].map(idx => (
+                                <span
+                                  key={idx}
+                                  className={`h-1.5 rounded-full transition-colors ${
+                                    idx < macro.etapaNumero
+                                      ? 'bg-emerald-500'
+                                      : idx === macro.etapaNumero
+                                      ? macro.barColorClass
+                                      : 'bg-slate-200'
+                                  }`}
+                                />
+                              ))}
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-1 truncate max-w-[195px]" title={meta.label}>
+                              {meta.shortLabel}
+                            </div>
+                          </td>
+
+                          {/* 6. Prazo & Multa */}
+                          <td className="px-4 py-3.5 whitespace-nowrap align-top">
+                            {prazo.diasRestantes !== null ? (
+                              <div>
+                                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold tabular-nums ${
+                                  prazo.diasRestantes < 0
+                                    ? 'bg-rose-100 text-rose-800'
+                                    : prazo.diasRestantes <= 3
+                                    ? 'bg-amber-100 text-amber-900'
+                                    : 'bg-sky-50 text-sky-800'
+                                }`}>
+                                  <Clock className="w-3 h-3" />
+                                  {prazo.diasRestantes < 0 ? `${Math.abs(prazo.diasRestantes)}d vencido` : `${prazo.diasRestantes}d restantes`}
+                                </span>
+                                <div className="text-[10px] text-slate-500 mt-0.5 tabular-nums">
+                                  {prazo.label}: {ymdToBr(prazo.dataYmd)}
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="text-slate-400 text-[11px] font-medium">Sem prazo ativo</span>
+                            )}
+                            <div className="text-[11px] text-slate-600 mt-1 tabular-nums">
+                              {paf.classificacaoDefesa === 'AGUARDANDO_PRAZO'
+                                ? 'Em prazo'
+                                : paf.classificacaoDefesa === 'SEM_DEFESA'
+                                ? 'Sem defesa'
+                                : paf.classificacaoDefesa === 'TEMPESTIVA'
+                                ? 'Def. tempestiva'
+                                : 'Def. intempestiva'}
+                              {' · '}
+                              <span className="font-semibold">
+                                R$ {Number(paf.valorMulta || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                              </span>
+                            </div>
+                          </td>
+
+                          {/* 7. Ações */}
+                          <td className="px-4 py-3.5 text-right whitespace-nowrap align-middle" onClick={e => e.stopPropagation()}>
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                onClick={() => setSelectedPaf(paf)}
+                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                                  isPendenteAcao
+                                    ? 'bg-amber-500 hover:bg-amber-600 text-slate-950'
+                                    : isNovoAutoAzul
+                                    ? 'bg-sky-600 hover:bg-sky-700 text-white'
+                                    : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                                }`}
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                {isPendenteAcao ? 'Analisar' : isNovoAutoAzul ? 'Conferir' : 'Abrir'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenProcessoIntegral(paf)}
+                                title={
+                                  canViewProcessoIntegral
+                                    ? 'Consultar Processo Integral'
+                                    : 'Acesso ao Processo Integral requer liberação do Administrador'
+                                }
+                                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border whitespace-nowrap cursor-pointer transition-colors ${
+                                  canViewProcessoIntegral
+                                    ? 'bg-white hover:bg-emerald-50 text-emerald-700 border-slate-200 hover:border-emerald-200'
+                                    : 'bg-slate-50 text-slate-400 border-slate-200'
+                                }`}
+                              >
+                                {canViewProcessoIntegral ? (
+                                  <FileStack className="w-3.5 h-3.5 shrink-0" />
+                                ) : (
+                                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                                )}
+                                <span>Integral</span>
+                              </button>
+                              <button
+                                onClick={() => printDossieCompletoPaf(paf, council)}
+                                className="p-1.5 bg-white hover:bg-slate-100 text-slate-600 rounded-lg border border-slate-200 cursor-pointer transition-colors"
+                                title="Imprimir Dossiê Digital"
+                              >
+                                <Printer className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </>
       )}
 
@@ -1184,27 +1321,29 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
 
       {/* Modal Parâmetros, Tabela de Multas & Motor de Regras Visual POP 002 */}
       {showConfigModal && canConfigPaf && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden border border-slate-200">
-            <div className="bg-slate-900 px-5 py-4 text-white flex items-center justify-between">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl shadow-xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden border border-slate-200">
+            <div className="bg-white border-b border-slate-200 px-5 py-4 text-slate-900 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <Sliders className="w-5 h-5 text-indigo-400" />
+                <div className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center shrink-0">
+                  <Sliders className="w-4 h-4" />
+                </div>
                 <div>
-                  <h3 className="font-bold text-sm">Parâmetros do PAF, Tabela de Multas & Motor de Regras Visual (POP 002)</h3>
-                  <p className="text-[11px] text-slate-300">Prazos processuais, multas por reincidência, sequenciais e automações visuais SE → ENTÃO</p>
+                  <h3 className="font-bold text-sm text-slate-900">Parâmetros do PAF, Tabela de Multas & Motor de Regras Visual (POP 002)</h3>
+                  <p className="text-[11px] text-slate-500">Prazos processuais, multas por reincidência, sequenciais e automações visuais SE → ENTÃO</p>
                 </div>
               </div>
-              <button onClick={() => setShowConfigModal(false)} className="p-1 hover:bg-white/10 rounded-lg cursor-pointer">
+              <button onClick={() => setShowConfigModal(false)} className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {/* Abas do Modal Parâmetros & Multas */}
-            <div className="bg-slate-100 border-b border-slate-200 px-5 pt-2.5 flex flex-wrap gap-2">
+            <div className="bg-slate-50/70 border-b border-slate-200 px-5 pt-2.5 flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={() => setConfigModalTab('parametros')}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-t-xl text-xs font-bold border-b-2 transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-t-xl text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
                   configModalTab === 'parametros'
                     ? 'bg-white text-indigo-700 border-indigo-600'
                     : 'text-slate-600 border-transparent hover:text-slate-900'
@@ -1216,7 +1355,7 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
               <button
                 type="button"
                 onClick={() => setConfigModalTab('motor_regras')}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-t-xl text-xs font-bold border-b-2 transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-t-xl text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
                   configModalTab === 'motor_regras'
                     ? 'bg-white text-indigo-700 border-indigo-600'
                     : 'text-slate-600 border-transparent hover:text-slate-900'
@@ -1224,7 +1363,7 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
               >
                 <GitBranch className="w-3.5 h-3.5" />
                 Motor de Regras Visual (SE → ENTÃO)
-                <span className="px-1.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-extrabold tabular-nums">
+                <span className="px-1.5 py-0.5 rounded-full bg-indigo-100 text-indigo-700 text-[10px] font-bold tabular-nums">
                   {cfgState.pafRegrasVisuais.filter(r => r.ativo).length}
                 </span>
               </button>

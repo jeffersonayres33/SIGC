@@ -40,9 +40,13 @@ import {
 } from '../../services/fileStorageService';
 import {
   FASES_PAF_META,
+  PAF_MACRO_ETAPAS,
   analisarReincidencia5Anos,
   getDiligenciaSetorLabel,
+  getMacroEtapaPAF,
   resolvePassoAtualPAF,
+  resolveResponsavelAtualPAF,
+  resolveSetorAtualPAF,
   ymdToBr
 } from '../../utils/pafUtils';
 import { hasPafProcessoIntegralAccess } from '../../utils/permissionUtils';
@@ -366,6 +370,9 @@ export const ModalProcessoIntegralPaf: React.FC<ModalProcessoIntegralPafProps> =
 
   const faseMeta = FASES_PAF_META[livePaf.faseAtual];
   const passoAtual = resolvePassoAtualPAF(livePaf);
+  const setorAtualInfo = resolveSetorAtualPAF(livePaf);
+  const respAtualInfo = resolveResponsavelAtualPAF(livePaf, diretoriaDocs);
+  const macroEtapaInfo = getMacroEtapaPAF(livePaf);
   const diligencias = livePaf.diligenciasRelator || [];
 
   const formExtraEntries = Object.entries(
@@ -415,35 +422,39 @@ export const ModalProcessoIntegralPaf: React.FC<ModalProcessoIntegralPafProps> =
         onClick={e => e.stopPropagation()}
       >
         {/* Top Header */}
-        <div className="bg-slate-900 text-white px-4 sm:px-6 py-3.5 shrink-0 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-sky-300">
-              <FileStack className="w-4 h-4 shrink-0" />
-              <span>Processo Integral do PAF</span>
-              <span className="text-slate-500">•</span>
-              <span className="font-mono text-white">{livePaf.numeroProcessoFisc}</span>
-              <span className="text-slate-500">•</span>
-              <span className="font-mono text-amber-300">AI {livePaf.numeroAutoInfracao || 'S/N'}</span>
-              <span className="text-slate-500">•</span>
-              <span className="font-mono text-slate-300">Termo {livePaf.numeroTermo || 'S/N'}</span>
+        <div className="bg-white border-b border-slate-200 px-4 sm:px-6 py-4 shrink-0 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-start gap-3.5 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200/80 text-indigo-600 flex items-center justify-center shrink-0 mt-0.5">
+              <FileStack className="w-5 h-5" />
             </div>
-            <h2 className="text-base sm:text-lg font-extrabold text-white truncate mt-0.5">
-              {livePaf.empresaRazaoSocial}
-            </h2>
-            <p className="text-[11px] text-slate-300 tabular-nums">
-              CNPJ {livePaf.empresaCnpj} • Insc. {council.sigla}: {livePaf.empresaInscricao} • Passo {passoAtual}/15 ({faseMeta?.shortLabel || livePaf.faseAtual})
-            </p>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-slate-500 tabular-nums">
+                <span className="px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200/70 text-indigo-700 font-bold">
+                  Processo Integral · {livePaf.numeroProcessoFisc}
+                </span>
+                <span>·</span>
+                <span>AI {livePaf.numeroAutoInfracao || 'S/N'}</span>
+                <span>·</span>
+                <span>Termo {livePaf.numeroTermo || 'S/N'}</span>
+              </div>
+              <h2 className="text-base sm:text-lg font-bold text-slate-900 truncate mt-1">
+                {livePaf.empresaRazaoSocial}
+              </h2>
+              <p className="text-[11px] text-slate-500 tabular-nums">
+                CNPJ {livePaf.empresaCnpj} · Insc. {council.sigla}: {livePaf.empresaInscricao} · Passo {passoAtual}/15 ({faseMeta?.shortLabel || livePaf.faseAtual})
+              </p>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
                 placeholder="Filtrar teor, defesa, anexo..."
-                className="pl-8 pr-3 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500 w-48 sm:w-56"
+                className="pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 w-48 sm:w-56 transition-colors"
               />
             </div>
 
@@ -462,7 +473,7 @@ export const ModalProcessoIntegralPaf: React.FC<ModalProcessoIntegralPafProps> =
                   diretoriaDocs
                 })
               }
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-colors"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors"
             >
               <Printer className="w-3.5 h-3.5" />
               <span>Imprimir Processo Integral</span>
@@ -471,19 +482,62 @@ export const ModalProcessoIntegralPaf: React.FC<ModalProcessoIntegralPafProps> =
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer transition-colors"
+              className="p-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-500 hover:text-slate-800 cursor-pointer transition-colors"
               title="Fechar Processo Integral"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
+        {/* Faixa Executiva Clara: Setor Atual, Relator/Funci/Diretor e Fase 1-5 */}
+        <div className="bg-slate-50/90 border-b border-slate-200 px-4 sm:px-6 py-2.5 shrink-0 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3.5">
+            <div className="inline-flex items-center gap-1.5">
+              <span className="text-[11px] font-medium text-slate-500">Setor Atual:</span>
+              <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg border text-[11px] font-semibold ${setorAtualInfo.chipClass}`}>
+                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${setorAtualInfo.dotClass}`} />
+                {setorAtualInfo.setor}
+              </span>
+            </div>
+
+            <span className="hidden sm:inline text-slate-300">|</span>
+
+            <div className="inline-flex items-center gap-1.5">
+              <span className="text-[11px] font-medium text-slate-500">Com quem está:</span>
+              <span className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${respAtualInfo.badgeClass}`}>
+                {respAtualInfo.papel}
+              </span>
+              <strong className="text-slate-900 font-semibold">{respAtualInfo.nome}</strong>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <span className={`text-[11px] font-semibold ${macroEtapaInfo.textColorClass}`}>
+              Etapa {macroEtapaInfo.etapaNumero}/5 · {macroEtapaInfo.titulo}
+            </span>
+            <div className="grid grid-cols-5 gap-1 w-24">
+              {[1, 2, 3, 4, 5].map(idx => (
+                <span
+                  key={idx}
+                  className={`h-1.5 rounded-full ${
+                    idx < macroEtapaInfo.etapaNumero
+                      ? 'bg-emerald-500'
+                      : idx === macroEtapaInfo.etapaNumero
+                      ? macroEtapaInfo.barColorClass
+                      : 'bg-slate-200'
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+
         {/* Body */}
-        <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden bg-slate-50">
+        <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden bg-slate-50/70">
           {/* Index Rail */}
           <aside className="w-full lg:w-64 shrink-0 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 overflow-x-auto lg:overflow-y-auto p-2.5 lg:p-3 flex lg:flex-col gap-1">
-            <div className="hidden lg:block px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            <div className="hidden lg:block px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
               Índice Cronológico dos Autos
             </div>
             {navItems.map(item => (
@@ -491,10 +545,10 @@ export const ModalProcessoIntegralPaf: React.FC<ModalProcessoIntegralPafProps> =
                 key={item.id}
                 type="button"
                 onClick={() => jumpTo(item.id)}
-                className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors border ${
                   activeSection === item.id
-                    ? 'bg-slate-900 text-white'
-                    : 'text-slate-700 hover:bg-slate-100'
+                    ? 'bg-indigo-50 text-indigo-800 border-indigo-200/80'
+                    : 'text-slate-600 border-transparent hover:bg-slate-100/80 hover:text-slate-900'
                 }`}
               >
                 <span className="flex items-center gap-2 truncate">
@@ -503,8 +557,8 @@ export const ModalProcessoIntegralPaf: React.FC<ModalProcessoIntegralPafProps> =
                 </span>
                 {item.count !== undefined && (
                   <span
-                    className={`font-mono tabular-nums text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                      activeSection === item.id ? 'bg-white/15 text-white' : 'bg-slate-100 text-slate-600'
+                    className={`font-mono tabular-nums text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
+                      activeSection === item.id ? 'bg-indigo-100 text-indigo-800' : 'bg-slate-100 text-slate-600'
                     }`}
                   >
                     {item.count}
@@ -513,13 +567,13 @@ export const ModalProcessoIntegralPaf: React.FC<ModalProcessoIntegralPafProps> =
               </button>
             ))}
 
-            <div className="hidden lg:block mt-auto pt-3 border-t border-slate-100 px-2 text-[11px] text-slate-500 space-y-1">
-              <div className="font-bold text-slate-700 flex items-center gap-1.5">
+            <div className="hidden lg:block mt-auto pt-3 border-t border-slate-100 px-2.5 text-[11px] text-slate-500 space-y-1">
+              <div className="font-semibold text-slate-700 flex items-center gap-1.5">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                 <span>Consulta Autorizada</span>
               </div>
-              <p className="text-[10px] leading-relaxed">
-                Documento consolidado em tempo real para fundamentação de despachos, pareceres e votos.
+              <p className="text-[11px] leading-relaxed text-slate-500">
+                Autos digitais consolidados em tempo real para fundamentação de decisões e votos.
               </p>
             </div>
           </aside>
@@ -527,47 +581,74 @@ export const ModalProcessoIntegralPaf: React.FC<ModalProcessoIntegralPafProps> =
           {/* Main Dossier Stream */}
           <main className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-5">
             {/* 1. CAPA & SÍNTESE */}
-            <section id="sec-capa" className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+            <section id="sec-capa" className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-4 shadow-xs">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
                 <div>
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  <div className="text-[11px] font-semibold text-indigo-700">
                     1. Capa Processual & Síntese da Autuação
                   </div>
-                  <h3 className="text-sm font-extrabold text-slate-900 mt-0.5">
+                  <h3 className="text-sm font-bold text-slate-900 mt-0.5">
                     PAF {livePaf.numeroProcessoFisc} — {livePaf.empresaRazaoSocial}
                   </h3>
                 </div>
-                <span className={`px-2.5 py-1 rounded-md border text-[11px] font-bold ${faseMeta?.badgeClass || 'bg-slate-100 text-slate-700 border-slate-200'}`}>
+                <span className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold ${faseMeta?.badgeClass || 'bg-slate-100 text-slate-700 border-slate-200'}`}>
                   {faseMeta?.label || livePaf.faseAtual}
                 </span>
               </div>
 
+              {/* Fluxo Simples em 5 Etapas */}
+              <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+                {PAF_MACRO_ETAPAS.map(step => {
+                  const done = macroEtapaInfo.etapaNumero > step.numero || livePaf.faseAtual === 'ARQUIVADO_DEFERIDO' || livePaf.faseAtual === 'ARQUIVADO_PAGO';
+                  const active = macroEtapaInfo.etapaNumero === step.numero && !(livePaf.faseAtual === 'ARQUIVADO_DEFERIDO' || livePaf.faseAtual === 'ARQUIVADO_PAGO');
+                  return (
+                    <div
+                      key={step.numero}
+                      className={`rounded-xl border px-3 py-2 text-xs transition-colors ${
+                        active
+                          ? 'bg-indigo-50/70 border-indigo-300 text-indigo-950'
+                          : done
+                          ? 'bg-emerald-50/50 border-emerald-200 text-emerald-900'
+                          : 'bg-slate-50/70 border-slate-200/80 text-slate-400'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-bold text-[11px]">{step.numero}. {step.titulo}</span>
+                        {done && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
+                        {active && <span className="w-2 h-2 rounded-full bg-indigo-600 shrink-0" />}
+                      </div>
+                      <div className="text-[10px] mt-0.5 truncate opacity-85">{step.descricao}</div>
+                    </div>
+                  );
+                })}
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-                <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
-                  <div className="text-[10px] font-bold uppercase text-slate-500">Estabelecimento / CNPJ</div>
-                  <div className="font-bold text-slate-900 mt-0.5">{livePaf.empresaRazaoSocial}</div>
+                <div className="p-3.5 bg-slate-50/80 border border-slate-200/80 rounded-xl">
+                  <div className="text-[11px] font-medium text-slate-500">Estabelecimento / CNPJ</div>
+                  <div className="font-bold text-slate-900 mt-0.5 truncate" title={livePaf.empresaRazaoSocial}>{livePaf.empresaRazaoSocial}</div>
                   <div className="text-[11px] text-slate-600 font-mono tabular-nums mt-0.5">
-                    {livePaf.empresaCnpj} • Insc. {livePaf.empresaInscricao}
+                    {livePaf.empresaCnpj} · Insc. {livePaf.empresaInscricao}
                   </div>
                 </div>
-                <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
-                  <div className="text-[10px] font-bold uppercase text-slate-500">Localidade & Prazo Instrução</div>
+                <div className="p-3.5 bg-slate-50/80 border border-slate-200/80 rounded-xl">
+                  <div className="text-[11px] font-medium text-slate-500">Setor Atual & Responsável</div>
+                  <div className="font-bold text-slate-900 mt-0.5 truncate">{setorAtualInfo.setor}</div>
+                  <div className="text-[11px] text-slate-600 mt-0.5 truncate">
+                    {respAtualInfo.papel}: <strong>{respAtualInfo.nome}</strong>
+                  </div>
+                </div>
+                <div className="p-3.5 bg-slate-50/80 border border-slate-200/80 rounded-xl">
+                  <div className="text-[11px] font-medium text-slate-500">Localidade & Prazo Defesa</div>
                   <div className="font-bold text-slate-900 mt-0.5">
-                    {livePaf.empresaCidade}/{livePaf.empresaUf}
+                    {livePaf.empresaCidade}/{livePaf.empresaUf} · {livePaf.isInterior ? 'Interior (30d)' : 'Capital (15d)'}
                   </div>
-                  <div className="text-[11px] text-slate-600 mt-0.5">
-                    {livePaf.isInterior ? 'Interior (30 dias)' : 'Capital (15 dias)'}
-                  </div>
-                </div>
-                <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
-                  <div className="text-[10px] font-bold uppercase text-slate-500">Data da Infração / Defesa</div>
-                  <div className="font-bold text-slate-900 tabular-nums mt-0.5">{livePaf.dataInfracao}</div>
                   <div className="text-[11px] text-slate-600 tabular-nums mt-0.5">
-                    Prazo 5d: {ymdToBr(livePaf.dataInicioPrazoDefesa)} a {ymdToBr(livePaf.dataFimPrazoDefesa)}
+                    Infração {livePaf.dataInfracao} · 5d: {ymdToBr(livePaf.dataInicioPrazoDefesa)} a {ymdToBr(livePaf.dataFimPrazoDefesa)}
                   </div>
                 </div>
-                <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
-                  <div className="text-[10px] font-bold uppercase text-slate-500">Situação da Defesa & Relatoria</div>
+                <div className="p-3.5 bg-slate-50/80 border border-slate-200/80 rounded-xl">
+                  <div className="text-[11px] font-medium text-slate-500">Situação da Defesa & Relatoria</div>
                   <div className="font-bold text-slate-900 mt-0.5">{livePaf.classificacaoDefesa}</div>
                   <div className="text-[11px] text-slate-600 mt-0.5 truncate">
                     Relator: {livePaf.conselheiroRelatorNome || 'Não designado'}
@@ -577,13 +658,13 @@ export const ModalProcessoIntegralPaf: React.FC<ModalProcessoIntegralPafProps> =
 
               {reincidencia && (
                 <div
-                  className={`p-3 rounded-lg border text-xs flex flex-wrap items-center justify-between gap-2 ${
+                  className={`p-3 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
                     reincidencia.reincidenciaVerificada
-                      ? 'bg-rose-50 border-rose-200 text-rose-900'
-                      : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                      ? 'bg-rose-50/70 border-rose-200 text-rose-900'
+                      : 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
                   }`}
                 >
-                  <span className="flex items-center gap-2 font-bold">
+                  <span className="flex items-center gap-2 font-semibold">
                     <ShieldAlert className="w-4 h-4 shrink-0" />
                     {reincidencia.reincidenciaVerificada
                       ? `Reincidente em 60 meses (${reincidencia.quantidadeMultas5Anos} multa(s) anterior(es) — ${reincidencia.grauMulta}ª Multa)`
@@ -615,26 +696,26 @@ export const ModalProcessoIntegralPaf: React.FC<ModalProcessoIntegralPafProps> =
               ...(empresa?.responsaveisTecnicos || []).flatMap(rt => [rt.profissionalNome, rt.profissionalInscricao, rt.cargo]),
               ...(empresa?.socios || []).flatMap(s => [s.nome, s.cpf, s.tipo])
             ) && (
-              <section id="sec-ficha-empresa" className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+              <section id="sec-ficha-empresa" className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-4 shadow-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200 text-blue-600 flex items-center justify-center shrink-0">
+                    <div className="w-10 h-10 rounded-xl bg-sky-50 border border-sky-200/80 text-sky-600 flex items-center justify-center shrink-0">
                       <Building2 className="w-5 h-5" />
                     </div>
                     <div className="min-w-0">
-                      <div className="text-[11px] font-bold uppercase tracking-wider text-blue-700">
+                      <div className="text-[11px] font-semibold text-sky-700">
                         2. Ficha Completa do Estabelecimento (Cadastro PJ)
                       </div>
-                      <h3 className="text-sm font-extrabold text-slate-900 uppercase truncate">
+                      <h3 className="text-sm font-bold text-slate-900 truncate">
                         {empresa?.razaoSocial || livePaf.empresaRazaoSocial}
                       </h3>
-                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600 font-mono tabular-nums mt-0.5">
-                        <span className="font-bold text-blue-700">{empresa?.inscricao || livePaf.empresaInscricao}</span>
-                        <span>•</span>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 font-mono tabular-nums mt-0.5">
+                        <span className="font-semibold text-sky-700">{empresa?.inscricao || livePaf.empresaInscricao}</span>
+                        <span>·</span>
                         <span>{maskCNPJ(empresa?.cnpj || livePaf.empresaCnpj)}</span>
                         {empresa?.situacao && (
                           <>
-                            <span>•</span>
+                            <span>·</span>
                             <span className="font-sans font-semibold text-slate-700">{empresa.situacao}</span>
                           </>
                         )}
@@ -643,10 +724,10 @@ export const ModalProcessoIntegralPaf: React.FC<ModalProcessoIntegralPafProps> =
                   </div>
                   {empresa && (
                     <span
-                      className={`px-2.5 py-1 rounded-md border text-[11px] font-bold uppercase ${
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold ${
                         empresa.condicao === 'Regular'
-                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                          : 'bg-rose-50 text-rose-800 border-rose-200'
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-rose-50 text-rose-700 border-rose-200'
                       }`}
                     >
                       Condição: {empresa.condicao}
@@ -655,15 +736,15 @@ export const ModalProcessoIntegralPaf: React.FC<ModalProcessoIntegralPafProps> =
                 </div>
 
                 {!empresa ? (
-                  <div className="p-4 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 space-y-1">
-                    <div className="font-bold flex items-center gap-1.5">
+                  <div className="p-4 bg-amber-50/80 border border-amber-200 rounded-xl text-xs text-amber-900 space-y-1">
+                    <div className="font-semibold flex items-center gap-1.5">
                       <AlertTriangle className="w-4 h-4 shrink-0" />
                       <span>Estabelecimento não localizado na base cadastral atual pelo ID/CNPJ</span>
                     </div>
                     <p>
-                      Dados básicos registrados no PAF: <strong>{livePaf.empresaRazaoSocial}</strong> • CNPJ{' '}
-                      <span className="font-mono">{maskCNPJ(livePaf.empresaCnpj)}</span> • Insc.{' '}
-                      <span className="font-mono">{livePaf.empresaInscricao}</span> • {livePaf.empresaCidade}/{livePaf.empresaUf}.
+                      Dados básicos registrados no PAF: <strong>{livePaf.empresaRazaoSocial}</strong> · CNPJ{' '}
+                      <span className="font-mono">{maskCNPJ(livePaf.empresaCnpj)}</span> · Insc.{' '}
+                      <span className="font-mono">{livePaf.empresaInscricao}</span> · {livePaf.empresaCidade}/{livePaf.empresaUf}.
                     </p>
                   </div>
                 ) : (
@@ -672,21 +753,21 @@ export const ModalProcessoIntegralPaf: React.FC<ModalProcessoIntegralPafProps> =
                     <div
                       className={`p-3.5 rounded-xl border space-y-1.5 ${
                         empresa.condicao === 'Regular'
-                          ? 'bg-emerald-50/80 border-emerald-300 text-emerald-950'
-                          : 'bg-rose-50/80 border-rose-300 text-rose-950'
+                          ? 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
+                          : 'bg-rose-50/70 border-rose-200 text-rose-950'
                       }`}
                     >
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 border-b border-black/10 pb-1.5">
-                        <span className="font-extrabold uppercase text-xs">
-                          AUDITORIA {council.sigla}: CONDIÇÃO {empresa.condicao}
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 border-b border-black/5 pb-1.5">
+                        <span className="font-bold text-xs">
+                          Auditoria {council.sigla}: Condição {empresa.condicao}
                         </span>
-                        <div className="flex items-center gap-2 font-mono tabular-nums text-[10px] font-bold">
-                          <span>FUNCIONAMENTO: {empresa.cargaHorariaFuncionamentoSemanal || 0}H/SEM</span>
-                          <span>•</span>
-                          <span>ASSISTÊNCIA RTS: {empresa.cargaHorariaAssistenciaSemanal || 0}H/SEM</span>
+                        <div className="flex items-center gap-2 font-mono tabular-nums text-[11px] font-semibold">
+                          <span>Funcionamento: {empresa.cargaHorariaFuncionamentoSemanal || 0}h/sem</span>
+                          <span>·</span>
+                          <span>Assistência RTs: {empresa.cargaHorariaAssistenciaSemanal || 0}h/sem</span>
                         </div>
                       </div>
-                      <p className="text-[11px] font-semibold text-slate-800 leading-relaxed">
+                      <p className="text-[11px] font-medium text-slate-700 leading-relaxed">
                         {empresa.justificativaCondicao ||
                           (empresa.condicao === 'Regular'
                             ? `O estabelecimento cumpre integralmente as exigências de assistência farmacêutica para ${empresa.cidade}.`
@@ -696,32 +777,32 @@ export const ModalProcessoIntegralPaf: React.FC<ModalProcessoIntegralPafProps> =
 
                     {/* Bloqueio Cadastral Ativo (se houver) */}
                     {empresa.bloqueado && (
-                      <div className="p-4 rounded-xl border border-red-300 bg-red-50 text-red-950 space-y-1.5 uppercase text-xs">
-                        <div className="flex items-center justify-between font-bold pb-1.5 border-b border-red-200">
-                          <span className="flex items-center space-x-1.5 text-red-700">
+                      <div className="p-4 rounded-xl border border-rose-200 bg-rose-50/70 text-rose-950 space-y-1.5 text-xs">
+                        <div className="flex items-center justify-between font-semibold pb-1.5 border-b border-rose-200">
+                          <span className="flex items-center space-x-1.5 text-rose-700">
                             <ShieldAlert className="w-4 h-4 shrink-0" />
-                            <span>ESTABELECIMENTO COM BLOQUEIO CADASTRAL ATIVO</span>
+                            <span>Estabelecimento com Bloqueio Cadastral Ativo</span>
                           </span>
-                          <span className="px-2 py-0.5 rounded bg-red-600 text-white font-bold text-[10px]">BLOQUEADO</span>
+                          <span className="px-2 py-0.5 rounded-md bg-rose-600 text-white font-semibold text-[10px]">Bloqueado</span>
                         </div>
                         <div>
-                          <span className="text-slate-500">MOTIVO DO BLOQUEIO:</span>{' '}
-                          <strong className="text-red-900">{empresa.motivoBloqueio || 'NÃO INFORMADO'}</strong>
+                          <span className="text-slate-500">Motivo do Bloqueio:</span>{' '}
+                          <strong className="text-rose-900">{empresa.motivoBloqueio || 'Não informado'}</strong>
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 font-mono tabular-nums">
                           <div>
-                            <span className="text-slate-500">DATA BLOQUEIO:</span> {empresa.dataBloqueio || '-'}
+                            <span className="text-slate-500 font-sans">Data Bloqueio:</span> {empresa.dataBloqueio || '-'}
                           </div>
                           <div>
-                            <span className="text-slate-500">PREVISÃO DESBLOQUEIO:</span> {empresa.dataDesbloqueioPrevista || 'NÃO INFORMADA'}
+                            <span className="text-slate-500 font-sans">Previsão Desbloqueio:</span> {empresa.dataDesbloqueioPrevista || 'Não informada'}
                           </div>
                         </div>
                         <div>
-                          <span className="text-slate-500">AUTORIDADE RESPONSÁVEL:</span> {empresa.usuarioBloqueio || '-'}
+                          <span className="text-slate-500">Autoridade Responsável:</span> {empresa.usuarioBloqueio || '-'}
                         </div>
                         {empresa.observacoesBloqueio && (
                           <div>
-                            <span className="text-slate-500">JUSTIFICATIVA:</span> {empresa.observacoesBloqueio}
+                            <span className="text-slate-500">Justificativa:</span> {empresa.observacoesBloqueio}
                           </div>
                         )}
                       </div>
@@ -729,76 +810,76 @@ export const ModalProcessoIntegralPaf: React.FC<ModalProcessoIntegralPafProps> =
 
                     {/* Dados do Estabelecimento + Certidão, Regularidade & Parâmetros */}
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                      <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200/80 space-y-1.5 uppercase">
-                        <div className="font-bold text-blue-900 uppercase text-[10px] pb-1 border-b border-slate-200">
-                          DADOS DO ESTABELECIMENTO
+                      <div className="p-4 bg-slate-50/80 rounded-xl border border-slate-200/80 space-y-2">
+                        <div className="font-semibold text-sky-800 text-[11px] pb-1.5 border-b border-slate-200/80">
+                          Dados do Estabelecimento
                         </div>
-                        <div><span className="text-slate-400">FANTASIA:</span> <strong className="text-slate-800">{empresa.nomeFantasia || '-'}</strong></div>
-                        <div><span className="text-slate-400">RAMO / TIPO ESTAB:</span> <span className="text-slate-800 font-bold">{empresa.tipoEstabelecimento || '-'}</span></div>
-                        <div><span className="text-slate-400">TIPO EMPRESA:</span> <span className="text-slate-800">{empresa.tipoEmpresa || '-'}</span></div>
-                        <div><span className="text-slate-400">CATEGORIA:</span> <span className="text-slate-800">{empresa.categoria || '-'}</span></div>
-                        <div><span className="text-slate-400">CATEGORIA EMPRESA:</span> <span className="text-slate-800">{empresa.categoriaEmpresa || empresa.categoria || 'NÃO INFORMADO'}</span></div>
-                        <div><span className="text-slate-400">NATUREZA DA ATIVIDADE:</span> <span className="text-slate-800 font-semibold">{empresa.naturezaAtividade || 'NÃO INFORMADA'}</span></div>
-                        <div><span className="text-slate-400">CAPITAL SOCIAL:</span> <span className="text-slate-800 font-mono tabular-nums">R$ {Number(empresa.capitalSocial || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span></div>
-                        <div><span className="text-slate-400">ENDEREÇO:</span> <span className="text-slate-800">{empresa.endereco}, {empresa.bairro} - {empresa.cidade}/{empresa.uf} (CEP: {empresa.cep})</span></div>
-                        {empresa.zona && <div><span className="text-slate-400">ZONA:</span> <span className="text-slate-800 font-semibold">{empresa.zona}</span></div>}
-                        {empresa.complemento && <div><span className="text-slate-400">COMPLEMENTO:</span> <span className="text-slate-800">{empresa.complemento}</span></div>}
+                        <div><span className="text-slate-500">Nome Fantasia:</span> <strong className="text-slate-900">{empresa.nomeFantasia || '-'}</strong></div>
+                        <div><span className="text-slate-500">Ramo / Tipo Estab.:</span> <span className="text-slate-900 font-semibold">{empresa.tipoEstabelecimento || '-'}</span></div>
+                        <div><span className="text-slate-500">Tipo Empresa:</span> <span className="text-slate-800">{empresa.tipoEmpresa || '-'}</span></div>
+                        <div><span className="text-slate-500">Categoria:</span> <span className="text-slate-800">{empresa.categoria || '-'}</span></div>
+                        <div><span className="text-slate-500">Categoria Empresa:</span> <span className="text-slate-800">{empresa.categoriaEmpresa || empresa.categoria || 'Não informado'}</span></div>
+                        <div><span className="text-slate-500">Natureza da Atividade:</span> <span className="text-slate-800 font-medium">{empresa.naturezaAtividade || 'Não informada'}</span></div>
+                        <div><span className="text-slate-500">Capital Social:</span> <span className="text-slate-900 font-mono tabular-nums font-semibold">R$ {Number(empresa.capitalSocial || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span></div>
+                        <div><span className="text-slate-500">Endereço:</span> <span className="text-slate-800">{empresa.endereco}, {empresa.bairro} - {empresa.cidade}/{empresa.uf} (CEP: {empresa.cep})</span></div>
+                        {empresa.zona && <div><span className="text-slate-500">Zona:</span> <span className="text-slate-800 font-medium">{empresa.zona}</span></div>}
+                        {empresa.complemento && <div><span className="text-slate-500">Complemento:</span> <span className="text-slate-800">{empresa.complemento}</span></div>}
                       </div>
 
-                      <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200/80 space-y-1.5 uppercase">
-                        <div className="font-bold text-blue-900 uppercase text-[10px] pb-1 border-b border-slate-200">
-                          CERTIDÃO, REGULARIDADE & PARÂMETROS
+                      <div className="p-4 bg-slate-50/80 rounded-xl border border-slate-200/80 space-y-2">
+                        <div className="font-semibold text-sky-800 text-[11px] pb-1.5 border-b border-slate-200/80">
+                          Certidão, Regularidade & Parâmetros
                         </div>
-                        <div><span className="text-slate-400">NÚMERO CRT:</span> <strong className="text-slate-800 font-mono">{empresa.numeroCRT || '-'}</strong></div>
-                        <div><span className="text-slate-400">VALIDADE CRT:</span> <span className="text-slate-800 tabular-nums">{empresa.validadeCRT || '-'}</span></div>
-                        <div><span className="text-slate-400">PROCESSO:</span> <span className="text-slate-800 font-mono">{empresa.numeroProcesso || '-'}</span></div>
-                        <div><span className="text-slate-400">ASSISTÊNCIA PLENA:</span> <span className="font-bold text-emerald-700">{empresa.assistenciaPlena ? 'SIM (COBERTURA INTEGRAL)' : 'PARCIAL'}</span></div>
-                        <div><span className="text-slate-400">TELEFONE:</span> <span className="text-slate-800 font-mono">{empresa.telefone || '-'}</span></div>
-                        <div><span className="text-slate-400">E-MAIL:</span> <span className="text-slate-800 lowercase font-mono">{empresa.email || '-'}</span></div>
+                        <div><span className="text-slate-500">Número CRT:</span> <strong className="text-slate-900 font-mono">{empresa.numeroCRT || '-'}</strong></div>
+                        <div><span className="text-slate-500">Validade CRT:</span> <span className="text-slate-800 tabular-nums">{empresa.validadeCRT || '-'}</span></div>
+                        <div><span className="text-slate-500">Processo Cadastral:</span> <span className="text-slate-800 font-mono">{empresa.numeroProcesso || '-'}</span></div>
+                        <div><span className="text-slate-500">Assistência Plena:</span> <span className="font-semibold text-emerald-700">{empresa.assistenciaPlena ? 'Sim (Cobertura Integral)' : 'Parcial'}</span></div>
+                        <div><span className="text-slate-500">Telefone:</span> <span className="text-slate-800 font-mono">{empresa.telefone || '-'}</span></div>
+                        <div><span className="text-slate-500">E-mail:</span> <span className="text-slate-800 font-mono">{empresa.email || '-'}</span></div>
 
-                        <div className="pt-2 border-t border-slate-200/60 grid grid-cols-2 gap-2 text-[10px] font-bold text-slate-600">
-                          <div className="p-1.5 rounded bg-slate-100 flex flex-col justify-center">
-                            <span className="text-[8px] text-slate-400">ISENTO ANUIDADE?</span>
-                            <span className={empresa.isentoAnuidade ? 'text-indigo-700' : 'text-slate-500'}>{empresa.isentoAnuidade ? 'SIM' : 'NÃO'}</span>
+                        <div className="pt-2 border-t border-slate-200/70 grid grid-cols-2 gap-2 text-[11px] font-semibold">
+                          <div className="p-2 rounded-lg bg-white border border-slate-200/80 flex flex-col justify-center">
+                            <span className="text-[10px] font-medium text-slate-400">Isento Anuidade?</span>
+                            <span className={empresa.isentoAnuidade ? 'text-indigo-700' : 'text-slate-600'}>{empresa.isentoAnuidade ? 'Sim' : 'Não'}</span>
                           </div>
-                          <div className="p-1.5 rounded bg-slate-100 flex flex-col justify-center">
-                            <span className="text-[8px] text-slate-400">ANUIDADE REDUZIDA?</span>
-                            <span className={empresa.anuidadeReduzida ? 'text-purple-700' : 'text-slate-500'}>{empresa.anuidadeReduzida ? 'SIM' : 'NÃO'}</span>
+                          <div className="p-2 rounded-lg bg-white border border-slate-200/80 flex flex-col justify-center">
+                            <span className="text-[10px] font-medium text-slate-400">Anuidade Reduzida?</span>
+                            <span className={empresa.anuidadeReduzida ? 'text-purple-700' : 'text-slate-600'}>{empresa.anuidadeReduzida ? 'Sim' : 'Não'}</span>
                           </div>
-                          <div className="p-1.5 rounded bg-slate-100 flex flex-col justify-center">
-                            <span className="text-[8px] text-slate-400">ISENTO CERTIF.?</span>
-                            <span className={empresa.isentoTaxaCertificado ? 'text-blue-700' : 'text-slate-500'}>{empresa.isentoTaxaCertificado ? 'SIM' : 'NÃO'}</span>
+                          <div className="p-2 rounded-lg bg-white border border-slate-200/80 flex flex-col justify-center">
+                            <span className="text-[10px] font-medium text-slate-400">Isento Certif.?</span>
+                            <span className={empresa.isentoTaxaCertificado ? 'text-sky-700' : 'text-slate-600'}>{empresa.isentoTaxaCertificado ? 'Sim' : 'Não'}</span>
                           </div>
-                          <div className="p-1.5 rounded bg-slate-100 flex flex-col justify-center">
-                            <span className="text-[8px] text-slate-400">RECADASTRO?</span>
-                            <span className={empresa.recadastrado ? 'text-emerald-700' : 'text-slate-500'}>
-                              {empresa.recadastrado ? `SIM (${empresa.dataRecadastramento || '-'})` : 'NÃO'}
+                          <div className="p-2 rounded-lg bg-white border border-slate-200/80 flex flex-col justify-center">
+                            <span className="text-[10px] font-medium text-slate-400">Recadastro?</span>
+                            <span className={empresa.recadastrado ? 'text-emerald-700' : 'text-slate-600'}>
+                              {empresa.recadastrado ? `Sim (${empresa.dataRecadastramento || '-'})` : 'Não'}
                             </span>
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-2 gap-2 pt-1.5 text-[10px] font-bold text-slate-600">
-                          <div className="p-1.5 rounded bg-slate-100 flex flex-col justify-center">
-                            <span className="text-[8px] text-slate-400">PLANTÃO / HORÁRIO:</span>
-                            <span className="text-slate-800 font-mono text-[9px]">{empresa.horarioPlantao || 'NÃO CONFIGURADO'}</span>
+                        <div className="grid grid-cols-2 gap-2 pt-1 text-[11px] font-semibold">
+                          <div className="p-2 rounded-lg bg-white border border-slate-200/80 flex flex-col justify-center">
+                            <span className="text-[10px] font-medium text-slate-400">Plantão / Horário</span>
+                            <span className="text-slate-800 font-mono text-[10px]">{empresa.horarioPlantao || 'Não configurado'}</span>
                           </div>
-                          <div className="p-1.5 rounded bg-slate-100 flex flex-col justify-center">
-                            <span className="text-[8px] text-slate-400">HORAS DE TOLERÂNCIA:</span>
-                            <span className="text-slate-800 font-mono tabular-nums text-[10px]">{empresa.horasTolerancia || 0} HORAS</span>
+                          <div className="p-2 rounded-lg bg-white border border-slate-200/80 flex flex-col justify-center">
+                            <span className="text-[10px] font-medium text-slate-400">Horas de Tolerância</span>
+                            <span className="text-slate-800 font-mono tabular-nums">{empresa.horasTolerancia || 0} horas</span>
                           </div>
                         </div>
                       </div>
                     </div>
 
                     {/* Horário de Funcionamento da Empresa */}
-                    <div className="border border-slate-200 rounded-xl p-3.5 bg-white space-y-2">
+                    <div className="border border-slate-200/90 rounded-xl p-4 bg-white space-y-2.5">
                       <div className="flex items-center justify-between">
-                        <span className="font-bold text-slate-900 uppercase text-[11px] flex items-center space-x-1.5">
-                          <Clock className="w-4 h-4 text-blue-600" />
+                        <span className="font-semibold text-slate-900 text-xs flex items-center space-x-1.5">
+                          <Clock className="w-4 h-4 text-sky-600" />
                           <span>Horário de Funcionamento do Estabelecimento</span>
                         </span>
-                        <span className="text-[10px] font-mono tabular-nums px-2 py-0.5 bg-blue-50 text-blue-700 font-bold rounded-md">
-                          {empresa.cargaHorariaFuncionamentoSemanal || 0}H / SEMANA
+                        <span className="text-[11px] font-mono tabular-nums px-2 py-0.5 bg-sky-50 text-sky-700 font-semibold rounded-md border border-sky-200/70">
+                          {empresa.cargaHorariaFuncionamentoSemanal || 0}h / semana
                         </span>
                       </div>
 
@@ -982,14 +1063,14 @@ export const ModalProcessoIntegralPaf: React.FC<ModalProcessoIntegralPafProps> =
               ...(termo?.infracoesIdentificadas || []),
               ...(termo?.artigosIncorridos || [])
             ) && (
-              <section id="sec-auto" className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+              <section id="sec-auto" className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-4 shadow-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
                   <div>
-                    <div className="text-[11px] font-bold uppercase tracking-wider text-rose-700">
+                    <div className="text-[11px] font-semibold text-rose-700">
                       3. Teor Integral do Auto de Infração & Termo de Inspeção
                     </div>
-                    <h3 className="text-sm font-extrabold text-slate-900 mt-0.5">
-                      AI nº {termo?.numeroAutoInfracao || livePaf.numeroAutoInfracao || '---'} • Termo nº {termo?.numeroTermo || livePaf.numeroTermo || '---'}
+                    <h3 className="text-sm font-bold text-slate-900 mt-0.5">
+                      AI nº {termo?.numeroAutoInfracao || livePaf.numeroAutoInfracao || '---'} · Termo nº {termo?.numeroTermo || livePaf.numeroTermo || '---'}
                     </h3>
                   </div>
                   <div className="text-xs text-slate-600 font-mono tabular-nums">
@@ -1210,15 +1291,15 @@ export const ModalProcessoIntegralPaf: React.FC<ModalProcessoIntegralPafProps> =
               livePaf.defesaPedidoDiligencias,
               ...unifiedDefesaAnexos.map(a => a.nome)
             ) && (
-              <section id="sec-defesa" className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+              <section id="sec-defesa" className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-4 shadow-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
                   <div>
-                    <div className="text-[11px] font-bold uppercase tracking-wider text-amber-700">
+                    <div className="text-[11px] font-semibold text-amber-700">
                       4. Defesa Administrativa (Anexo I) & Anexos Comprobatórios
                     </div>
-                    <h3 className="text-sm font-extrabold text-slate-900 mt-0.5">
+                    <h3 className="text-sm font-bold text-slate-900 mt-0.5">
                       {livePaf.defesaProtocoloNumero
-                        ? `Protocolo ${livePaf.defesaProtocoloNumero} • ${livePaf.classificacaoDefesa}`
+                        ? `Protocolo ${livePaf.defesaProtocoloNumero} · ${livePaf.classificacaoDefesa}`
                         : `Situação: ${livePaf.classificacaoDefesa}`}
                     </h3>
                   </div>
@@ -1355,13 +1436,13 @@ export const ModalProcessoIntegralPaf: React.FC<ModalProcessoIntegralPafProps> =
               livePaf.modeloB?.resumoInstrucao,
               livePaf.modeloB?.observacoesEncaminhamento
             ) && (
-              <section id="sec-instrucao" className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+              <section id="sec-instrucao" className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-3 shadow-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
                   <div>
-                    <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-700">
+                    <div className="text-[11px] font-semibold text-indigo-700">
                       5. Instrução Digital (Modelo B — 7 Quesitos)
                     </div>
-                    <h3 className="text-sm font-extrabold text-slate-900 mt-0.5">
+                    <h3 className="text-sm font-bold text-slate-900 mt-0.5">
                       {livePaf.modeloB ? `Instruído por ${livePaf.instruidoPor || livePaf.modeloB.emitidoPor || 'Fiscalização'}` : 'Aguardando Instrução'}
                     </h3>
                   </div>
@@ -1418,12 +1499,12 @@ export const ModalProcessoIntegralPaf: React.FC<ModalProcessoIntegralPafProps> =
               livePaf.modeloC?.conselheiroRelatorNome,
               livePaf.suspensaoDiretoriaArt32?.motivo
             ) && (
-              <section id="sec-diretoria" className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+              <section id="sec-diretoria" className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-4 shadow-xs">
                 <div className="pb-3 border-b border-slate-100">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-violet-700">
+                  <div className="text-[11px] font-semibold text-violet-700">
                     6. Despachos da Diretoria (Modelos A, C e Art. 32 XXX)
                   </div>
-                  <h3 className="text-sm font-extrabold text-slate-900 mt-0.5">
+                  <h3 className="text-sm font-bold text-slate-900 mt-0.5">
                     Atos da Presidência e Diretoria Executiva
                   </h3>
                 </div>
@@ -1482,13 +1563,13 @@ export const ModalProcessoIntegralPaf: React.FC<ModalProcessoIntegralPafProps> =
               livePaf.diligenciasDeterminadas,
               ...diligencias.flatMap(d => [d.setorDestino, d.questionamento, d.respostaTexto, d.solicitadoPor, d.respondidoPor])
             ) && (
-              <section id="sec-diligencias" className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+              <section id="sec-diligencias" className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-3 shadow-xs">
                 <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                   <div>
-                    <div className="text-[11px] font-bold uppercase tracking-wider text-orange-700">
+                    <div className="text-[11px] font-semibold text-orange-700">
                       7. Diligências Setoriais & Respostas ({diligencias.length})
                     </div>
-                    <h3 className="text-sm font-extrabold text-slate-900 mt-0.5">
+                    <h3 className="text-sm font-bold text-slate-900 mt-0.5">
                       Pedidos de Esclarecimento e Devoluções Técnicas
                     </h3>
                   </div>
@@ -1568,12 +1649,12 @@ export const ModalProcessoIntegralPaf: React.FC<ModalProcessoIntegralPafProps> =
               livePaf.modeloF?.certidaoTexto,
               livePaf.modeloG?.cdaNumero
             ) && (
-              <section id="sec-julgamento" className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+              <section id="sec-julgamento" className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-4 shadow-xs">
                 <div className="pb-3 border-b border-slate-100">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-blue-700">
+                  <div className="text-[11px] font-semibold text-sky-700">
                     8. Voto do Relator (Mod. D), Decisão Plenária (Mod. E), Recursos & Cobrança (Mod. F/G)
                   </div>
-                  <h3 className="text-sm font-extrabold text-slate-900 mt-0.5">
+                  <h3 className="text-sm font-bold text-slate-900 mt-0.5">
                     Julgamento e Fase Pós-Julgamento
                   </h3>
                 </div>
@@ -1646,12 +1727,12 @@ export const ModalProcessoIntegralPaf: React.FC<ModalProcessoIntegralPafProps> =
             )}
 
             {/* 9. PEÇAS DIGITAIS PAGINADAS & HISTÓRICO */}
-            <section id="sec-pecas-historico" className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+            <section id="sec-pecas-historico" className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-4 shadow-xs">
               <div className="pb-3 border-b border-slate-100">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                <div className="text-[11px] font-semibold text-slate-500">
                   9. Peças Digitais Paginadas ({pecasOrdenadas.length} fls) & Histórico ({movimentacoesOrdenadas.length})
                 </div>
-                <h3 className="text-sm font-extrabold text-slate-900 mt-0.5">
+                <h3 className="text-sm font-bold text-slate-900 mt-0.5">
                   Autos Eletrônicos Paginados e Trilha Cronológica
                 </h3>
               </div>
@@ -1662,15 +1743,15 @@ export const ModalProcessoIntegralPaf: React.FC<ModalProcessoIntegralPafProps> =
                   .map(peca => {
                     const expanded = Boolean(expandedPecaIds[peca.id]);
                     return (
-                      <div key={peca.id} className="border border-slate-200 rounded-lg overflow-hidden">
-                        <div className="p-3 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div key={peca.id} className="border border-slate-200/80 rounded-xl overflow-hidden">
+                        <div className="p-3 bg-slate-50/80 flex flex-wrap items-center justify-between gap-2 text-xs">
                           <button
                             type="button"
                             onClick={() => setExpandedPecaIds(prev => ({ ...prev, [peca.id]: !prev[peca.id] }))}
-                            className="flex items-center gap-2 text-left font-bold text-slate-900 cursor-pointer"
+                            className="flex items-center gap-2 text-left font-semibold text-slate-900 cursor-pointer"
                           >
-                            {expanded ? <ChevronDown className="w-4 h-4 shrink-0" /> : <ChevronRight className="w-4 h-4 shrink-0" />}
-                            <span className="font-mono tabular-nums px-1.5 py-0.5 rounded bg-slate-900 text-white text-[10px]">
+                            {expanded ? <ChevronDown className="w-4 h-4 shrink-0 text-slate-500" /> : <ChevronRight className="w-4 h-4 shrink-0 text-slate-500" />}
+                            <span className="font-mono tabular-nums px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200/70 text-[10px] font-bold">
                               FL. {String(peca.folhaNumero).padStart(2, '0')}
                             </span>
                             <span>{peca.titulo}</span>
@@ -1680,17 +1761,17 @@ export const ModalProcessoIntegralPaf: React.FC<ModalProcessoIntegralPafProps> =
                             <button
                               type="button"
                               onClick={() => printPecaIndividualPaf(peca, livePaf, council)}
-                              className="inline-flex items-center gap-1 px-2 py-1 bg-white hover:bg-slate-100 border border-slate-300 rounded text-[11px] font-bold text-slate-700 cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg text-[11px] font-semibold text-slate-700 cursor-pointer"
                             >
                               <Printer className="w-3 h-3" /> Imprimir
                             </button>
                           </div>
                         </div>
                         {expanded && (
-                          <div className="p-3.5 bg-white border-t border-slate-200 space-y-2 text-xs">
+                          <div className="p-3.5 bg-white border-t border-slate-200/80 space-y-2 text-xs">
                             <p className="text-slate-800 whitespace-pre-wrap">{peca.conteudoResumo}</p>
                             <div className="text-[11px] text-slate-500 font-mono">
-                              Assinado por: {peca.assinadoPor} • Setor: {peca.setorResponsavel} • Hash: {peca.hashDigital}
+                              Assinado por: {peca.assinadoPor} · Setor: {peca.setorResponsavel} · Hash: {peca.hashDigital}
                             </div>
                           </div>
                         )}
@@ -1700,34 +1781,34 @@ export const ModalProcessoIntegralPaf: React.FC<ModalProcessoIntegralPafProps> =
               </div>
 
               {/* Histórico */}
-              <div className="pt-3 border-t border-slate-200 space-y-2">
-                <div className="font-bold uppercase text-[11px] text-slate-600 flex items-center gap-1.5">
-                  <History className="w-3.5 h-3.5" />
+              <div className="pt-3 border-t border-slate-200/80 space-y-2">
+                <div className="font-semibold text-xs text-slate-700 flex items-center gap-1.5">
+                  <History className="w-3.5 h-3.5 text-slate-500" />
                   <span>Histórico Completo de Movimentações ({movimentacoesOrdenadas.length})</span>
                 </div>
-                <div className="overflow-x-auto border border-slate-200 rounded-lg">
+                <div className="overflow-x-auto border border-slate-200/80 rounded-xl">
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase text-slate-500">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500">
                       <tr>
-                        <th className="px-3 py-2">Seq</th>
-                        <th className="px-3 py-2">Data/Hora</th>
-                        <th className="px-3 py-2">Origem → Destino</th>
-                        <th className="px-3 py-2">Descrição</th>
-                        <th className="px-3 py-2">Responsável</th>
+                        <th className="px-3 py-2.5">Seq</th>
+                        <th className="px-3 py-2.5">Data/Hora</th>
+                        <th className="px-3 py-2.5">Origem → Destino</th>
+                        <th className="px-3 py-2.5">Descrição</th>
+                        <th className="px-3 py-2.5">Responsável</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {movimentacoesOrdenadas
                         .filter(m => matchesSearch(m.descricao, m.setorOrigem, m.setorDestino, m.usuario, m.situacao))
                         .map(m => (
-                          <tr key={m.id}>
-                            <td className="px-3 py-2 font-mono tabular-nums text-slate-500">{m.seq}</td>
-                            <td className="px-3 py-2 font-mono tabular-nums whitespace-nowrap text-slate-600">{m.dataHora}</td>
-                            <td className="px-3 py-2 font-semibold text-slate-800">
+                          <tr key={m.id} className="hover:bg-slate-50/70">
+                            <td className="px-3 py-2.5 font-mono tabular-nums text-slate-500">{m.seq}</td>
+                            <td className="px-3 py-2.5 font-mono tabular-nums whitespace-nowrap text-slate-600">{m.dataHora}</td>
+                            <td className="px-3 py-2.5 font-semibold text-slate-800">
                               {m.setorOrigem} → {m.setorDestino}
                             </td>
-                            <td className="px-3 py-2 text-slate-700">{m.descricao}</td>
-                            <td className="px-3 py-2 text-slate-600 whitespace-nowrap">{m.usuario}</td>
+                            <td className="px-3 py-2.5 text-slate-700">{m.descricao}</td>
+                            <td className="px-3 py-2.5 text-slate-600 whitespace-nowrap">{m.usuario}</td>
                           </tr>
                         ))}
                     </tbody>
@@ -1742,23 +1823,23 @@ export const ModalProcessoIntegralPaf: React.FC<ModalProcessoIntegralPafProps> =
       {/* Inline Attachment Preview Overlay */}
       {previewDoc && (
         <div
-          className="fixed inset-0 z-[80] bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6"
+          className="fixed inset-0 z-[80] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6"
           onClick={closePreview}
         >
           <div
             className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-5xl h-[88vh] flex flex-col overflow-hidden"
             onClick={e => e.stopPropagation()}
           >
-            <div className="px-4 py-3 bg-slate-900 text-white flex items-center justify-between gap-3 shrink-0">
+            <div className="px-5 py-3.5 bg-white border-b border-slate-200 text-slate-900 flex items-center justify-between gap-3 shrink-0">
               <div className="min-w-0">
-                <div className="text-xs font-bold truncate">{previewDoc.nome}</div>
-                <div className="text-[10px] text-slate-300">{previewDoc.rawItem.origem} • {previewDoc.tipo}</div>
+                <div className="text-sm font-bold truncate">{previewDoc.nome}</div>
+                <div className="text-[11px] text-slate-500">{previewDoc.rawItem.origem} · {previewDoc.tipo}</div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => handleDownloadAttachment(previewDoc.rawItem)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold rounded-lg cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-xl cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>Baixar Original</span>
@@ -1766,9 +1847,9 @@ export const ModalProcessoIntegralPaf: React.FC<ModalProcessoIntegralPafProps> =
                 <button
                   type="button"
                   onClick={closePreview}
-                  className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
+                  className="p-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-500 hover:text-slate-800 cursor-pointer"
                 >
-                  <X className="w-5 h-5" />
+                  <X className="w-4 h-4" />
                 </button>
               </div>
             </div>

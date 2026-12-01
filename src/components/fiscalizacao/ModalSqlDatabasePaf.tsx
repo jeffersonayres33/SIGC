@@ -688,21 +688,21 @@ export const ModalSqlDatabasePaf: React.FC<ModalSqlDatabasePafProps> = ({ isOpen
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden border border-slate-200 animate-in fade-in zoom-in-95 duration-200">
-        <div className="bg-linear-to-r from-slate-900 via-indigo-950 to-slate-900 px-6 py-4 text-white flex items-center justify-between">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-xs">
+      <div className="bg-white rounded-2xl shadow-xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden border border-slate-200 animate-in fade-in zoom-in-95 duration-200">
+        <div className="bg-white border-b border-slate-200 px-6 py-4 text-slate-900 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="p-2 bg-indigo-500/20 rounded-xl border border-indigo-400/30">
-              <Database className="w-5 h-5 text-indigo-300" />
+            <div className="w-9 h-9 bg-indigo-50 rounded-xl border border-indigo-100 flex items-center justify-center shrink-0">
+              <Database className="w-4 h-4 text-indigo-600" />
             </div>
             <div>
-              <h3 className="font-bold text-base">Atualização SQL — PAF (Res. CFF 566/2012 & Modelos A–G)</h3>
-              <p className="text-xs text-slate-300">PAF 15 Passos, Conselheiros e Diretoria, Pautas do Plenário e Modelos A–G</p>
+              <h3 className="font-bold text-sm text-slate-900">Atualização SQL — PAF (Res. CFF 566/2012 & Modelos A–G)</h3>
+              <p className="text-xs text-slate-500">PAF 15 Passos, Conselheiros e Diretoria, Pautas do Plenário e Modelos A–G</p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>

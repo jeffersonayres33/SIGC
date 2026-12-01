@@ -488,8 +488,8 @@ export const PafMotorRegrasVisual: React.FC<PafMotorRegrasVisualProps> = ({
 
       {/* Visual Editor Panel (focused sub-modal when creating or editing) */}
       {editingRule && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs">
-          <div className="bg-white border-2 border-indigo-400 rounded-2xl p-4 sm:p-5 shadow-2xl max-w-3xl w-full max-h-[88vh] overflow-y-auto space-y-4">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-xs">
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xl max-w-3xl w-full max-h-[88vh] overflow-y-auto space-y-4">
           <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
             <div className="flex items-center gap-2">
               <Zap className="w-4 h-4 text-indigo-600" />
@@ -693,9 +693,9 @@ export const PafMotorRegrasVisual: React.FC<PafMotorRegrasVisualProps> = ({
             ))}
           </div>
 
-          <div className="bg-slate-900 text-slate-100 rounded-lg p-2.5 text-[11px] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="bg-indigo-50/70 border border-indigo-200 text-slate-800 rounded-xl p-3 text-[11px] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <span className="font-mono leading-relaxed">{buildPafRuleReadableSummary(editingRule)}</span>
-            <span className="px-2 py-0.5 rounded bg-indigo-500/30 border border-indigo-400 text-indigo-100 font-bold shrink-0">
+            <span className="px-2.5 py-0.5 rounded-md bg-white border border-indigo-200 text-indigo-700 font-semibold shrink-0 tabular-nums">
               {allPafs.filter(p => doesRuleMatchPaf(p, { ...editingRule, ativo: true })).length} PAF(s) atuais
             </span>
           </div>

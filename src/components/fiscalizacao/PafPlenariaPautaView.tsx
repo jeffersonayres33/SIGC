@@ -24,6 +24,8 @@ import {
   markEtapaConcluida,
   proximoDiaUtilYmd,
   registrarMovimentacaoPAF,
+  resolveResponsavelAtualPAF,
+  resolveSetorAtualPAF,
   resolveUserPafCompetencias,
   toYmd,
   ymdToBr
@@ -354,22 +356,26 @@ export const PafPlenariaPautaView: React.FC<PafPlenariaPautaViewProps> = ({ allP
   return (
     <div className="space-y-4">
       {pafsAdReferendumCienciaPendente.length > 0 && (
-        <div className="bg-purple-50/90 border-2 border-purple-300 rounded-2xl p-4 space-y-3 shadow-xs">
+        <div className="bg-purple-50/40 border border-purple-200/90 rounded-2xl p-4 space-y-3 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm font-extrabold text-purple-950 flex items-center gap-2">
-                <ScrollText className="w-4 h-4 text-purple-700" />
+              <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <span className="w-7 h-7 rounded-lg bg-purple-100 text-purple-700 flex items-center justify-center shrink-0">
+                  <ScrollText className="w-4 h-4" />
+                </span>
                 Homologações Ad Referendum (Modelo A) — Simples Ciência do Plenário ({pafsAdReferendumCienciaPendente.length})
               </h2>
-              <p className="text-[11px] text-purple-800 mt-0.5">
+              <p className="text-[11px] text-slate-600 mt-1">
                 Estes processos já avançaram para Notificação/Multa (15 dias) pela Fiscalização após assinatura do Presidente. Registre aqui apenas a Simples Ciência em Ata do Plenário.
               </p>
             </div>
           </div>
 
-          <div className="divide-y divide-purple-200/80 bg-white rounded-xl border border-purple-200 overflow-hidden">
+          <div className="divide-y divide-slate-100 bg-white rounded-xl border border-slate-200/90 overflow-hidden">
             {pafsAdReferendumCienciaPendente.map(paf => {
               const meta = FASES_PAF_META[paf.faseAtual];
+              const setorAtual = resolveSetorAtualPAF(paf);
+              const respAtual = resolveResponsavelAtualPAF(paf, diretoriaDocs);
               const reuniaoVal =
                 cienciaReuniaoMap[paf.id] ??
                 selectedPauta?.numeroReuniao ??
@@ -378,26 +384,30 @@ export const PafPlenariaPautaView: React.FC<PafPlenariaPautaViewProps> = ({ allP
               return (
                 <div
                   key={paf.id}
-                  className="p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-purple-50/40"
+                  className="p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors"
                 >
-                  <div className="min-w-0 space-y-0.5">
+                  <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-mono font-extrabold text-xs text-purple-950">
+                      <span className="font-mono font-bold text-xs text-slate-900 tabular-nums">
                         {paf.numeroProcessoFisc}
                       </span>
-                      <span className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${meta.badgeClass}`}>
+                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-semibold ${setorAtual.chipClass}`}>
+                        <span className={`w-1.5 h-1.5 rounded-full ${setorAtual.dotClass}`} />
+                        {setorAtual.setor}
+                      </span>
+                      <span className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${meta.badgeClass}`}>
                         {meta.shortLabel}
                       </span>
-                      <span className="px-1.5 py-0.5 rounded bg-purple-100 text-purple-900 text-[10px] font-bold">
+                      <span className="px-1.5 py-0.5 rounded bg-purple-50 border border-purple-200 text-purple-800 text-[10px] font-semibold">
                         Modelo A: {paf.modeloA?.situacaoTipo || 'AD REFERENDUM'}
                       </span>
                     </div>
-                    <div className="text-xs font-bold text-slate-900 truncate">
+                    <div className="text-xs font-semibold text-slate-900 truncate">
                       {paf.empresaRazaoSocial}
                     </div>
                     <div className="text-[11px] text-slate-500">
-                      AI {paf.numeroAutoInfracao} • Assinado em {paf.modeloA?.dataAdReferendum ? ymdToBr(paf.modeloA.dataAdReferendum) : '---'} por{' '}
-                      <strong>{paf.modeloA?.assinadoPor || paf.modeloA?.presidenteNome || 'Presidência'}</strong>
+                      AI {paf.numeroAutoInfracao} · {respAtual.papel}: <strong className="text-slate-700">{respAtual.nome}</strong> · Assinado em{' '}
+                      <span className="tabular-nums">{paf.modeloA?.dataAdReferendum ? ymdToBr(paf.modeloA.dataAdReferendum) : '---'}</span>
                     </div>
                   </div>
 
@@ -410,20 +420,20 @@ export const PafPlenariaPautaView: React.FC<PafPlenariaPautaViewProps> = ({ allP
                           setCienciaReuniaoMap(prev => ({ ...prev, [paf.id]: e.target.value }))
                         }
                         placeholder="Nº Reunião (ex: 523ª RP)"
-                        className="px-2.5 py-1.5 text-xs rounded-lg border border-purple-300 bg-white w-44"
+                        className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 bg-white w-44 focus:outline-hidden focus:ring-2 focus:ring-purple-500/20"
                       />
                     )}
                     <button
                       type="button"
                       onClick={() => printModeloAPaf(paf, council, diretoriaDocs)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg text-[11px] font-bold cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-semibold cursor-pointer"
                     >
                       <Printer className="w-3.5 h-3.5" /> Mod. A
                     </button>
                     <button
                       type="button"
                       onClick={() => onOpenPaf(paf)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 rounded-lg text-[11px] font-bold cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 rounded-lg text-[11px] font-semibold cursor-pointer"
                     >
                       <Eye className="w-3.5 h-3.5" /> Abrir
                     </button>
@@ -431,7 +441,7 @@ export const PafPlenariaPautaView: React.FC<PafPlenariaPautaViewProps> = ({ allP
                       <button
                         type="button"
                         onClick={() => handleRegistrarCienciaAdReferendum(paf)}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 bg-purple-700 hover:bg-purple-800 text-white rounded-lg text-[11px] font-extrabold cursor-pointer shadow-xs"
+                        className="inline-flex items-center gap-1 px-3 py-1.5 bg-purple-700 hover:bg-purple-800 text-white rounded-lg text-[11px] font-semibold cursor-pointer shadow-xs"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" /> Registrar Ciência em Ata
                       </button>
@@ -665,6 +675,8 @@ export const PafPlenariaPautaView: React.FC<PafPlenariaPautaViewProps> = ({ allP
                   <div className="divide-y divide-slate-100">
                     {pafsNaPauta.map(paf => {
                       const meta = FASES_PAF_META[paf.faseAtual];
+                      const setorAtual = resolveSetorAtualPAF(paf);
+                      const respAtual = resolveResponsavelAtualPAF(paf, diretoriaDocs);
                       const checked = selectedBatchPafIds.includes(paf.id);
                       return (
                         <div key={paf.id} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70">
@@ -677,28 +689,27 @@ export const PafPlenariaPautaView: React.FC<PafPlenariaPautaViewProps> = ({ allP
                                 className="mt-1 rounded border-slate-300 text-indigo-600 cursor-pointer"
                               />
                             )}
-                            <div className="min-w-0 space-y-0.5">
+                            <div className="min-w-0 space-y-1">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="font-mono font-extrabold text-xs text-indigo-900">{paf.numeroProcessoFisc}</span>
-                                <span className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${meta.badgeClass}`}>
+                                <span className="font-mono font-bold text-xs text-slate-900">{paf.numeroProcessoFisc}</span>
+                                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-semibold ${setorAtual.chipClass}`}>
+                                  <span className={`w-1.5 h-1.5 rounded-full ${setorAtual.dotClass}`} />
+                                  {setorAtual.setor}
+                                </span>
+                                <span className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${meta.badgeClass}`}>
                                   {meta.shortLabel}
                                 </span>
                                 {paf.modeloD?.votoConclusao && (
-                                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
                                     paf.modeloD.votoConclusao === 'DEFERIDO' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
                                   }`}>
-                                    Voto Relator: {paf.modeloD.votoConclusao}
-                                  </span>
-                                )}
-                                {paf.modeloD?.declaracaoNaoImpedimento && (
-                                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-semibold">
-                                    Art. 16 OK
+                                    Voto: {paf.modeloD.votoConclusao}
                                   </span>
                                 )}
                               </div>
-                              <div className="text-xs font-bold text-slate-900 truncate">{paf.empresaRazaoSocial}</div>
+                              <div className="text-xs font-semibold text-slate-900 truncate">{paf.empresaRazaoSocial}</div>
                               <div className="text-[11px] text-slate-500">
-                                AI {paf.numeroAutoInfracao} • Relator: <strong>{paf.conselheiroRelatorNome || 'Sem relator'}</strong>
+                                AI {paf.numeroAutoInfracao} · <span className="font-medium text-slate-700">{respAtual.papel}:</span> <strong>{respAtual.nome}</strong>
                               </div>
                             </div>
                           </div>
@@ -761,24 +772,30 @@ export const PafPlenariaPautaView: React.FC<PafPlenariaPautaViewProps> = ({ allP
                   <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto">
                     {pafsAptosDisponiveis.map(paf => {
                       const meta = FASES_PAF_META[paf.faseAtual];
+                      const setorAtual = resolveSetorAtualPAF(paf);
+                      const respAtual = resolveResponsavelAtualPAF(paf, diretoriaDocs);
                       return (
-                        <div key={paf.id} className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-slate-50">
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono font-bold text-xs text-slate-900">{paf.numeroProcessoFisc}</span>
-                              <span className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${meta.badgeClass}`}>
+                        <div key={paf.id} className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-slate-50/70">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono font-bold text-xs text-slate-900 tabular-nums">{paf.numeroProcessoFisc}</span>
+                              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-semibold ${setorAtual.chipClass}`}>
+                                <span className={`w-1.5 h-1.5 rounded-full ${setorAtual.dotClass}`} />
+                                {setorAtual.setor}
+                              </span>
+                              <span className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${meta.badgeClass}`}>
                                 {meta.shortLabel}
                               </span>
                             </div>
                             <div className="text-xs text-slate-700 truncate">
-                              {paf.empresaRazaoSocial} • Relator: {paf.conselheiroRelatorNome || '---'}
+                              {paf.empresaRazaoSocial} · <span className="text-slate-500">{respAtual.papel}:</span> <strong className="text-slate-800">{respAtual.nome}</strong>
                             </div>
                           </div>
                           {canManagePlenaria && (
                             <button
                               type="button"
                               onClick={() => handleAdicionarPafNaPauta(paf)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 rounded-lg text-[11px] font-bold shrink-0 cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer"
                             >
                               <ArrowRight className="w-3 h-3" /> Incluir
                             </button>
@@ -796,14 +813,19 @@ export const PafPlenariaPautaView: React.FC<PafPlenariaPautaViewProps> = ({ allP
 
       {/* Modal Nova Pauta Plenária */}
       {showNovaModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden border border-slate-200">
-            <div className="bg-slate-900 px-5 py-4 text-white flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Gavel className="w-5 h-5 text-indigo-400" />
-                <h3 className="font-bold text-sm">Nova Pauta de Julgamento do Plenário</h3>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl shadow-xl max-w-lg w-full overflow-hidden border border-slate-200">
+            <div className="bg-white border-b border-slate-200 px-5 py-4 text-slate-900 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center shrink-0">
+                  <Gavel className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-sm text-slate-900">Nova Pauta de Julgamento do Plenário</h3>
+                  <p className="text-[11px] text-slate-500">Crie uma sessão para agrupar e julgar PAFs pautados</p>
+                </div>
               </div>
-              <button type="button" onClick={() => setShowNovaModal(false)} className="p-1 hover:bg-white/10 rounded-lg cursor-pointer">
+              <button type="button" onClick={() => setShowNovaModal(false)} className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>

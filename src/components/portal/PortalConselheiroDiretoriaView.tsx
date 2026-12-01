@@ -19,6 +19,7 @@ import { toastService } from '../../services/toastService';
 import {
   FASES_PAF_META,
   PAF_ETAPAS_MAP,
+  PAF_MACRO_ETAPAS,
   addDaysYmd,
   adicionarPecaPaginada,
   analisarReincidencia5Anos,
@@ -29,10 +30,13 @@ import {
   getEtapaCompletionInfo,
   getEtapaLockState,
   getEtapasAnterioresDevolviveis,
+  getMacroEtapaPAF,
   markEtapaConcluida,
   proximoDiaUtilYmd,
   registrarMovimentacaoPAF,
   resolvePassoAtualPAF,
+  resolveResponsavelAtualPAF,
+  resolveSetorAtualPAF,
   resolveUserPafCompetencias,
   toYmd,
   ymdToBr
@@ -1166,36 +1170,40 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
   return (
     <div className="space-y-5">
       {/* Cabeçalho Institucional */}
-      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-indigo-700">
-            {mode === 'DIRETORIA' ? <Landmark className="w-4 h-4" /> : <Gavel className="w-4 h-4" />}
-            <span>Portal do Profissional • {mode === 'DIRETORIA' ? 'Diretoria Executiva' : 'Conselheiro / Plenário'}</span>
+      <div className="bg-white border border-slate-200/90 rounded-2xl p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4 shadow-xs">
+        <div className="flex items-start gap-3">
+          <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center shrink-0 mt-0.5">
+            {mode === 'DIRETORIA' ? <Landmark className="w-5 h-5" /> : <Gavel className="w-5 h-5" />}
           </div>
-          <h1 className="text-xl font-extrabold text-slate-900 mt-0.5">
-            {mode === 'DIRETORIA'
-              ? 'Diretoria — Despachos, Designação de Relator e Ad Referendum (PAF)'
-              : 'Conselheiro — Relatoria de PAF e Folha de Voto (Modelo D)'}
-          </h1>
-          <p className="text-xs text-slate-600 mt-1">
-            {meuMandato
-              ? `Mandato vigente: ${meuMandato.naturezaMandato === 'BIENIO' ? 'Biênio' : 'Quadriênio'} (${ymdToBr(meuMandato.dataInicio)} a ${ymdToBr(meuMandato.dataFim)})${meuMandato.cargoDiretoria ? ` • Cargo: ${meuMandato.cargoDiretoria}` : ''}`
-              : isInternalAdmin
-              ? 'Visualização administrativa/auditoria de filas da Diretoria e Plenário.'
-              : 'Acesso vinculado ao seu mandato vigente no Conselho.'}
-          </p>
+          <div>
+            <div className="text-[11px] font-semibold text-indigo-700">
+              Portal do Profissional · {mode === 'DIRETORIA' ? 'Diretoria Executiva' : 'Conselheiro / Plenário'}
+            </div>
+            <h1 className="text-lg font-bold text-slate-900 mt-0.5">
+              {mode === 'DIRETORIA'
+                ? 'Diretoria — Despachos, Designação de Relator e Ad Referendum (PAF)'
+                : 'Conselheiro — Relatoria de PAF e Folha de Voto (Modelo D)'}
+            </h1>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {meuMandato
+                ? `Mandato vigente: ${meuMandato.naturezaMandato === 'BIENIO' ? 'Biênio' : 'Quadriênio'} (${ymdToBr(meuMandato.dataInicio)} a ${ymdToBr(meuMandato.dataFim)})${meuMandato.cargoDiretoria ? ` · Cargo: ${meuMandato.cargoDiretoria}` : ''}`
+                : isInternalAdmin
+                ? 'Visualização administrativa/auditoria de filas da Diretoria e Plenário.'
+                : 'Acesso vinculado ao seu mandato vigente no Conselho.'}
+            </p>
+          </div>
         </div>
 
         <div className="flex items-center gap-3 shrink-0">
-          <div className="px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-lg text-right">
-            <div className="text-[11px] font-semibold text-slate-500">Processos na Fila</div>
-            <div className="text-lg font-extrabold text-slate-900 tabular-nums">{queueList.length}</div>
+          <div className="px-4 py-2 bg-slate-50/80 border border-slate-200/90 rounded-xl text-right">
+            <div className="text-[11px] font-medium text-slate-500">Processos na Fila</div>
+            <div className="text-lg font-bold text-slate-900 tabular-nums">{queueList.length}</div>
           </div>
         </div>
       </div>
 
       {/* Abas */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+      <div className="bg-white border border-slate-200/90 rounded-2xl overflow-hidden shadow-xs">
         <div className="border-b border-slate-200 px-4 pt-2.5 flex flex-wrap gap-2">
           {mode === 'DIRETORIA' ? (
             <>
@@ -1273,11 +1281,11 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
+              <tr className="bg-slate-50/80 border-b border-slate-200 text-[11px] font-semibold text-slate-500">
                 <th className="px-4 py-3">PAF / Auto</th>
                 <th className="px-4 py-3">Estabelecimento Autuado</th>
-                <th className="px-4 py-3">Passo / Situação da Etapa</th>
-                <th className="px-4 py-3">Defesa / Relator</th>
+                <th className="px-4 py-3">Setor Atual & Andamento</th>
+                <th className="px-4 py-3">Relator / Funci / Diretor</th>
                 <th className="px-4 py-3 text-right">Ações</th>
               </tr>
             </thead>
@@ -1292,6 +1300,9 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
                 queueList.map(p => {
                   const faseMeta = FASES_PAF_META[p.faseAtual];
                   const passo = resolvePassoAtualPAF(p);
+                  const setorAtual = resolveSetorAtualPAF(p);
+                  const respAtual = resolveResponsavelAtualPAF(p, diretoriaDocs);
+                  const macroEtapa = getMacroEtapaPAF(p);
 
                   const diretoriaEtapaId: 'ETAPA_AD_REFERENDUM' | 'ETAPA_DIRETORIA_RELATOR' =
                     p.faseAtual === 'AGUARDANDO_AD_REFERENDUM' || getEtapaCompletionInfo(p, 'ETAPA_AD_REFERENDUM').concluida
@@ -1304,32 +1315,57 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
                   const lock = getEtapaLockState(p, myEtapaId, userAccess, authUser);
 
                   return (
-                    <tr key={p.id} className="hover:bg-slate-50">
+                    <tr key={p.id} className="hover:bg-slate-50/70 transition-colors">
                       <td className="px-4 py-3 whitespace-nowrap">
-                        <div className="font-mono font-extrabold text-slate-900">{p.numeroProcessoFisc}</div>
-                        <div className="text-[11px] text-slate-500 font-mono">AI {p.numeroAutoInfracao}</div>
+                        <div className="font-mono font-bold text-slate-900 tabular-nums">{p.numeroProcessoFisc}</div>
+                        <div className="text-[11px] text-slate-500 font-mono tabular-nums">AI {p.numeroAutoInfracao}</div>
                       </td>
                       <td className="px-4 py-3">
-                        <div className="font-bold text-slate-900">{p.empresaRazaoSocial}</div>
-                        <div className="text-[11px] text-slate-500">
-                          {p.empresaCnpj} • {p.empresaCidade}/{p.empresaUf}
+                        <div className="font-semibold text-slate-900">{p.empresaRazaoSocial}</div>
+                        <div className="text-[11px] text-slate-500 tabular-nums">
+                          {p.empresaCnpj} · {p.empresaCidade}/{p.empresaUf}
                         </div>
                       </td>
-                      <td className="px-4 py-3">
-                        <div className="font-semibold text-slate-800">
-                          Passo {passo}/15 — {faseMeta?.shortLabel || p.faseAtual}
+                      <td className="px-4 py-3 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold ${setorAtual.chipClass}`}>
+                            <span className={`w-1.5 h-1.5 rounded-full ${setorAtual.dotClass}`} />
+                            {setorAtual.setor}
+                          </span>
+                          <span className="text-[11px] text-slate-500 tabular-nums">
+                            Etapa {macroEtapa.etapaNumero}/5 · Passo {passo}/15
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <div className="flex items-center gap-0.5 w-24">
+                            {PAF_MACRO_ETAPAS.map(et => (
+                              <span
+                                key={et.numero}
+                                className={`h-1 flex-1 rounded-full ${
+                                  macroEtapa.etapaNumero === 5
+                                    ? 'bg-emerald-500'
+                                    : et.numero < macroEtapa.etapaNumero
+                                    ? 'bg-emerald-500'
+                                    : et.numero === macroEtapa.etapaNumero
+                                    ? 'bg-indigo-500'
+                                    : 'bg-slate-200'
+                                }`}
+                              />
+                            ))}
+                          </div>
+                          <span className="text-[11px] font-medium text-slate-600">{faseMeta?.shortLabel || p.faseAtual}</span>
                         </div>
                         {p.faseAtual === 'EM_DILIGENCIA_SETORIAL' ? (
                           (() => {
                             const dil = getActiveDiligenciaPaf(p);
                             return (
-                              <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 border border-amber-300 text-amber-900 text-[10px] font-bold">
+                              <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-semibold">
                                 Aguardando resposta: {dil ? getDiligenciaSetorLabel(dil.setorDestino) : 'Setor'}
                               </div>
                             );
                           })()
                         ) : lock.concluida && !lock.isReturnedForEdit ? (
-                          <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-900 text-[10px] font-bold">
+                          <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-semibold">
                             <CheckCircle2 className="w-3 h-3 shrink-0" />
                             <span>
                               Concluída → {lock.completionInfo.encaminhadoParaSetor || faseMeta?.setorResponsavel}
@@ -1341,9 +1377,9 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
                         )}
                       </td>
                       <td className="px-4 py-3">
-                        <div className="font-semibold text-slate-700">{p.classificacaoDefesa}</div>
+                        <div className="font-semibold text-slate-800">{respAtual.nome}</div>
                         <div className="text-[11px] text-slate-500">
-                          {p.conselheiroRelatorNome ? `Relator: ${p.conselheiroRelatorNome}` : 'Sem relator designado'}
+                          {respAtual.papel} · {p.classificacaoDefesa}
                         </div>
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
@@ -1441,14 +1477,28 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
       </div>
 
       {/* Painel de Ação da DIRETORIA (Modelo A / Modelo C / Art. 32 XXX) */}
-      {mode === 'DIRETORIA' && pafDiretoriaAtivo && (
-        <div className="bg-white border-2 border-indigo-200 rounded-xl p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
-            <div>
-              <div className="text-xs font-extrabold uppercase text-indigo-700">
-                Atuação da Diretoria — PAF {pafDiretoriaAtivo.numeroProcessoFisc}
+      {mode === 'DIRETORIA' && pafDiretoriaAtivo && (() => {
+        const setorDir = resolveSetorAtualPAF(pafDiretoriaAtivo);
+        const respDir = resolveResponsavelAtualPAF(pafDiretoriaAtivo, diretoriaDocs);
+        const macroDir = getMacroEtapaPAF(pafDiretoriaAtivo);
+        return (
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-4 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-slate-200">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-semibold text-indigo-700">
+                  Atuação da Diretoria · PAF <span className="font-mono tabular-nums">{pafDiretoriaAtivo.numeroProcessoFisc}</span>
+                </span>
+                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-semibold ${setorDir.chipClass}`}>
+                  <span className={`w-1.5 h-1.5 rounded-full ${setorDir.dotClass}`} />
+                  {setorDir.setor}
+                </span>
+                <span className="text-[11px] text-slate-500 tabular-nums">Etapa {macroDir.etapaNumero}/5</span>
               </div>
               <div className="text-sm font-bold text-slate-900">{pafDiretoriaAtivo.empresaRazaoSocial}</div>
+              <div className="text-[11px] text-slate-500">
+                {respDir.papel}: <strong className="text-slate-700">{respDir.nome}</strong>
+              </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -1530,23 +1580,37 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
               )
             )}
         </div>
-      )}
+        );
+      })()}
 
       {/* Painel do CONSELHEIRO — Folha de Voto Modelo D & Diligência Modelo B Sec. 4 */}
       {mode === 'CONSELHEIRO' && pafVotoAtivo && (() => {
         const votoLock = getEtapaLockState(pafVotoAtivo, 'ETAPA_VOTO_RELATOR', userAccess, authUser);
         const devOptions = getEtapasAnterioresDevolviveis(pafVotoAtivo);
         const showCompletedReadOnly = votoLock.concluida && !votoLock.isReturnedForEdit && !isEditingVoto;
+        const setorVoto = resolveSetorAtualPAF(pafVotoAtivo);
+        const respVoto = resolveResponsavelAtualPAF(pafVotoAtivo, diretoriaDocs);
+        const macroVoto = getMacroEtapaPAF(pafVotoAtivo);
 
         return (
-          <div className="bg-white border-2 border-indigo-200 rounded-xl p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
-              <div>
-                <div className="text-xs font-extrabold uppercase text-indigo-700">
-                  Modelo D — Folha de Voto • PAF {pafVotoAtivo.numeroProcessoFisc}
+          <div className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-4 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-slate-200">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-semibold text-indigo-700">
+                    Modelo D — Folha de Voto · PAF <span className="font-mono tabular-nums">{pafVotoAtivo.numeroProcessoFisc}</span>
+                  </span>
+                  <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-semibold ${setorVoto.chipClass}`}>
+                    <span className={`w-1.5 h-1.5 rounded-full ${setorVoto.dotClass}`} />
+                    {setorVoto.setor}
+                  </span>
+                  <span className="text-[11px] text-slate-500 tabular-nums">Etapa {macroVoto.etapaNumero}/5</span>
                 </div>
                 <div className="text-sm font-bold text-slate-900">
-                  {pafVotoAtivo.empresaRazaoSocial} ({pafVotoAtivo.empresaCnpj})
+                  {pafVotoAtivo.empresaRazaoSocial} <span className="text-slate-500 font-normal tabular-nums">({pafVotoAtivo.empresaCnpj})</span>
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  {respVoto.papel}: <strong className="text-slate-700">{respVoto.nome}</strong>
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">

@@ -31,7 +31,9 @@ import {
   ShieldCheck,
   QrCode,
   MessageSquareMore,
-  FileStack
+  FileStack,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import {
   ProcessoAdministrativoFiscal,
@@ -48,6 +50,7 @@ import {
   MATRIZ_15_PASSOS_PAF,
   PAF_ETAPAS_META,
   PAF_ETAPAS_MAP,
+  PAF_MACRO_ETAPAS,
   PafViewerContext,
   analisarReincidencia5Anos,
   adicionarPecaPaginada,
@@ -63,12 +66,15 @@ import {
   getEtapaCompletionInfo,
   getEtapaLockState,
   getEtapasAnterioresDevolviveis,
+  getMacroEtapaPAF,
   getResumoEmpresaPAF,
   markEtapaConcluida,
   parseAnyDateToYmd,
   proximoDiaUtilYmd,
   registrarMovimentacaoPAF,
   resolvePassoAtualPAF,
+  resolveResponsavelAtualPAF,
+  resolveSetorAtualPAF,
   resolveUserPafCompetencias,
   responderDiligenciaRelatorPAF,
   canUserReturnPreviousStage,
@@ -158,6 +164,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
   const [activeTab, setActiveTab] = useState<ModalTab>('tramitacao');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [showProcessoIntegralModal, setShowProcessoIntegralModal] = useState(false);
+  const [showMatrizDetalhada, setShowMatrizDetalhada] = useState(false);
 
   useEffect(() => {
     return storageService.subscribe(() => setTick(t => t + 1));
@@ -433,6 +440,9 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
   if (!paf) return null;
 
   const meta = FASES_PAF_META[paf.faseAtual];
+  const setorAtualInfo = resolveSetorAtualPAF(paf);
+  const respAtualInfo = resolveResponsavelAtualPAF(paf, diretoriaDocs);
+  const macroEtapaInfo = getMacroEtapaPAF(paf);
 
   const lockDefesa = getEtapaLockState(paf, 'ETAPA_DEFESA', userAccess, currentUser);
   const lockInstrucao = getEtapaLockState(paf, 'ETAPA_INSTRUCAO', userAccess, currentUser);
@@ -2499,11 +2509,11 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
     const etapaMeta = PAF_ETAPAS_MAP[etapaId];
     if (lock.isReturnedForEdit && lock.canActNow) {
       return (
-        <div className="rounded-xl border-2 border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 flex items-start gap-2.5">
+        <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3.5 text-xs text-amber-950 flex items-start gap-2.5">
           <RotateCcw className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
           <div className="space-y-0.5">
-            <div className="font-extrabold uppercase tracking-wide text-[11px]">
-              Etapa Devolvida para Alteração — Edição Liberada
+            <div className="font-bold text-xs text-amber-950">
+              Etapa devolvida para alteração — Edição liberada
             </div>
             <p className="text-[11px] text-amber-900">
               Devolvida por <strong>{lock.completionInfo.devolvidoPor || 'Setor'}</strong> (
@@ -2522,11 +2532,11 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
 
     if (lock.lockedBySubsequentSector) {
       return (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-950 flex items-start gap-2.5">
-          <Lock className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
+        <div className="rounded-xl border border-rose-200 bg-rose-50/75 p-3.5 text-xs text-rose-950 flex items-start gap-2.5">
+          <Lock className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
           <div>
-            <div className="font-extrabold text-[11px] uppercase tracking-wide">
-              Etapa Bloqueada — Outro Setor Já Deu Andamento
+            <div className="font-bold text-xs text-rose-950">
+              Etapa bloqueada — Outro setor já deu andamento
             </div>
             <p className="text-[11px] text-rose-800 mt-0.5">
               O setor <strong>{lock.lockedByOtherSectorName}</strong> já tramitou etapas posteriores. Não é possível avançar ou alterar esta etapa, a menos que o setor atual devolva o PAF para alteração.
@@ -2538,11 +2548,11 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
 
     if (lock.concluida) {
       return (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-950 flex items-start gap-2.5">
-          <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50/75 p-3.5 text-xs text-emerald-950 flex items-start gap-2.5">
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
           <div>
-            <div className="font-extrabold text-[11px] uppercase tracking-wide">
-              Etapa Concluída e Encaminhada
+            <div className="font-bold text-xs text-emerald-950">
+              Etapa concluída e encaminhada
             </div>
             <p className="text-[11px] text-emerald-900 mt-0.5">
               Concluída por <strong>{lock.completionInfo.concluidaPor || 'Responsável'}</strong> em{' '}
@@ -2555,14 +2565,14 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
     }
 
     return (
-      <div className="rounded-xl border border-slate-300 bg-slate-100 p-3 text-xs text-slate-800 flex items-start gap-2.5">
-        <Lock className="w-4 h-4 text-slate-600 shrink-0 mt-0.5" />
+      <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-800 flex items-start gap-2.5">
+        <Lock className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
         <div>
-          <div className="font-extrabold text-[11px] uppercase tracking-wide">
-            Modo Somente Leitura — Competência de Outro Setor
+          <div className="font-bold text-xs text-slate-800">
+            Modo somente leitura — Competência de outro setor
           </div>
           <p className="text-[11px] text-slate-600 mt-0.5">
-            Esta etapa é de competência exclusiva de <strong>{etapaMeta.setorResponsavelLabel}</strong>. Seu acesso atual ({userAccess.setorLabel}) permite apenas visualização.
+            Esta etapa é de responsabilidade de <strong>{etapaMeta.setorResponsavelLabel}</strong>. Seu acesso atual ({userAccess.setorLabel}) permite apenas visualização.
           </p>
         </div>
       </div>
@@ -2570,42 +2580,42 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-1.5 sm:p-4 bg-slate-950/75 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-1.5 sm:p-4 bg-slate-950/70 backdrop-blur-xs">
       <div className="bg-white rounded-2xl shadow-2xl max-w-6xl w-full max-h-[95vh] sm:max-h-[94vh] flex flex-col overflow-hidden border border-slate-200 animate-in fade-in zoom-in-95 duration-200">
-        {/* Header Executivo */}
-        <div className="shrink-0 bg-linear-to-r from-slate-900 via-indigo-950 to-slate-900 px-3.5 py-3 sm:px-5 sm:py-4 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
+        {/* Header Executivo Minimalista */}
+        <div className="shrink-0 bg-white border-b border-slate-200 px-4 py-3.5 sm:px-5 sm:py-4 text-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1 min-w-0">
-            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-              <span className="px-2 py-0.5 rounded-md bg-indigo-500/30 border border-indigo-400/40 font-mono text-[11px] sm:text-xs font-extrabold text-indigo-100">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-[11px] text-slate-500">
+              <span className="px-2.5 py-0.5 rounded-lg bg-indigo-50 border border-indigo-200/80 font-mono text-xs font-bold text-indigo-700 tabular-nums">
                 PAF {paf.numeroProcessoFisc}
               </span>
-              <span className="px-2 py-0.5 rounded-md bg-rose-500/25 border border-rose-400/30 text-[10px] sm:text-[11px] font-bold text-rose-100">
-                AI: {paf.numeroAutoInfracao}
+              <span className="font-medium text-slate-700 tabular-nums">
+                AI {paf.numeroAutoInfracao}
               </span>
-              <span className="px-2 py-0.5 rounded-md bg-white/10 text-[10px] sm:text-[11px] font-medium text-slate-200">
-                TI: {paf.numeroTermo}
-              </span>
-              <span className={`px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-bold ${paf.isInterior ? 'bg-amber-500/30 text-amber-100' : 'bg-emerald-500/30 text-emerald-100'}`}>
-                {paf.isInterior ? 'INTERIOR (30d)' : 'CAPITAL (15d)'}
+              <span>·</span>
+              <span className="tabular-nums">TI {paf.numeroTermo}</span>
+              <span>·</span>
+              <span className={`font-semibold ${paf.isInterior ? 'text-amber-700' : 'text-emerald-700'}`}>
+                {paf.isInterior ? 'Interior (30d)' : 'Capital (15d)'}
               </span>
               {prazoInfo && (
-                <span className={`px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-bold inline-flex items-center gap-1 ${
+                <span className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 tabular-nums ${
                   prazoInfo.dias < 0
-                    ? 'bg-red-600 text-white'
+                    ? 'bg-rose-50 border-rose-200 text-rose-800'
                     : prazoInfo.dias <= 3
-                    ? 'bg-amber-500 text-slate-950'
-                    : 'bg-sky-500/30 text-sky-100'
+                    ? 'bg-amber-50 border-amber-200 text-amber-900'
+                    : 'bg-sky-50 border-sky-200 text-sky-800'
                 }`}>
                   <Clock className="w-3 h-3 shrink-0" />
                   <span>{prazoInfo.label} ({prazoInfo.dias < 0 ? `${Math.abs(prazoInfo.dias)}d vencido` : `${prazoInfo.dias}d restantes`})</span>
                 </span>
               )}
             </div>
-            <h2 className="text-sm sm:text-lg font-extrabold tracking-tight break-words leading-snug">
+            <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight break-words leading-snug">
               {paf.empresaRazaoSocial}
             </h2>
-            <p className="text-[11px] sm:text-xs text-slate-300 break-words">
-              CNPJ: {paf.empresaCnpj} • Insc. {council.sigla}: {paf.empresaInscricao} • {paf.empresaCidade}/{paf.empresaUf} • {paf.naturezaInfracao}
+            <p className="text-[11px] sm:text-xs text-slate-500 break-words tabular-nums">
+              CNPJ {paf.empresaCnpj} · Insc. {council.sigla}: {paf.empresaInscricao} · {paf.empresaCidade}/{paf.empresaUf} · {paf.naturezaInfracao}
             </p>
           </div>
 
@@ -2618,10 +2628,10 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                   ? 'Abrir Processo Integral (Ficha PJ, Teor do AI, Defesa com Anexos e Decisões)'
                   : 'Acesso ao Processo Integral requer liberação prévia pelo Administrador'
               }
-              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg text-[11px] sm:text-xs font-bold shadow-xs transition-colors whitespace-nowrap cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 canViewProcessoIntegral
-                  ? 'bg-sky-600 hover:bg-sky-500 text-white'
-                  : 'bg-white/10 hover:bg-white/20 text-slate-300 border border-white/15'
+                  ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-2xs'
+                  : 'bg-slate-50 hover:bg-slate-100 text-slate-500 border border-slate-200'
               }`}
             >
               {canViewProcessoIntegral ? (
@@ -2634,16 +2644,16 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
             <button
               type="button"
               onClick={() => printDossieCompletoPaf(paf, council)}
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-[11px] sm:text-xs font-bold shadow-xs transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
             >
-              <Printer className="w-3.5 h-3.5 shrink-0" />
+              <Printer className="w-3.5 h-3.5 text-slate-500 shrink-0" />
               <span>Imprimir Dossiê ({paf.pecasProcessuais?.length || 0} fls)</span>
             </button>
             {userAccess.canDeletePaf && (
               <button
                 type="button"
                 onClick={() => setConfirmDelete(true)}
-                className="p-1.5 sm:p-2 rounded-lg bg-white/10 hover:bg-rose-600 text-slate-200 hover:text-white transition-colors cursor-pointer"
+                className="p-2 rounded-xl bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-200 text-slate-500 hover:text-rose-600 transition-colors cursor-pointer"
                 title="Excluir PAF e Auto de Infração vinculado"
               >
                 <Trash2 className="w-4 h-4" />
@@ -2652,45 +2662,65 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 sm:p-2 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+              className="p-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
               title="Fechar"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
         {/* Container Responsivo: Em telas pequenas permite rolagem contínua sem comprimir Etapa Atual/Abas; em sm+ mantém Status Bar e Abas fixas */}
         <div className="flex-1 min-h-0 overflow-y-auto sm:overflow-hidden flex flex-col">
-          {/* Status Bar + Reincidência Banner */}
-          <div className="shrink-0 bg-slate-50 border-b border-slate-200 px-3.5 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
-              <span className="text-slate-600 font-bold">Etapa Atual:</span>
-              <span className={`px-2.5 py-0.5 rounded-md border font-bold text-[11px] sm:text-xs ${meta.badgeClass}`}>
-                {meta.label}
-              </span>
-              <span className="hidden sm:inline text-slate-400">•</span>
-              <span className="text-slate-600">
-                Setor Responsável: <strong className="text-slate-900">{meta.setorResponsavel}</strong>
-              </span>
-              <span className="hidden sm:inline text-slate-400">•</span>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-900 font-bold text-[11px]">
+          {/* Barra de Resumo Simples: Setor Atual, Relator/Funci/Diretor, Etapa e Reincidência */}
+          <div className="shrink-0 bg-slate-50/90 border-b border-slate-200 px-3.5 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3 min-w-0">
+              <div className="inline-flex items-center gap-1.5">
+                <span className="text-[11px] font-semibold text-slate-500">Setor Atual:</span>
+                <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border text-[11px] font-semibold ${setorAtualInfo.chipClass}`}>
+                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${setorAtualInfo.dotClass}`} />
+                  {setorAtualInfo.setor}
+                </span>
+              </div>
+
+              <span className="hidden sm:inline text-slate-300">|</span>
+
+              <div className="inline-flex items-center gap-1.5">
+                <span className="text-[11px] font-semibold text-slate-500">Com quem está:</span>
+                <span className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${respAtualInfo.badgeClass}`}>
+                  {respAtualInfo.papel}
+                </span>
+                <strong className="text-slate-900 font-semibold">{respAtualInfo.nome}</strong>
+              </div>
+
+              <span className="hidden sm:inline text-slate-300">|</span>
+
+              <div className="inline-flex items-center gap-1.5">
+                <span className="text-[11px] font-semibold text-slate-500">Fase:</span>
+                <span className={`font-semibold ${macroEtapaInfo.textColorClass}`}>
+                  {macroEtapaInfo.etapaNumero}/5 · {meta.shortLabel}
+                </span>
+              </div>
+
+              <span className="hidden md:inline text-slate-300">|</span>
+
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50/80 border border-indigo-200 text-indigo-800 font-semibold text-[11px]">
                 <ShieldCheck className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                <span>Sua Competência: {userAccess.setorLabel}</span>
+                <span>Seu Acesso: {userAccess.setorLabel}</span>
               </span>
             </div>
 
             {reincidencia && (
-              <div className={`px-2.5 py-1 rounded-md border font-bold text-[11px] sm:text-xs flex items-center gap-1.5 ${
+              <div className={`px-2.5 py-1 rounded-md border font-semibold text-[11px] flex items-center gap-1.5 ${
                 reincidencia.reincidenciaVerificada
-                  ? 'bg-rose-50 border-rose-300 text-rose-800'
-                  : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                  ? 'bg-rose-50 border-rose-200 text-rose-800'
+                  : 'bg-emerald-50 border-emerald-200 text-emerald-800'
               }`}>
                 <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-                <span>
+                <span className="tabular-nums">
                   {reincidencia.reincidenciaVerificada
-                    ? `Reincidente (${reincidencia.quantidadeMultas5Anos} multa(s) em 5 anos • ${reincidencia.grauMulta}ª Multa • Base R$ ${reincidencia.valorMultaSugerido.toLocaleString('pt-BR', { minimumFractionDigits: 2 })})`
-                    : `Primário em 5 anos (1ª Multa • Base R$ ${reincidencia.valorMultaSugerido.toLocaleString('pt-BR', { minimumFractionDigits: 2 })})`}
+                    ? `Reincidente (${reincidencia.quantidadeMultas5Anos} multa(s) em 5 anos • ${reincidencia.grauMulta}ª Multa • R$ ${reincidencia.valorMultaSugerido.toLocaleString('pt-BR', { minimumFractionDigits: 2 })})`
+                    : `Primário em 5 anos (1ª Multa • R$ ${reincidencia.valorMultaSugerido.toLocaleString('pt-BR', { minimumFractionDigits: 2 })})`}
                 </span>
               </div>
             )}
@@ -2753,21 +2783,21 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
             {activeTab === 'tramitacao' && (
               <div className="space-y-4 sm:space-y-5">
                 {paf.novoAutoPendenteAcao && (
-                  <div className="bg-blue-50 border-2 border-blue-300 rounded-xl p-4 space-y-2.5 shadow-xs">
+                  <div className="bg-sky-50/70 border border-sky-200 rounded-xl p-4 space-y-2.5">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="flex items-start gap-2.5">
-                        <span className="w-3 h-3 rounded-full bg-blue-600 border border-blue-800 animate-pulse shrink-0 mt-1" />
+                        <span className="w-2.5 h-2.5 rounded-full bg-sky-600 shrink-0 mt-1.5" />
                         <div>
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="inline-flex items-center gap-1 text-xs font-extrabold text-blue-950 uppercase tracking-wide">
-                              <Bell className="w-3.5 h-3.5 text-blue-700" />
+                            <span className="inline-flex items-center gap-1 text-xs font-bold text-sky-950">
+                              <Bell className="w-3.5 h-3.5 text-sky-600" />
                               Novo PAF Gerado por Auto de Infração (Fiscalização Eletrônica)
                             </span>
-                            <span className="px-2 py-0.5 rounded bg-blue-100 border border-blue-300 text-blue-900 font-mono text-[10px] font-bold">
-                              AI {paf.numeroAutoInfracao} • Termo {paf.numeroTermo}
+                            <span className="px-2 py-0.5 rounded bg-white border border-sky-200 text-sky-900 font-mono text-[10px] font-semibold">
+                              AI {paf.numeroAutoInfracao} · Termo {paf.numeroTermo}
                             </span>
                           </div>
-                          <p className="text-[11px] text-blue-900 mt-1">
+                          <p className="text-[11px] text-sky-900 mt-1">
                             Lavrado por <strong>{paf.fiscalNome}</strong> em <strong>{paf.dataInfracao}</strong>
                             {paf.novoAutoCriadoEm ? ` (Instaurado em ${paf.novoAutoCriadoEm})` : ''}.
                             Prazo de defesa de {council.pafPrazoDefesaDias ?? 5} dias contínuos até{' '}
@@ -2775,17 +2805,17 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                           </p>
                           {(paf.alertaRegraTexto || paf.setorAtribuidoRegra || (paf.regrasAplicadas && paf.regrasAplicadas.length > 0)) && (
                             <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px]">
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-blue-200 text-blue-800 font-bold">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-sky-200 text-sky-800 font-semibold">
                                 <GitBranch className="w-3 h-3" />
-                                Motor de Regras: {paf.regrasAplicadas?.join(', ') || 'Regra Ativa'}
+                                Regra: {paf.regrasAplicadas?.join(', ') || 'Regra Ativa'}
                               </span>
                               {paf.setorAtribuidoRegra && (
-                                <span className="px-2 py-0.5 rounded bg-indigo-100 border border-indigo-200 text-indigo-900 font-bold">
+                                <span className="px-2 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-900 font-semibold">
                                   Setor: {paf.setorAtribuidoRegra}
                                 </span>
                               )}
                               {paf.alertaRegraTexto && (
-                                <span className="px-2 py-0.5 rounded bg-white border border-blue-200 text-blue-900 font-semibold">
+                                <span className="px-2 py-0.5 rounded bg-white border border-sky-200 text-sky-900 font-medium">
                                   {paf.alertaRegraTexto}
                                 </span>
                               )}
@@ -2797,14 +2827,14 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                         <button
                           type="button"
                           onClick={handleConfirmarCienciaNovoAuto}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-extrabold shadow-xs shrink-0 cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-xs font-semibold shrink-0 cursor-pointer"
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
-                          Confirmar Ciência / Concluir Alerta Azul
+                          Confirmar Conferência
                         </button>
                       ) : (
-                        <span className="px-2.5 py-1 rounded-lg bg-blue-100 border border-blue-300 text-blue-900 text-[11px] font-bold shrink-0">
-                          Aguardando ciência (Fiscalização/Secretaria)
+                        <span className="px-2.5 py-1 rounded-lg bg-white border border-sky-200 text-sky-900 text-[11px] font-semibold shrink-0">
+                          Aguardando conferência (Fiscalização/Secretaria)
                         </span>
                       )}
                     </div>
@@ -2812,27 +2842,27 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                 )}
 
                 {paf.defesaPendenteAcao && (
-                  <div className="bg-amber-50 border-2 border-amber-300 rounded-xl p-4 space-y-3 shadow-xs">
+                  <div className="bg-amber-50/80 border border-amber-200 rounded-xl p-4 space-y-3">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="flex items-start gap-2.5">
-                        <span className="w-3 h-3 rounded-full bg-amber-400 border border-amber-600 animate-pulse shrink-0 mt-1" />
+                        <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0 mt-1.5" />
                         <div>
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-xs font-extrabold text-amber-950 uppercase tracking-wide">
-                              Defesa Administrativa Recebida via Portal — Aguardando Ação
+                            <span className="text-xs font-bold text-amber-950">
+                              Defesa Administrativa Recebida — Aguardando Análise
                             </span>
                             {paf.defesaProtocoloNumero && (
-                              <span className="px-2 py-0.5 rounded bg-amber-200 text-amber-950 font-mono text-[10px] font-bold">
+                              <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-950 font-mono text-[10px] font-semibold">
                                 Prot. {paf.defesaProtocoloNumero}
                               </span>
                             )}
-                            <span className="px-2 py-0.5 rounded bg-white border border-amber-300 text-amber-900 text-[10px] font-bold">
+                            <span className="px-2 py-0.5 rounded bg-white border border-amber-200 text-amber-900 text-[10px] font-semibold">
                               {paf.classificacaoDefesa}
                             </span>
                           </div>
                           <p className="text-[11px] text-amber-900 mt-1">
                             Recebida em <strong>{paf.defesaRecebidaEm || ymdToBr(paf.defesaDataProtocolo)}</strong> por{' '}
-                            <strong>{paf.defesaRepresentanteLegal || paf.empresaRazaoSocial}</strong>. ANEXO I já juntado aos autos digitais paginados.
+                            <strong>{paf.defesaRepresentanteLegal || paf.empresaRazaoSocial}</strong>. ANEXO I já juntado aos autos.
                           </p>
                         </div>
                       </div>
@@ -2840,20 +2870,20 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                         <button
                           type="button"
                           onClick={handleConfirmarCienciaDefesaOnline}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-lg text-xs font-extrabold shadow-xs shrink-0 cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-lg text-xs font-semibold shrink-0 cursor-pointer"
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
-                          Confirmar Ciência / Concluir Alerta
+                          Confirmar Recebimento
                         </button>
                       ) : (
-                        <span className="px-2.5 py-1 rounded-lg bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-bold shrink-0">
-                          Aguardando ciência (Fiscalização/Secretaria)
+                        <span className="px-2.5 py-1 rounded-lg bg-white border border-amber-200 text-amber-900 text-[11px] font-semibold shrink-0">
+                          Aguardando análise (Fiscalização/Secretaria)
                         </span>
                       )}
                     </div>
                     {paf.defesaMotivosFatoDireito && (
-                      <div className="bg-white/90 border border-amber-200 rounded-lg p-3 text-[11px] text-slate-800 space-y-1">
-                        <div className="font-bold text-amber-950">Resumo das Razões Apresentadas:</div>
+                      <div className="bg-white/95 border border-amber-200/80 rounded-lg p-3 text-[11px] text-slate-800 space-y-1">
+                        <div className="font-semibold text-amber-950">Resumo das Razões Apresentadas:</div>
                         <p className="whitespace-pre-wrap leading-relaxed">{paf.defesaMotivosFatoDireito}</p>
                         {paf.defesaPedidoDiligencias && (
                           <p className="text-slate-600 pt-1">
@@ -2870,17 +2900,22 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                   </div>
                 )}
 
-                {/* Matriz Mestre 15 Passos do PAF 2019 (Resolução CFF 566/2012) + Modelos Oficiais A–G */}
-                <div className="bg-white rounded-xl border border-slate-200 p-3.5 sm:p-4 space-y-3">
+                {/* Andamento Simplificado em 5 Etapas + Detalhe Opcional (15 Passos POP 002) & Modelos */}
+                <div className="bg-white rounded-2xl border border-slate-200/90 p-4 space-y-3.5 shadow-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-700">
-                        Matriz Mestre de Tramitação — 15 Passos (PAF 2019 / Res. CFF nº 566/2012)
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-xs sm:text-sm font-bold text-slate-900">
+                          Andamento do Processo
+                        </h3>
+                        <span className="px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200/70 text-[11px] font-semibold text-indigo-700 tabular-nums">
+                          Etapa {macroEtapaInfo.etapaNumero}/5 · Passo {resolvePassoAtualPAF(paf)}/15
+                        </span>
                       </div>
-                      <div className="text-[11px] text-slate-500">
-                        Passo Atual: <strong className="text-indigo-700 tabular-nums">{resolvePassoAtualPAF(paf)}/15</strong> —{' '}
-                        {MATRIZ_15_PASSOS_PAF.find(s => s.passo === resolvePassoAtualPAF(paf))?.titulo}
-                      </div>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        {MATRIZ_15_PASSOS_PAF.find(s => s.passo === resolvePassoAtualPAF(paf))?.titulo} —{' '}
+                        <span className="text-slate-600 font-medium">{setorAtualInfo.acaoCurta}</span>
+                      </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
                       {canQuickForward && !['AGUARDANDO_AD_REFERENDUM', 'AGUARDANDO_RELATOR_DIRETORIA', 'AGUARDANDO_PLENARIA', 'ARQUIVADO_DEFERIDO', 'ARQUIVADO_PAGO'].includes(paf.faseAtual) && (
@@ -2888,7 +2923,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                           <button
                             type="button"
                             onClick={() => handleEncaminharRapido('DIRETORIA_RELATOR')}
-                            className="px-2.5 py-1 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-800 text-[10px] font-bold cursor-pointer"
+                            className="px-2.5 py-1.5 rounded-xl bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-800 text-[11px] font-semibold cursor-pointer transition-colors"
                             title="Enviar este PAF para a fila da Diretoria (Portal da Diretoria)"
                           >
                             Encaminhar Diretoria
@@ -2896,89 +2931,132 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                           <button
                             type="button"
                             onClick={() => handleEncaminharRapido('PLENARIO')}
-                            className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 text-[10px] font-bold cursor-pointer"
+                            className="px-2.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-800 text-[11px] font-semibold cursor-pointer transition-colors"
                             title="Colocar este PAF em pauta no Plenário (Conselheiros)"
                           >
                             Encaminhar Plenário
                           </button>
                         </>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => setShowMatrizDetalhada(v => !v)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-600 text-[11px] font-semibold cursor-pointer transition-colors"
+                      >
+                        {showMatrizDetalhada ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                        <span>{showMatrizDetalhada ? 'Ocultar 15 passos' : 'Ver 15 passos'}</span>
+                      </button>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-15 gap-1 text-[10px]">
-                    {MATRIZ_15_PASSOS_PAF.map(s => {
-                      const currentStep = resolvePassoAtualPAF(paf);
-                      const done = currentStep > s.passo;
-                      const active = currentStep === s.passo;
+                  {/* Trilha Intuitiva em 5 Etapas */}
+                  <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+                    {PAF_MACRO_ETAPAS.map(step => {
+                      const finished = paf.faseAtual === 'ARQUIVADO_DEFERIDO' || paf.faseAtual === 'ARQUIVADO_PAGO';
+                      const done = finished || macroEtapaInfo.etapaNumero > step.numero;
+                      const active = !finished && macroEtapaInfo.etapaNumero === step.numero;
                       return (
                         <div
-                          key={s.passo}
-                          title={`Passo ${s.passo}: ${s.titulo} (${s.setor}) — ${s.descricao}`}
-                          className={`px-1.5 py-1.5 rounded-lg border text-center font-bold transition-colors leading-tight ${
+                          key={step.numero}
+                          className={`rounded-xl border px-3 py-2.5 transition-colors ${
                             active
-                              ? 'bg-indigo-600 text-white border-indigo-700 shadow-xs'
+                              ? 'bg-indigo-50/75 border-indigo-300 text-indigo-950'
                               : done
-                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                              : 'bg-slate-50 text-slate-500 border-slate-200'
+                              ? 'bg-emerald-50/60 border-emerald-200 text-emerald-900'
+                              : 'bg-slate-50/70 border-slate-200/80 text-slate-400'
                           }`}
                         >
-                          <div className="tabular-nums">{s.passo}</div>
-                          <div className="text-[9px] truncate font-semibold">{s.modelo ? `Mod.${s.modelo}` : s.setor.split('/')[0].trim()}</div>
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="text-[11px] font-bold">
+                              {step.numero}. {step.titulo}
+                            </span>
+                            {done && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
+                            {active && <span className="w-2 h-2 rounded-full bg-indigo-600 shrink-0" />}
+                          </div>
+                          <div className="text-[11px] mt-0.5 leading-snug opacity-85">
+                            {step.descricao}
+                          </div>
                         </div>
                       );
                     })}
                   </div>
 
-                  {/* Barra de Impressão Rápida — Modelos Oficiais CRF/AM (A a G) */}
-                  <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
-                    <span className="text-[10px] font-extrabold uppercase text-slate-500 mr-1">Documentos Oficiais:</span>
+                  {/* Matriz Detalhada 15 Passos (Opcional / Expansível) */}
+                  {showMatrizDetalhada && (
+                    <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-15 gap-1 text-[10px] pt-1">
+                      {MATRIZ_15_PASSOS_PAF.map(s => {
+                        const currentStep = resolvePassoAtualPAF(paf);
+                        const done = currentStep > s.passo;
+                        const active = currentStep === s.passo;
+                        return (
+                          <div
+                            key={s.passo}
+                            title={`Passo ${s.passo}: ${s.titulo} (${s.setor}) — ${s.descricao}`}
+                            className={`px-1.5 py-1.5 rounded-lg border text-center font-semibold transition-colors leading-tight ${
+                              active
+                                ? 'bg-indigo-600 text-white border-indigo-700'
+                                : done
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                : 'bg-slate-50 text-slate-500 border-slate-200'
+                            }`}
+                          >
+                            <div className="tabular-nums">{s.passo}</div>
+                            <div className="text-[9px] truncate">{s.modelo ? `Mod.${s.modelo}` : s.setor.split('/')[0].trim()}</div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Barra de Impressão Rápida — Modelos Oficiais (A a G) */}
+                  <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-semibold text-slate-500 mr-1">Documentos:</span>
                     <button
                       type="button"
                       onClick={() => printModeloAPaf(paf, council, diretoriaDocs)}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[10px] font-bold cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50/80 hover:bg-amber-100 border border-amber-200/80 text-amber-900 text-[11px] font-semibold cursor-pointer transition-colors"
                     >
                       <Printer className="w-3 h-3" /> Mod. A (Ad Ref.)
                     </button>
                     <button
                       type="button"
                       onClick={() => reincidencia && printModeloBPaf(paf, council, reincidencia)}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-900 text-[10px] font-bold cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50/80 hover:bg-indigo-100 border border-indigo-200/80 text-indigo-900 text-[11px] font-semibold cursor-pointer transition-colors"
                     >
                       <Printer className="w-3 h-3" /> Mod. B (Instrução)
                     </button>
                     <button
                       type="button"
                       onClick={() => printModeloCPaf(paf, council, diretoriaDocs)}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-[10px] font-bold cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-violet-50/80 hover:bg-violet-100 border border-violet-200/80 text-violet-900 text-[11px] font-semibold cursor-pointer transition-colors"
                     >
                       <Printer className="w-3 h-3" /> Mod. C (Despacho)
                     </button>
                     <button
                       type="button"
                       onClick={() => printModeloDPaf(paf, council)}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-900 text-[10px] font-bold cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50/80 hover:bg-sky-100 border border-sky-200/80 text-sky-900 text-[11px] font-semibold cursor-pointer transition-colors"
                     >
                       <Printer className="w-3 h-3" /> Mod. D (Voto)
                     </button>
                     <button
                       type="button"
                       onClick={() => printModeloEPaf(paf, council, diretoriaDocs)}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[10px] font-bold cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50/80 hover:bg-emerald-100 border border-emerald-200/80 text-emerald-900 text-[11px] font-semibold cursor-pointer transition-colors"
                     >
                       <Printer className="w-3 h-3" /> Mod. E (Ata Plen.)
                     </button>
                     <button
                       type="button"
                       onClick={() => printModeloFPaf(paf, council)}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-900 text-[10px] font-bold cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-cyan-50/80 hover:bg-cyan-100 border border-cyan-200/80 text-cyan-900 text-[11px] font-semibold cursor-pointer transition-colors"
                     >
                       <Printer className="w-3 h-3" /> Mod. F (Rec. CFF)
                     </button>
                     <button
                       type="button"
                       onClick={() => printModeloGPaf(paf, council, diretoriaDocs)}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-900 text-[10px] font-bold cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50/80 hover:bg-rose-100 border border-rose-200/80 text-rose-900 text-[11px] font-semibold cursor-pointer transition-colors"
                     >
                       <Printer className="w-3 h-3" /> Mod. G (Cob./DA)
                     </button>
@@ -3953,7 +4031,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
 
               {/* ETAPA 5-DILIGÊNCIA: LOOP FECHADO DE DILIGÊNCIA SETORIAL */}
               {paf.faseAtual === 'EM_DILIGENCIA_SETORIAL' && activeDiligencia && (
-                <div className="bg-white rounded-xl border-2 border-amber-300 p-5 space-y-4 shadow-xs">
+                <div className="bg-white rounded-2xl border border-amber-200 p-5 space-y-4 shadow-xs">
                   {renderStageAccessBanner('ETAPA_DILIGENCIA_SETORIAL', lockDiligencia)}
                   <div className="border-b border-amber-100 pb-3 flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -4510,7 +4588,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
 
               {/* ETAPA 6 / DÍVIDA ATIVA INTERATIVA (JURÍDICO — MODELO G & ALERTA CDA 120 DIAS) */}
               {paf.faseAtual === 'DIVIDA_ATIVA_JURIDICO' && (
-                <div className="bg-white rounded-xl border-2 border-red-300 p-5 space-y-4 shadow-xs">
+                <div className="bg-white rounded-2xl border border-rose-200 p-5 space-y-4 shadow-xs">
                   {renderStageAccessBanner('ETAPA_DIVIDA_ATIVA', lockDividaAtiva)}
                   <div className="border-b border-red-100 pb-3 flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -5237,13 +5315,13 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
           {/* ABA 2: AUTOS DIGITAIS PAGINADOS (FOLHA A FOLHA) */}
           {activeTab === 'autos' && (
             <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-3.5 rounded-xl border border-slate-200">
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-4 rounded-2xl border border-slate-200/90 shadow-xs">
                 <div className="text-xs text-slate-600">
-                  <strong>Autos Digitais 100% Paginados:</strong> Cada peça gerada recebe numeração sequencial de folha e hash de autenticidade digital.
+                  <strong className="text-slate-900">Autos Digitais 100% Paginados:</strong> Cada peça gerada recebe numeração sequencial de folha e hash de autenticidade digital.
                 </div>
                 <button
                   onClick={() => printDossieCompletoPaf(paf, council)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold cursor-pointer transition-colors"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   Imprimir Dossiê Integral
@@ -5253,30 +5331,30 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
               {[...(paf.pecasProcessuais || [])]
                 .sort((a, b) => a.folhaNumero - b.folhaNumero)
                 .map(peca => (
-                  <div key={peca.id} className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+                  <div key={peca.id} className="bg-white rounded-2xl border border-slate-200/90 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
                     <div className="flex items-start gap-3">
-                      <span className="px-2.5 py-1 rounded-lg bg-slate-900 text-white font-mono text-xs font-extrabold shrink-0">
+                      <span className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200/80 font-mono text-xs font-bold tabular-nums shrink-0">
                         FL. {String(peca.folhaNumero).padStart(2, '0')}
                       </span>
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           {peca.codigoAnexo && (
-                            <span className="px-2 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-800 font-bold text-[10px]">
+                            <span className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-700 font-semibold text-[10px]">
                               {peca.codigoAnexo}
                             </span>
                           )}
                           <h4 className="font-bold text-sm text-slate-900">{peca.titulo}</h4>
                         </div>
                         <p className="text-xs text-slate-600">{peca.conteudoResumo}</p>
-                        <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-3">
-                          <span>Setor: <strong>{peca.setorResponsavel}</strong></span>
-                          <span>Assinado por: <strong>{peca.assinadoPor}</strong> em {peca.dataHora}</span>
+                        <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-3 tabular-nums">
+                          <span>Setor: <strong className="text-slate-700">{peca.setorResponsavel}</strong></span>
+                          <span>Assinado por: <strong className="text-slate-700">{peca.assinadoPor}</strong> em {peca.dataHora}</span>
                           <span className="font-mono text-indigo-700">Hash: {peca.hashDigital}</span>
                         </div>
                         {peca.anexosArquivos && peca.anexosArquivos.length > 0 && (
                           <div className="flex flex-wrap gap-1.5 pt-1">
                             {peca.anexosArquivos.map((ax, i) => (
-                              <span key={i} className="px-2 py-0.5 bg-slate-100 rounded text-[11px] text-slate-700 border border-slate-200">
+                              <span key={i} className="px-2 py-0.5 bg-slate-50 rounded-md text-[11px] text-slate-700 border border-slate-200">
                                 📎 {ax.nome}
                               </span>
                             ))}
@@ -5287,7 +5365,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
 
                     <button
                       onClick={() => printPecaIndividualPaf(peca, paf, council)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-xs font-bold shrink-0 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-50 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 hover:border-indigo-200 rounded-xl text-xs font-semibold shrink-0 cursor-pointer transition-colors"
                     >
                       <Printer className="w-3.5 h-3.5" />
                       Imprimir Folha
@@ -5299,10 +5377,10 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
 
           {/* ABA 3: HISTÓRICO DE MOVIMENTAÇÕES */}
           {activeTab === 'historico' && (
-            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+            <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden shadow-xs">
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[680px] text-left text-xs">
-                  <thead className="bg-slate-100 text-slate-600 uppercase text-[11px]">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 text-[11px] font-semibold">
                     <tr>
                       <th className="px-3 sm:px-4 py-3">Seq</th>
                       <th className="px-3 sm:px-4 py-3">Data/Hora</th>
@@ -5314,17 +5392,17 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {[...(paf.movimentacoes || [])].map(m => (
-                      <tr key={m.id} className="hover:bg-slate-50">
-                        <td className="px-3 sm:px-4 py-3 font-mono font-bold text-slate-700">#{m.seq}</td>
-                        <td className="px-3 sm:px-4 py-3 whitespace-nowrap text-slate-600">{m.dataHora}</td>
+                      <tr key={m.id} className="hover:bg-slate-50/70">
+                        <td className="px-3 sm:px-4 py-3 font-mono font-bold text-slate-700 tabular-nums">#{m.seq}</td>
+                        <td className="px-3 sm:px-4 py-3 whitespace-nowrap text-slate-600 tabular-nums">{m.dataHora}</td>
                         <td className="px-3 sm:px-4 py-3 font-semibold text-slate-800">{m.setorOrigem} → {m.setorDestino}</td>
                         <td className="px-3 sm:px-4 py-3">
-                          <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-bold text-[10px]">
+                          <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200/70 font-semibold text-[10px]">
                             {m.situacao}
                           </span>
                         </td>
                         <td className="px-3 sm:px-4 py-3 text-slate-600">{m.descricao}</td>
-                        <td className="px-3 sm:px-4 py-3 font-semibold text-slate-700">{m.usuario}</td>
+                        <td className="px-3 sm:px-4 py-3 font-medium text-slate-700">{m.usuario}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -5336,9 +5414,9 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
           {/* ABA 4: CADASTRO, POSIÇÃO FINANCEIRA E REINCIDÊNCIA (5 ANOS) */}
           {activeTab === 'cadastro' && reincidencia && (
             <div className="space-y-4">
-              <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-2 text-xs">
+              <div className="bg-white rounded-2xl border border-slate-200/90 p-5 space-y-2.5 text-xs shadow-xs">
                 <h4 className="font-bold text-sm text-slate-900">Identificação do Estabelecimento & RT</h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-slate-700">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-slate-700">
                   <div><strong>Razão Social:</strong> {paf.empresaRazaoSocial}</div>
                   <div><strong>CNPJ / Inscrição:</strong> {paf.empresaCnpj} • {paf.empresaInscricao}</div>
                   <div><strong>Endereço:</strong> {paf.empresaEndereco || '---'}, {paf.empresaBairro || ''} — {paf.empresaCidade}/{paf.empresaUf}</div>
