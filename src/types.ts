@@ -1164,7 +1164,13 @@ export type FasePAF =
   | 'ARQUIVADO_DEFERIDO'
   | 'ARQUIVADO_PAGO';
 
-export type PafDiligenciaSetorDestino = 'FISCALIZACAO' | 'JURIDICO' | 'TESOURARIA' | 'CADASTRO' | 'SECRETARIA';
+export type PafDiligenciaSetorDestino =
+  | 'FISCALIZACAO'
+  | 'JURIDICO'
+  | 'TESOURARIA'
+  | 'CADASTRO'
+  | 'SECRETARIA'
+  | (string & {});
 
 export type PafDiligenciaStatus = 'EM_DILIGENCIA_SETORIAL' | 'RESPONDIDA_DEVOLVIDA';
 
@@ -1172,6 +1178,8 @@ export interface PafDiligenciaRelator {
   id: string;
   pafId?: string;
   setorDestino: PafDiligenciaSetorDestino;
+  setorDestinoId?: string;
+  setorDestinoNome?: string;
   questionamento: string;
   solicitadoPor: string;
   solicitadoPorId?: string;
@@ -1538,7 +1546,7 @@ export interface PafModeloBData {
   observacoesEncaminhamento?: string;
   // Seção 4: Diligência solicitada por Conselheiro
   diligenciaSolicitada?: boolean;
-  diligenciaDestinoSetor?: 'FISCALIZACAO' | 'SECRETARIA' | 'JURIDICO' | 'TESOURARIA' | 'CADASTRO';
+  diligenciaDestinoSetor?: PafDiligenciaSetorDestino;
   diligenciaMotivo?: string;
   diligenciaSolicitadaPor?: string;
   diligenciaData?: string;

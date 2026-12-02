@@ -188,6 +188,13 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
   const funcionarios = useMemo(() => storageService.getFuncionarios(), [tick]);
   const conselheirosAtivos = useMemo(() => storageService.getConselheirosAtivos(), [tick]);
   const diretoriaDocs = useMemo(() => storageService.getDiretoriaAtivaForDocs(), [tick]);
+  const setoresOrganizacionais = useMemo(
+    () =>
+      [...storageService.getCadastrosBasicos('SETOR_PROTOCOLO')]
+        .filter(s => s.ativo !== false)
+        .sort((a, b) => (a.ordem ?? 999) - (b.ordem ?? 999) || a.nome.localeCompare(b.nome, 'pt-BR')),
+    [tick]
+  );
 
   const mandatosUsuario = useMemo(() => {
     if (!currentUser) return [];
@@ -358,12 +365,26 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
   const [editingEtapaId, setEditingEtapaId] = useState<PafEtapaId | null>(null);
   const [editDraft, setEditDraft] = useState<Record<string, any>>({});
 
-  // Diligência Digital em Loop Fechado (Relator <-> Setores)
+  // Diligência Digital (Relator <-> Setores)
   const [showDiligenciaRelatorBox, setShowDiligenciaRelatorBox] = useState(false);
-  const [diligenciaSetorDest, setDiligenciaSetorDest] = useState<PafDiligenciaSetorDestino>('FISCALIZACAO');
+  const [diligenciaSetorDest, setDiligenciaSetorDest] = useState<PafDiligenciaSetorDestino>('');
   const [diligenciaQuestionamento, setDiligenciaQuestionamento] = useState('');
   const [dilRespostaTexto, setDilRespostaTexto] = useState('');
   const [dilRespostaAnexos, setDilRespostaAnexos] = useState<{ nome: string; tamanho: number; tipo: string; url?: string }[]>([]);
+
+  useEffect(() => {
+    if (setoresOrganizacionais.length === 0) {
+      if (!diligenciaSetorDest) setDiligenciaSetorDest('FISCALIZACAO');
+      return;
+    }
+    const exists = setoresOrganizacionais.some(s => s.nome === diligenciaSetorDest || s.id === diligenciaSetorDest);
+    if (!exists) {
+      const def =
+        setoresOrganizacionais.find(s => /fiscal|defis/i.test(s.nome) || (s.codigo || '').toUpperCase().includes('FISC')) ||
+        setoresOrganizacionais[0];
+      setDiligenciaSetorDest(def.nome);
+    }
+  }, [setoresOrganizacionais, diligenciaSetorDest]);
 
   // Etapa 6: Dívida Ativa / Modelo G Interativo (Jurídico — 120d CDA)
   const [cdaNumeroEdit, setCdaNumeroEdit] = useState('');
@@ -1507,9 +1528,15 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
       toastService.warning('Questionamento Obrigatório', 'Descreva o questionamento ou a solicitação de diligência ao setor destino.');
       return;
     }
+    const chosenSetorVal = diligenciaSetorDest || setoresOrganizacionais[0]?.nome || 'FISCALIZACAO';
+    const setorObj = setoresOrganizacionais.find(s => s.nome === chosenSetorVal || s.id === chosenSetorVal);
+    const setorLabelFinal = setorObj?.nome || getDiligenciaSetorLabel(chosenSetorVal);
+
     const clone = clonePaf();
     criarDiligenciaRelatorPAF(clone, {
-      setorDestino: diligenciaSetorDest,
+      setorDestino: setorLabelFinal,
+      setorDestinoId: setorObj?.id,
+      setorDestinoNome: setorLabelFinal,
       questionamento: diligenciaQuestionamento.trim(),
       solicitadoPor: clone.conselheiroRelatorNome || usuarioNome,
       solicitadoPorId: clone.conselheiroRelatorId || currentUser?.id
@@ -1519,7 +1546,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
     setDiligenciaQuestionamento('');
     toastService.success(
       'Diligência Digital Solicitada!',
-      `Autos encaminhados para ${getDiligenciaSetorLabel(diligenciaSetorDest)}. Retornará automaticamente ao Relator após a resposta.`
+      `Autos encaminhados para ${setorLabelFinal}. Retornará automaticamente ao Relator após a resposta.`
     );
   };
 
@@ -4046,7 +4073,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                             Diligência Digital Respondida & Devolvida ao Relator
                           </span>
                           <span className="px-2 py-0.5 rounded bg-emerald-200 text-emerald-950 text-[10px] font-bold">
-                            {getDiligenciaSetorLabel(lastAnsweredDiligencia.setorDestino)} • {lastAnsweredDiligencia.respondidoEm}
+                            {getDiligenciaSetorLabel(lastAnsweredDiligencia.setorDestinoNome || lastAnsweredDiligencia.setorDestino)} • {lastAnsweredDiligencia.respondidoEm}
                           </span>
                         </div>
                         <div className="text-xs text-slate-800 space-y-1 bg-white/90 rounded-lg border border-emerald-200 p-3">
@@ -4150,7 +4177,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                       {showDiligenciaRelatorBox && (
                         <div className="bg-amber-50/80 border border-amber-300 rounded-xl p-4 space-y-3">
                           <div className="text-xs font-extrabold text-amber-950">
-                            Solicitação de Diligência Digital em Loop Fechado (Retorna Automaticamente ao Mesmo Relator)
+                            Solicitação de Diligência Digital
                           </div>
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                             <div>
@@ -4160,11 +4187,21 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                                 onChange={e => setDiligenciaSetorDest(e.target.value as PafDiligenciaSetorDestino)}
                                 className="w-full px-3 py-2 text-xs rounded-lg border border-amber-300 bg-white font-semibold"
                               >
-                                <option value="FISCALIZACAO">Fiscalização (DEFIS)</option>
-                                <option value="JURIDICO">Setor Jurídico / Procuradoria</option>
-                                <option value="TESOURARIA">Tesouraria / Financeiro</option>
-                                <option value="CADASTRO">Cadastro / Registro</option>
-                                <option value="SECRETARIA">Secretaria / Registro</option>
+                                {setoresOrganizacionais.length > 0 ? (
+                                  setoresOrganizacionais.map(s => (
+                                    <option key={s.id} value={s.nome}>
+                                      {s.nome}
+                                    </option>
+                                  ))
+                                ) : (
+                                  <>
+                                    <option value="FISCALIZACAO">Fiscalização (DEFIS)</option>
+                                    <option value="JURIDICO">Setor Jurídico / Procuradoria</option>
+                                    <option value="TESOURARIA">Tesouraria / Financeiro</option>
+                                    <option value="CADASTRO">Cadastro / Registro</option>
+                                    <option value="SECRETARIA">Secretaria / Registro</option>
+                                  </>
+                                )}
                               </select>
                             </div>
                             <div className="sm:col-span-2">
@@ -4362,14 +4399,14 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                     <div>
                       <h3 className="font-bold text-sm text-amber-950 flex items-center gap-2">
                         <MessageSquareMore className="w-4 h-4 text-amber-600" />
-                        Diligência Digital Solicitada pelo Conselheiro Relator → {getDiligenciaSetorLabel(activeDiligencia.setorDestino)}
+                        Diligência Digital Solicitada pelo Conselheiro Relator → {getDiligenciaSetorLabel(activeDiligencia.setorDestinoNome || activeDiligencia.setorDestino)}
                       </h3>
                       <p className="text-xs text-slate-600 mt-0.5">
                         Solicitada por <strong>{activeDiligencia.solicitadoPor}</strong> em <strong>{activeDiligencia.solicitadoEm}</strong>. Após responder, os autos retornam automaticamente para o mesmo Relator ({paf.conselheiroRelatorNome || activeDiligencia.relatorNomeRetorno || 'Designado'}).
                       </p>
                     </div>
                     <span className="px-2.5 py-1 rounded-lg bg-amber-100 border border-amber-300 text-amber-900 font-bold text-[11px]">
-                      Setor Acionado: {activeDiligencia.setorDestino}
+                      Setor Acionado: {getDiligenciaSetorLabel(activeDiligencia.setorDestinoNome || activeDiligencia.setorDestino)}
                     </span>
                   </div>
 

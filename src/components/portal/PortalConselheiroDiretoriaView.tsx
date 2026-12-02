@@ -82,9 +82,9 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
   const [declaracaoNaoImpedimento, setDeclaracaoNaoImpedimento] = useState(false);
   const [modeloDAssinatura, setModeloDAssinatura] = useState<string | undefined>(undefined);
 
-  // Diligência Digital em Loop Fechado
+  // Solicitação de Diligência Digital
   const [showDiligenciaBox, setShowDiligenciaBox] = useState(false);
-  const [diligenciaSetor, setDiligenciaSetor] = useState<PafDiligenciaSetorDestino>('FISCALIZACAO');
+  const [diligenciaSetor, setDiligenciaSetor] = useState<PafDiligenciaSetorDestino>('');
   const [diligenciaMotivo, setDiligenciaMotivo] = useState('');
 
   // Form States — Diretoria (Modelo A / Modelo C / Art. 32 XXX)
@@ -114,6 +114,27 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
   const lancamentos = useMemo(() => storageService.getLancamentos(), [tick]);
   const conselheirosAtivos = useMemo(() => storageService.getConselheirosAtivos(), [tick]);
   const diretoriaDocs = useMemo(() => storageService.getDiretoriaAtivaForDocs(), [tick]);
+  const setoresOrganizacionais = useMemo(
+    () =>
+      [...storageService.getCadastrosBasicos('SETOR_PROTOCOLO')]
+        .filter(s => s.ativo !== false)
+        .sort((a, b) => (a.ordem ?? 999) - (b.ordem ?? 999) || a.nome.localeCompare(b.nome, 'pt-BR')),
+    [tick]
+  );
+
+  useEffect(() => {
+    if (setoresOrganizacionais.length === 0) {
+      if (!diligenciaSetor) setDiligenciaSetor('FISCALIZACAO');
+      return;
+    }
+    const exists = setoresOrganizacionais.some(s => s.nome === diligenciaSetor || s.id === diligenciaSetor);
+    if (!exists) {
+      const def =
+        setoresOrganizacionais.find(s => /fiscal|defis/i.test(s.nome) || (s.codigo || '').toUpperCase().includes('FISC')) ||
+        setoresOrganizacionais[0];
+      setDiligenciaSetor(def.nome);
+    }
+  }, [setoresOrganizacionais, diligenciaSetor]);
 
   const mandatosUsuario = useMemo(() => {
     if (!authUser) return [];
@@ -459,7 +480,9 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
     }
 
     const relatorNome = authUser?.nome || pafVotoAtivo.conselheiroRelatorNome || 'Conselheiro Relator';
-    const setorDestLabel = getDiligenciaSetorLabel(diligenciaSetor);
+    const chosenSetorVal = diligenciaSetor || setoresOrganizacionais[0]?.nome || 'FISCALIZACAO';
+    const setorObj = setoresOrganizacionais.find(s => s.nome === chosenSetorVal || s.id === chosenSetorVal);
+    const setorDestLabel = setorObj?.nome || getDiligenciaSetorLabel(chosenSetorVal);
 
     const updated: ProcessoAdministrativoFiscal = {
       ...pafVotoAtivo,
@@ -480,7 +503,9 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
     );
 
     criarDiligenciaRelatorPAF(updated, {
-      setorDestino: diligenciaSetor,
+      setorDestino: setorDestLabel,
+      setorDestinoId: setorObj?.id,
+      setorDestinoNome: setorDestLabel,
       questionamento: diligenciaMotivo.trim(),
       solicitadoPor: relatorNome,
       solicitadoPorId: updated.conselheiroRelatorId || meuMandato?.profissionalId || authUser?.id,
@@ -1461,7 +1486,7 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
                             const dil = getActiveDiligenciaPaf(p);
                             return (
                               <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-semibold">
-                                Aguardando resposta: {dil ? getDiligenciaSetorLabel(dil.setorDestino) : 'Setor'}
+                                Aguardando resposta: {dil ? getDiligenciaSetorLabel(dil.setorDestinoNome || dil.setorDestino) : 'Setor'}
                               </div>
                             );
                           })()
@@ -1876,7 +1901,7 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
                       <div className="flex flex-wrap items-center justify-between gap-2 font-extrabold text-emerald-950">
                         <span>Diligência Digital Respondida & Devolvida pelo Setor</span>
                         <span className="px-2 py-0.5 rounded bg-emerald-200 text-emerald-950 text-[10px]">
-                          {getDiligenciaSetorLabel(answeredDil.setorDestino)} • {answeredDil.respondidoEm}
+                          {getDiligenciaSetorLabel(answeredDil.setorDestinoNome || answeredDil.setorDestino)} • {answeredDil.respondidoEm}
                         </span>
                       </div>
                       <div className="bg-white/90 border border-emerald-200 rounded-lg p-2.5 space-y-1 text-slate-800">
@@ -1895,7 +1920,7 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
                 {showDiligenciaBox && canSolicitarDiligencia && (
                   <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl space-y-3 text-xs">
                     <div className="font-extrabold text-amber-900 uppercase">
-                      Diligência Digital em Loop Fechado (Retorno Automático ao Relator)
+                      Solicitação de Diligência Digital
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
@@ -1905,11 +1930,21 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
                           onChange={e => setDiligenciaSetor(e.target.value as PafDiligenciaSetorDestino)}
                           className="w-full px-3 py-2 bg-white border border-amber-300 rounded-lg font-semibold"
                         >
-                          <option value="FISCALIZACAO">Fiscalização (DEFIS)</option>
-                          <option value="JURIDICO">Setor Jurídico / Procuradoria</option>
-                          <option value="TESOURARIA">Tesouraria / Financeiro</option>
-                          <option value="CADASTRO">Cadastro / Registro</option>
-                          <option value="SECRETARIA">Secretaria / Registro</option>
+                          {setoresOrganizacionais.length > 0 ? (
+                            setoresOrganizacionais.map(s => (
+                              <option key={s.id} value={s.nome}>
+                                {s.nome}
+                              </option>
+                            ))
+                          ) : (
+                            <>
+                              <option value="FISCALIZACAO">Fiscalização (DEFIS)</option>
+                              <option value="JURIDICO">Setor Jurídico / Procuradoria</option>
+                              <option value="TESOURARIA">Tesouraria / Financeiro</option>
+                              <option value="CADASTRO">Cadastro / Registro</option>
+                              <option value="SECRETARIA">Secretaria / Registro</option>
+                            </>
+                          )}
                         </select>
                       </div>
                       <div className="sm:col-span-2">

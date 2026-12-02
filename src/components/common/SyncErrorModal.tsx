@@ -518,7 +518,7 @@ CREATE TABLE IF NOT EXISTS public.paf_modelo_b_ficha_instrucao (
     resumo_instrucao TEXT,
     destino_encaminhamento VARCHAR(40),
     diligencia_solicitada BOOLEAN DEFAULT FALSE,
-    diligencia_destino_setor VARCHAR(40),
+    diligencia_destino_setor VARCHAR(150),
     diligencia_motivo TEXT,
     diligencia_solicitada_por VARCHAR(255),
     diligencia_data VARCHAR(30),
@@ -678,7 +678,7 @@ CREATE TABLE IF NOT EXISTS public.paf_modelo_g_despacho_cobranca_divida (
 CREATE TABLE IF NOT EXISTS public.paf_diligencia_relator (
     id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
     paf_id TEXT REFERENCES public.processos_administrativos_fiscais(id) ON DELETE CASCADE,
-    setor_destino VARCHAR(40) NOT NULL,
+    setor_destino VARCHAR(150) NOT NULL,
     questionamento TEXT NOT NULL,
     solicitado_por VARCHAR(255) NOT NULL,
     solicitado_por_id TEXT,
@@ -695,6 +695,9 @@ CREATE TABLE IF NOT EXISTS public.paf_diligencia_relator (
     created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
     updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
 );
+
+ALTER TABLE public.paf_diligencia_relator ALTER COLUMN setor_destino TYPE VARCHAR(150);
+ALTER TABLE public.paf_modelo_b_ficha_instrucao ALTER COLUMN diligencia_destino_setor TYPE VARCHAR(150);
 
 CREATE INDEX IF NOT EXISTS idx_paf_diligencia_paf ON public.paf_diligencia_relator(paf_id);
 CREATE INDEX IF NOT EXISTS idx_paf_diligencia_status ON public.paf_diligencia_relator(status);

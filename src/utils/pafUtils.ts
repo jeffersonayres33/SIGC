@@ -74,7 +74,7 @@ export const FASES_PAF_META: Record<FasePAF, FasePafMeta> = {
     stepOrder: 4
   },
   EM_DILIGENCIA_SETORIAL: {
-    label: 'Em Diligência Digital Setorial (Retorno Automático ao Relator)',
+    label: 'Em Diligência Digital Setorial',
     shortLabel: 'Diligência Setorial',
     setorResponsavel: 'Setor Demandado (Diligência)',
     badgeClass: 'bg-orange-100 text-orange-900 border-orange-300',
@@ -160,7 +160,7 @@ export const MATRIZ_15_PASSOS_PAF: PassoMatrizPAF[] = [
   { passo: 3, titulo: 'Ficha de Instrução (Modelo B)', setor: 'Fiscalização', modelo: 'B', artigo: 'Art. 7º e 8º Res. 566/12', descricao: 'Verificação dos 7 quesitos, reincidência em 5 anos e bifurcação Art. 7º.' },
   { passo: 4, titulo: 'Bifurcação: Ad Referendum (Mod. A) ou Relatoria Direta (Mod. C)', setor: 'Diretoria / Plenário', modelo: 'A', artigo: 'Art. 7º §1º Res. 566/12', descricao: 'Rito 1 (sem defesa/intempestiva) → Ad Referendum + simples ciência do Plenário; Rito 2 (tempestiva) → Diretoria Modelo C direto ao Relator.' },
   { passo: 5, titulo: 'Despacho Diretoria / Designação Relator (Mod. C)', setor: 'Diretoria', modelo: 'C', artigo: 'Art. 9º Res. 566/12', descricao: 'Designação direta do Conselheiro Relator para "Meus Relatórios" (sem parecer prévio obrigatório do Jurídico).' },
-  { passo: 6, titulo: 'Diligência Digital (Loop) & Voto do Relator (Mod. D)', setor: 'Conselheiro / Setor Acionado', modelo: 'D', artigo: 'Art. 10 e 16 RI', descricao: 'Diligência interna opcional com retorno automático ao mesmo Relator, seguida do Voto Modelo D e aceite Art. 16 RI.' },
+  { passo: 6, titulo: 'Solicitação de Diligência Digital & Voto do Relator (Mod. D)', setor: 'Conselheiro / Setor Acionado', modelo: 'D', artigo: 'Art. 10 e 16 RI', descricao: 'Diligência interna opcional com retorno automático ao mesmo Relator, seguida do Voto Modelo D e aceite Art. 16 RI.' },
   { passo: 7, titulo: 'Julgamento em Plenária & Certidão (Mod. E)', setor: 'Plenário / Secretaria', modelo: 'E', artigo: 'Art. 11 a 13 Res. 566/12', descricao: 'Votação (unanimidade/maioria), simples ciência de Ad Referendum ou suspensão Art. 32 XXX.' },
   { passo: 8, titulo: 'Auto / Notificação de Multa PIX (15 dias)', setor: 'Fiscalização / Diretoria', artigo: 'Art. 13 e 14 Res. 566/12', descricao: 'Emissão do Auto de Multa com QR Code PIX e rastreamento digital; abertura de prazo de 15 dias.' },
   { passo: 9, titulo: 'Juntada de AR & Ciência', setor: 'Fiscalização / Secretaria', artigo: 'Art. 14 Res. 566/12', descricao: 'Registro do AR e abertura do prazo de 15 dias para recurso ao CFF ou pagamento.' },
@@ -684,7 +684,7 @@ export const PAF_ETAPAS_META: PafEtapaMeta[] = [
   {
     id: 'ETAPA_DILIGENCIA_SETORIAL',
     ordem: 5,
-    titulo: '4B. Diligência Digital Solicitada pelo Relator (Loop Fechado)',
+    titulo: '4B. Solicitação de Diligência Digital',
     modelo: 'DILIGÊNCIA',
     competencias: ['FISCALIZACAO', 'JURIDICO', 'TESOURARIA', 'CADASTRO', 'SECRETARIA_PLENARIO'],
     setorResponsavelLabel: 'Setor Acionado em Diligência',
@@ -827,6 +827,8 @@ export interface UserPafAccess {
   setorLabel: string;
   canDeletePaf: boolean;
   mandatosVigentes: MandatoConselheiroDiretoria[];
+  userSetorId?: string;
+  userSetorNome?: string;
 }
 
 export function resolveUserPafCompetencias(params: {
@@ -846,6 +848,13 @@ export function resolveUserPafCompetencias(params: {
       mandatosVigentes: []
     };
   }
+
+  const cleanDocAccess = (authUser.documentoLimpo || authUser.documento || '').replace(/\D/g, '');
+  const matchedFuncionario = funcionarios.find(
+    f => f.id === authUser.id || (cleanDocAccess && (f.cpf || '').replace(/\D/g, '') === cleanDocAccess)
+  );
+  const userSetorId = matchedFuncionario?.setorId;
+  const userSetorNome = matchedFuncionario?.setorNome;
 
   // Contexto explícito do Portal da Diretoria: usuário atua estritamente como Diretor(a)
   if (viewerContext === 'PORTAL_DIRETORIA') {
@@ -945,9 +954,11 @@ export function resolveUserPafCompetencias(params: {
     return {
       competencias: comps,
       isFullAdminOverride: false,
-      setorLabel: 'Fiscalização (DEFIS)',
+      setorLabel: matchedFuncionario?.setorNome || 'Fiscalização (DEFIS)',
       canDeletePaf: false,
-      mandatosVigentes: mandatosUsuario
+      mandatosVigentes: mandatosUsuario,
+      userSetorId,
+      userSetorNome
     };
   }
 
@@ -956,9 +967,11 @@ export function resolveUserPafCompetencias(params: {
     return {
       competencias: comps,
       isFullAdminOverride: false,
-      setorLabel: 'Setor Jurídico / Procuradoria',
+      setorLabel: matchedFuncionario?.setorNome || 'Setor Jurídico / Procuradoria',
       canDeletePaf: false,
-      mandatosVigentes: mandatosUsuario
+      mandatosVigentes: mandatosUsuario,
+      userSetorId,
+      userSetorNome
     };
   }
 
@@ -967,9 +980,11 @@ export function resolveUserPafCompetencias(params: {
     return {
       competencias: comps,
       isFullAdminOverride: false,
-      setorLabel: 'Tesouraria / Financeiro',
+      setorLabel: matchedFuncionario?.setorNome || 'Tesouraria / Financeiro',
       canDeletePaf: false,
-      mandatosVigentes: mandatosUsuario
+      mandatosVigentes: mandatosUsuario,
+      userSetorId,
+      userSetorNome
     };
   }
 
@@ -978,17 +993,16 @@ export function resolveUserPafCompetencias(params: {
     return {
       competencias: comps,
       isFullAdminOverride: false,
-      setorLabel: 'Diretoria Executiva',
+      setorLabel: matchedFuncionario?.setorNome || 'Diretoria Executiva',
       canDeletePaf: false,
-      mandatosVigentes: mandatosUsuario
+      mandatosVigentes: mandatosUsuario,
+      userSetorId,
+      userSetorNome
     };
   }
 
   // Papel ADMIN: verifica se é colaborador lotado em setor específico (ex: Protocolo/Secretaria, DEFIS, etc.) ou Super Admin TI
-  const cleanDoc = (authUser.documentoLimpo || authUser.documento || '').replace(/\D/g, '');
-  const func = funcionarios.find(
-    f => f.id === authUser.id || (cleanDoc && (f.cpf || '').replace(/\D/g, '') === cleanDoc)
-  );
+  const func = matchedFuncionario;
   const setorUpper = normText(func?.setorNome || authUser.cargoOuTitulo);
   const cargoUpper = normText(func?.cargoNome || authUser.cargoOuTitulo);
 
@@ -998,7 +1012,9 @@ export function resolveUserPafCompetencias(params: {
       isFullAdminOverride: false,
       setorLabel: func?.setorNome || 'Fiscalização (DEFIS)',
       canDeletePaf: false,
-      mandatosVigentes: mandatosUsuario
+      mandatosVigentes: mandatosUsuario,
+      userSetorId,
+      userSetorNome
     };
   }
   if (setorUpper.includes('JURID') || cargoUpper.includes('PROCURAD') || cargoUpper.includes('ADVOGAD')) {
@@ -1007,7 +1023,9 @@ export function resolveUserPafCompetencias(params: {
       isFullAdminOverride: false,
       setorLabel: func?.setorNome || 'Setor Jurídico',
       canDeletePaf: false,
-      mandatosVigentes: mandatosUsuario
+      mandatosVigentes: mandatosUsuario,
+      userSetorId,
+      userSetorNome
     };
   }
   if (setorUpper.includes('FINANC') || setorUpper.includes('TESOUR')) {
@@ -1016,7 +1034,9 @@ export function resolveUserPafCompetencias(params: {
       isFullAdminOverride: false,
       setorLabel: func?.setorNome || 'Tesouraria / Financeiro',
       canDeletePaf: false,
-      mandatosVigentes: mandatosUsuario
+      mandatosVigentes: mandatosUsuario,
+      userSetorId,
+      userSetorNome
     };
   }
   if (
@@ -1029,7 +1049,9 @@ export function resolveUserPafCompetencias(params: {
       isFullAdminOverride: false,
       setorLabel: func?.setorNome || 'Cadastro / Registro',
       canDeletePaf: false,
-      mandatosVigentes: mandatosUsuario
+      mandatosVigentes: mandatosUsuario,
+      userSetorId,
+      userSetorNome
     };
   }
   if (
@@ -1044,7 +1066,9 @@ export function resolveUserPafCompetencias(params: {
       isFullAdminOverride: false,
       setorLabel: func?.setorNome || 'Secretaria / Plenário',
       canDeletePaf: false,
-      mandatosVigentes: mandatosUsuario
+      mandatosVigentes: mandatosUsuario,
+      userSetorId,
+      userSetorNome
     };
   }
   if (cargoUpper.includes('DIRETOR') && !cargoUpper.includes('ADMIN')) {
@@ -1053,7 +1077,20 @@ export function resolveUserPafCompetencias(params: {
       isFullAdminOverride: false,
       setorLabel: func?.setorNome || 'Diretoria Executiva',
       canDeletePaf: false,
-      mandatosVigentes: mandatosUsuario
+      mandatosVigentes: mandatosUsuario,
+      userSetorId,
+      userSetorNome
+    };
+  }
+  if (effectiveRole === 'FUNCIONARIO') {
+    return {
+      competencias: Array.from(new Set<PafCompetenciaSetor>(['SECRETARIA_PLENARIO', ...extraMandatoComps])),
+      isFullAdminOverride: false,
+      setorLabel: func?.setorNome || 'Servidor Interno',
+      canDeletePaf: false,
+      mandatosVigentes: mandatosUsuario,
+      userSetorId,
+      userSetorNome
     };
   }
 
@@ -1063,7 +1100,9 @@ export function resolveUserPafCompetencias(params: {
     isFullAdminOverride: true,
     setorLabel: 'Administração Geral (Supervisão Plena)',
     canDeletePaf: true,
-    mandatosVigentes: mandatosUsuario
+    mandatosVigentes: mandatosUsuario,
+    userSetorId,
+    userSetorNome
   };
 }
 
@@ -1095,24 +1134,38 @@ export function isUserAssignedRelator(
 }
 
 export function getDiligenciaTargetCompetencia(setor?: PafDiligenciaSetorDestino | string): PafCompetenciaSetor {
-  switch ((setor || '').toUpperCase()) {
-    case 'JURIDICO':
-      return 'JURIDICO';
-    case 'TESOURARIA':
-      return 'TESOURARIA';
-    case 'CADASTRO':
-      return 'CADASTRO';
-    case 'SECRETARIA':
-    case 'SECRETARIA_PLENARIO':
-      return 'SECRETARIA_PLENARIO';
-    case 'FISCALIZACAO':
-    default:
-      return 'FISCALIZACAO';
+  const n = normText(setor);
+  if (!n || n === 'FISCALIZACAO' || n.includes('FISCAL') || n.includes('DEFIS')) {
+    return 'FISCALIZACAO';
   }
+  if (n === 'JURIDICO' || n.includes('JURID') || n.includes('PROCURAD') || n.includes('DIVIDA')) {
+    return 'JURIDICO';
+  }
+  if (n === 'TESOURARIA' || n.includes('TESOUR') || n.includes('FINANC') || n.includes('COBRANC') || n.includes('CONTAB')) {
+    return 'TESOURARIA';
+  }
+  if (n === 'CADASTRO' || n.includes('CADASTR') || n.includes('ATENDIM') || n.includes('INSCRIC')) {
+    return 'CADASTRO';
+  }
+  if (
+    n === 'SECRETARIA' ||
+    n === 'SECRETARIA_PLENARIO' ||
+    n.includes('SECRETAR') ||
+    n.includes('PLENAR') ||
+    n.includes('PROTOCOL') ||
+    n.includes('ETICA')
+  ) {
+    return 'SECRETARIA_PLENARIO';
+  }
+  if (n.includes('DIRETOR')) {
+    return 'DIRETORIA';
+  }
+  return 'FISCALIZACAO';
 }
 
 export function getDiligenciaSetorLabel(setor?: PafDiligenciaSetorDestino | string): string {
-  switch ((setor || '').toUpperCase()) {
+  const raw = (setor || '').trim();
+  switch (raw.toUpperCase()) {
     case 'JURIDICO':
       return 'Setor Jurídico / Procuradoria';
     case 'TESOURARIA':
@@ -1123,8 +1176,9 @@ export function getDiligenciaSetorLabel(setor?: PafDiligenciaSetorDestino | stri
     case 'SECRETARIA_PLENARIO':
       return 'Secretaria / Registro';
     case 'FISCALIZACAO':
-    default:
       return 'Departamento de Fiscalização (DEFIS)';
+    default:
+      return raw || 'Departamento de Fiscalização (DEFIS)';
   }
 }
 
@@ -1146,16 +1200,23 @@ export function canUserActOnEtapa(
   if (access.isFullAdminOverride) return true;
   const meta = PAF_ETAPAS_MAP[etapaId];
   if (!meta) return false;
-  const hasSetor = meta.competencias.some(c => access.competencias.includes(c));
-  if (!hasSetor) return false;
 
   if (etapaId === 'ETAPA_DILIGENCIA_SETORIAL') {
     const activeDilig = getActiveDiligenciaPaf(paf);
-    if (activeDilig) {
-      return access.competencias.includes(getDiligenciaTargetCompetencia(activeDilig.setorDestino));
+    if (!activeDilig) return false;
+    // Correspondência direta pelo setor de lotação do colaborador (Cadastros Básicos > Setores Organizacionais)
+    if (activeDilig.setorDestinoId && access.userSetorId && activeDilig.setorDestinoId === access.userSetorId) {
+      return true;
     }
-    return false;
+    const targetNameNorm = normText(activeDilig.setorDestinoNome || activeDilig.setorDestino);
+    if (targetNameNorm && access.userSetorNome && normText(access.userSetorNome) === targetNameNorm) {
+      return true;
+    }
+    return access.competencias.includes(getDiligenciaTargetCompetencia(activeDilig.setorDestino));
   }
+
+  const hasSetor = meta.competencias.some(c => access.competencias.includes(c));
+  if (!hasSetor) return false;
 
   // Para Voto do Conselheiro Relator (Modelo D), apenas o Conselheiro Relator designado pode votar/editar
   if (etapaId === 'ETAPA_VOTO_RELATOR') {
@@ -1857,6 +1918,8 @@ export function criarDiligenciaRelatorPAF(
   paf: ProcessoAdministrativoFiscal,
   params: {
     setorDestino: PafDiligenciaSetorDestino;
+    setorDestinoId?: string;
+    setorDestinoNome?: string;
     questionamento: string;
     solicitadoPor: string;
     solicitadoPorId?: string;
@@ -1864,10 +1927,13 @@ export function criarDiligenciaRelatorPAF(
   }
 ): { diligencia: PafDiligenciaRelator; mov: MovimentacaoPAF } {
   const nowStr = new Date().toLocaleString('pt-BR');
+  const setorLabel = params.setorDestinoNome || getDiligenciaSetorLabel(params.setorDestino);
   const diligencia: PafDiligenciaRelator = {
     id: `dilig-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     pafId: paf.id,
-    setorDestino: params.setorDestino,
+    setorDestino: setorLabel,
+    setorDestinoId: params.setorDestinoId,
+    setorDestinoNome: setorLabel,
     questionamento: params.questionamento.trim(),
     solicitadoPor: params.solicitadoPor,
     solicitadoPorId: params.solicitadoPorId,
@@ -1879,7 +1945,6 @@ export function criarDiligenciaRelatorPAF(
     status: 'EM_DILIGENCIA_SETORIAL'
   };
 
-  const setorLabel = getDiligenciaSetorLabel(params.setorDestino);
   paf.diligenciasRelator = [diligencia, ...(paf.diligenciasRelator || [])];
   paf.diligenciaAtivaId = diligencia.id;
   paf.diligenciasDeterminadas = params.questionamento.trim();
@@ -1887,7 +1952,7 @@ export function criarDiligenciaRelatorPAF(
   paf.modeloB = {
     ...(paf.modeloB || {}),
     diligenciaSolicitada: true,
-    diligenciaDestinoSetor: params.setorDestino,
+    diligenciaDestinoSetor: setorLabel,
     diligenciaMotivo: params.questionamento.trim(),
     diligenciaSolicitadaPor: params.solicitadoPor,
     diligenciaData: toYmd(new Date())
@@ -1915,7 +1980,7 @@ export function criarDiligenciaRelatorPAF(
     setorOrigem: 'Conselheiro Relator',
     setorDestino: setorLabel,
     faseNova: 'EM_DILIGENCIA_SETORIAL',
-    situacao: `EM DILIGÊNCIA SETORIAL (${params.setorDestino})`,
+    situacao: `EM DILIGÊNCIA SETORIAL (${setorLabel})`,
     descricao: `Diligência digital solicitada por ${params.solicitadoPor} ao setor ${setorLabel}: ${params.questionamento.trim()}`,
     usuario: params.solicitadoPor,
     etapaId: 'ETAPA_DILIGENCIA_SETORIAL',

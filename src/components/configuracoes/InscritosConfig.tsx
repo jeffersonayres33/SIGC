@@ -639,7 +639,7 @@ export const InscritosConfig: React.FC<InscritosConfigProps> = ({ initialSubTab 
                   <div>
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-bold text-xs uppercase text-slate-900">
-                        1.3. Solicitar Diligências Digitais em Loop Fechado (Modelo B)
+                        1.3. Solicitação de Diligência Digital (Modelo B)
                       </span>
                       <span className={`text-[10px] px-2 py-0.5 rounded font-bold uppercase ${
                         regraCD.recursosConselheiro.solicitarDiligencias ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
