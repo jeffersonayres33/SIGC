@@ -65,6 +65,7 @@ import {
   gerarQrCodePixPayloadPAF,
   isEmpresaInterior,
   markEtapaConcluida,
+  normalizePafWorkflowState,
   parseAnyDateToYmd,
   registrarMovimentacaoPAF,
   ymdToBr
@@ -1684,7 +1685,7 @@ class StorageService {
   }
 
   private mapPafRow(r: any): ProcessoAdministrativoFiscal {
-    return {
+    return normalizePafWorkflowState({
       id: r.id,
       numeroProcessoFisc: r.numero_processo_fisc,
       anoProcesso: Number(r.ano_processo) || new Date().getFullYear(),
@@ -1817,7 +1818,7 @@ class StorageService {
       etapasStatus: r.etapas_status || undefined,
       devolucoesAlteracao: Array.isArray(r.devolucoes_alteracao) ? r.devolucoes_alteracao : undefined,
       updatedAt: r.updated_at_local || undefined
-    };
+    });
   }
 
   private mapMandatoRow(r: any): MandatoConselheiroDiretoria {
@@ -2494,11 +2495,27 @@ class StorageService {
       await Promise.all(
         hotTables.map(async (table) => {
           try {
-            const { data: metaRows, error } = await supabase
-              .from(table)
-              .select('id, updated_at');
+            const pageSize = 1000;
+            const metaRows: Array<{ id: string; updated_at?: string }> = [];
+            let from = 0;
+            let fullScanOk = true;
+            while (true) {
+              const { data: page, error } = await supabase
+                .from(table)
+                .select('id, updated_at')
+                .order('id', { ascending: true })
+                .range(from, from + pageSize - 1);
 
-            if (error || !Array.isArray(metaRows)) return;
+              if (error || !Array.isArray(page)) {
+                fullScanOk = false;
+                break;
+              }
+              metaRows.push(...page);
+              if (page.length < pageSize) break;
+              from += pageSize;
+            }
+
+            if (!fullScanOk && metaRows.length === 0) return;
 
             const remoteIds = new Set<string>();
             const changedIds: string[] = [];
@@ -2533,18 +2550,19 @@ class StorageService {
               }
             }
 
-            if (changedIds.length > 0) {
+            for (let i = 0; i < changedIds.length; i += 50) {
+              const chunk = changedIds.slice(i, i + 50);
               const { data: fullRows } = await supabase
                 .from(table)
                 .select('*')
-                .in('id', changedIds.slice(0, 50));
+                .in('id', chunk);
               if (Array.isArray(fullRows)) {
                 fullRows.forEach(r => this.upsertSingleRowFromRemote(table, r, true));
               }
             }
 
-            // Detecta registros excluídos remotamente sem re-baixar tabelas inteiras
-            if (this.initialFetchCompleted) {
+            // Detecta registros excluídos remotamente sem re-baixar tabelas inteiras (apenas quando leitura completa sucedeu)
+            if (fullScanOk && this.initialFetchCompleted) {
               if (table === 'processos_administrativos_fiscais') {
                 const toRemove = this.pafs.filter(
                   lp => !remoteIds.has(lp.id) && !offlineTermoIds.has(lp.termoId) && !this.isRecentLocalMutation(table, lp.id, 15000)
@@ -2648,8 +2666,9 @@ class StorageService {
 
       if (e.key === STORAGE_KEYS.PAFS) {
         const prevMap = new Map(this.pafs.map(p => [p.id, p]));
-        this.pafs = parsed;
-        parsed.forEach((p: ProcessoAdministrativoFiscal) => {
+        const normalizedPafs = parsed.map((p: ProcessoAdministrativoFiscal) => normalizePafWorkflowState(p));
+        this.pafs = normalizedPafs;
+        normalizedPafs.forEach((p: ProcessoAdministrativoFiscal) => {
           const prev = prevMap.get(p.id);
           if (p.defesaPendenteAcao && (!prev || !prev.defesaPendenteAcao || prev.defesaRespostaFormularioId !== p.defesaRespostaFormularioId)) {
             this.emitRemoteMovementToast('PAF_DEFESA', p);
@@ -2957,7 +2976,9 @@ class StorageService {
       if (savedPafs) {
         try {
           const parsedPafs = JSON.parse(savedPafs);
-          this.pafs = Array.isArray(parsedPafs) ? parsedPafs : [];
+          this.pafs = Array.isArray(parsedPafs)
+            ? parsedPafs.map((p: ProcessoAdministrativoFiscal) => normalizePafWorkflowState(p))
+            : [];
         } catch {
           this.pafs = [];
         }
@@ -4352,7 +4373,7 @@ class StorageService {
         paf_prazo_instrucao_interior_dias: cfg.pafPrazoInstrucaoInteriorDias ?? 30,
         paf_prazo_notificacao_multa_dias: cfg.pafPrazoNotificacaoMultaDias ?? 15,
         paf_prazo_recurso_cff_dias: cfg.pafPrazoRecursoCffDias ?? 15,
-        paf_prazo_remessa_cff_dias: cfg.pafPrazoRemessaCffDias ?? 30,
+        paf_prazo_remessa_cff_dias: cfg.pafPrazoRemessaCffDias ?? 60,
         paf_prazo_divida_ativa_dias: cfg.pafPrazoDividaAtivaDias ?? 120,
         paf_valor_multa_1: cfg.pafValorMulta1 ?? 880.00,
         paf_valor_multa_2: cfg.pafValorMulta2 ?? 1760.00,
@@ -8874,10 +8895,10 @@ class StorageService {
   }
 
   public savePaf(paf: ProcessoAdministrativoFiscal) {
-    const updated: ProcessoAdministrativoFiscal = {
+    const updated: ProcessoAdministrativoFiscal = normalizePafWorkflowState({
       ...paf,
       updatedAt: new Date().toLocaleString('pt-BR')
-    };
+    });
     this.markLocalMutation('processos_administrativos_fiscais', updated.id);
     const idx = this.pafs.findIndex(p => p.id === updated.id);
     if (idx >= 0) {

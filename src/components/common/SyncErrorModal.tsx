@@ -168,7 +168,12 @@ ALTER TABLE public.cadastros_basicos ADD COLUMN IF NOT EXISTS cargo_nome VARCHAR
 ALTER TABLE public.cadastros_basicos ADD COLUMN IF NOT EXISTS setor_id TEXT;
 ALTER TABLE public.cadastros_basicos ADD COLUMN IF NOT EXISTS setor_nome VARCHAR(150);
 ALTER TABLE public.cadastros_basicos ADD COLUMN IF NOT EXISTS modulos_permitidos TEXT[] DEFAULT '{}';
+ALTER TABLE public.cadastros_basicos DROP COLUMN IF EXISTS nivel_acesso_padrao;
 ALTER TABLE public.cadastros_basicos ALTER COLUMN ordem TYPE NUMERIC(10,2) USING ordem::numeric;
+ALTER TABLE public.funcionarios DROP COLUMN IF EXISTS nivel_acesso;
+CREATE INDEX IF NOT EXISTS idx_funcionarios_cpf ON public.funcionarios(cpf);
+CREATE INDEX IF NOT EXISTS idx_funcionarios_ativo ON public.funcionarios(ativo);
+CREATE INDEX IF NOT EXISTS idx_termos_auto_infracao ON public.termos_fiscalizacao(auto_infracao_gerado);
 ALTER TABLE public.regras_assistencia ADD COLUMN IF NOT EXISTS tipo_exigencia VARCHAR(100) DEFAULT 'ASSISTENCIA_PLENA';
 ALTER TABLE public.regras_assistencia ADD COLUMN IF NOT EXISTS descricao TEXT;
 ALTER TABLE public.regras_assistencia ADD COLUMN IF NOT EXISTS base_legal TEXT;
@@ -865,6 +870,68 @@ BEGIN
         END IF;
     END LOOP;
 END $$;
+
+-- 6. Saneamento automático de PAFs presos em retorno de diligência / loop (ex.: PAF 0015/2026):
+UPDATE public.processos_administrativos_fiscais
+   SET etapas_status = jsonb_set(
+         COALESCE(etapas_status, '{}'::jsonb),
+         '{ETAPA_DIRETORIA_RELATOR}',
+         COALESCE(etapas_status->'ETAPA_DIRETORIA_RELATOR', '{}'::jsonb) ||
+           jsonb_build_object(
+             'devolvidoParaAlteracao', true,
+             'devolucaoMotivo', COALESCE(
+               NULLIF(BTRIM(modelo_c_data->>'respostaDiligenciaFiscalizacao'), ''),
+               'Retorno da Fiscalização após diligência para designação de Conselheiro Relator.'
+             )
+           ),
+         true
+       ),
+       passo_atual = GREATEST(COALESCE(passo_atual, 5), 5),
+       updated_at = timezone('utc'::text, now())
+ WHERE fase_atual = 'AGUARDANDO_RELATOR_DIRETORIA'
+   AND (
+     COALESCE(modelo_c_data->>'diretoriaDecisao', '') = 'BAIXAR_DILIGENCIA'
+     OR COALESCE(BTRIM(modelo_c_data->>'respostaDiligenciaFiscalizacao'), '') <> ''
+     OR (
+       COALESCE(etapas_status->'ETAPA_DIRETORIA_RELATOR'->>'concluida', 'false') = 'true'
+       AND COALESCE((etapas_status->'ETAPA_INSTRUCAO'->>'movSeq')::bigint, 0) >
+           COALESCE((etapas_status->'ETAPA_DIRETORIA_RELATOR'->>'movSeq')::bigint, 0)
+     )
+   )
+   AND COALESCE(etapas_status->'ETAPA_DIRETORIA_RELATOR'->>'devolvidoParaAlteracao', 'false') <> 'true';
+
+UPDATE public.processos_administrativos_fiscais
+   SET etapas_status = jsonb_set(
+         COALESCE(etapas_status, '{}'::jsonb),
+         '{ETAPA_INSTRUCAO}',
+         COALESCE(etapas_status->'ETAPA_INSTRUCAO', '{}'::jsonb) ||
+           jsonb_build_object(
+             'devolvidoParaAlteracao', true,
+             'devolucaoMotivo', COALESCE(
+               NULLIF(BTRIM(diligencias_determinadas), ''),
+               NULLIF(BTRIM(modelo_c_data->>'despachoDiretoriaTexto'), ''),
+               'Diligência determinada pela Diretoria Executiva.'
+             )
+           ),
+         true
+       ),
+       updated_at = timezone('utc'::text, now())
+ WHERE fase_atual = 'AGUARDANDO_INSTRUCAO'
+   AND COALESCE(modelo_c_data->>'diretoriaDecisao', '') = 'BAIXAR_DILIGENCIA'
+   AND COALESCE(etapas_status->'ETAPA_INSTRUCAO'->>'concluida', 'false') = 'true'
+   AND COALESCE(etapas_status->'ETAPA_INSTRUCAO'->>'devolvidoParaAlteracao', 'false') <> 'true';
+
+UPDATE public.processos_administrativos_fiscais
+   SET etapas_status = jsonb_set(
+         COALESCE(etapas_status, '{}'::jsonb),
+         '{ETAPA_DILIGENCIA_SETORIAL}',
+         COALESCE(etapas_status->'ETAPA_DILIGENCIA_SETORIAL', '{}'::jsonb) ||
+           '{"concluida": false, "devolvidoParaAlteracao": false}'::jsonb,
+         true
+       ),
+       updated_at = timezone('utc'::text, now())
+ WHERE fase_atual = 'EM_DILIGENCIA_SETORIAL'
+   AND COALESCE(etapas_status->'ETAPA_DILIGENCIA_SETORIAL'->>'concluida', 'false') = 'true';
 
 NOTIFY pgrst, 'reload schema';`;
 

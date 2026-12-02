@@ -145,6 +145,7 @@ CREATE TABLE IF NOT EXISTS public.council_config (
     geolocalizacao_ativa BOOLEAN DEFAULT TRUE,
     acessos_inscrito_pf JSONB DEFAULT '{}'::jsonb,
     acessos_inscrito_pj JSONB DEFAULT '{}'::jsonb,
+    acessos_conselheiros_diretores JSONB DEFAULT '{}'::jsonb,
     paf_proximo_numero_fisc INTEGER DEFAULT 1,
     paf_ultimo_ano INTEGER DEFAULT 2026,
     paf_proximo_numero_auto_multa INTEGER DEFAULT 1,
@@ -200,6 +201,7 @@ ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS proximo_numero_autuac
 ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS geolocalizacao_ativa BOOLEAN DEFAULT TRUE;
 ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS acessos_inscrito_pf JSONB DEFAULT '{}'::jsonb;
 ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS acessos_inscrito_pj JSONB DEFAULT '{}'::jsonb;
+ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS acessos_conselheiros_diretores JSONB DEFAULT '{}'::jsonb;
 ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS protocolo_regras_cores JSONB DEFAULT '[]'::jsonb;
 ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS protocolo_mostrar_legenda_dias BOOLEAN DEFAULT TRUE;
 ALTER TABLE public.council_config ADD COLUMN IF NOT EXISTS paf_proximo_numero_fisc INTEGER DEFAULT 1;
@@ -249,6 +251,7 @@ ALTER TABLE public.cadastros_basicos ADD COLUMN IF NOT EXISTS cargo_nome VARCHAR
 ALTER TABLE public.cadastros_basicos ADD COLUMN IF NOT EXISTS setor_id VARCHAR(50);
 ALTER TABLE public.cadastros_basicos ADD COLUMN IF NOT EXISTS setor_nome VARCHAR(150);
 ALTER TABLE public.cadastros_basicos ADD COLUMN IF NOT EXISTS modulos_permitidos TEXT[] DEFAULT '{}';
+ALTER TABLE public.cadastros_basicos DROP COLUMN IF EXISTS nivel_acesso_padrao;
 ALTER TABLE public.cadastros_basicos ALTER COLUMN ordem TYPE NUMERIC(10,2) USING ordem::numeric;
 
 CREATE INDEX IF NOT EXISTS idx_cadastros_basicos_cat ON public.cadastros_basicos(categoria);
@@ -730,6 +733,7 @@ ALTER TABLE public.termos_fiscalizacao ADD COLUMN IF NOT EXISTS perfil_assistenc
 
 CREATE INDEX IF NOT EXISTS idx_termos_numero ON public.termos_fiscalizacao(numero_termo);
 CREATE INDEX IF NOT EXISTS idx_termos_status ON public.termos_fiscalizacao(status);
+CREATE INDEX IF NOT EXISTS idx_termos_auto_infracao ON public.termos_fiscalizacao(auto_infracao_gerado);
 
 -- ------------------------------------------------------------------------------
 -- 9. PROTOCOLOS E PROCESSOS ADMINISTRATIVOS
@@ -1011,6 +1015,10 @@ ALTER TABLE public.funcionarios ADD COLUMN IF NOT EXISTS setores_permitidos_prot
 ALTER TABLE public.funcionarios ADD COLUMN IF NOT EXISTS responsavel_permissao_protocolos VARCHAR(50) DEFAULT 'TODOS';
 ALTER TABLE public.funcionarios ADD COLUMN IF NOT EXISTS token_primeiro_acesso VARCHAR(150);
 ALTER TABLE public.funcionarios ADD COLUMN IF NOT EXISTS expiracao_token_primeiro_acesso VARCHAR(50);
+ALTER TABLE public.funcionarios DROP COLUMN IF EXISTS nivel_acesso;
+
+CREATE INDEX IF NOT EXISTS idx_funcionarios_cpf ON public.funcionarios(cpf);
+CREATE INDEX IF NOT EXISTS idx_funcionarios_ativo ON public.funcionarios(ativo);
 
 DO $$
 BEGIN
@@ -1869,6 +1877,69 @@ BEGIN
         END IF;
     END LOOP;
 END $$;
+
+-- 18. SANEAMENTO AUTOMÁTICO DE PAFs COM RETORNO DE DILIGÊNCIA / LOOP (EX.: PAF 0015/2026)
+-- Destrava processos que voltaram à Diretoria ou Fiscalização com etapa concluída em ciclo anterior
+UPDATE public.processos_administrativos_fiscais
+   SET etapas_status = jsonb_set(
+         COALESCE(etapas_status, '{}'::jsonb),
+         '{ETAPA_DIRETORIA_RELATOR}',
+         COALESCE(etapas_status->'ETAPA_DIRETORIA_RELATOR', '{}'::jsonb) ||
+           jsonb_build_object(
+             'devolvidoParaAlteracao', true,
+             'devolucaoMotivo', COALESCE(
+               NULLIF(BTRIM(modelo_c_data->>'respostaDiligenciaFiscalizacao'), ''),
+               'Retorno da Fiscalização após diligência para designação de Conselheiro Relator.'
+             )
+           ),
+         true
+       ),
+       passo_atual = GREATEST(COALESCE(passo_atual, 5), 5),
+       updated_at = timezone('utc'::text, now())
+ WHERE fase_atual = 'AGUARDANDO_RELATOR_DIRETORIA'
+   AND (
+     COALESCE(modelo_c_data->>'diretoriaDecisao', '') = 'BAIXAR_DILIGENCIA'
+     OR COALESCE(BTRIM(modelo_c_data->>'respostaDiligenciaFiscalizacao'), '') <> ''
+     OR (
+       COALESCE(etapas_status->'ETAPA_DIRETORIA_RELATOR'->>'concluida', 'false') = 'true'
+       AND COALESCE((etapas_status->'ETAPA_INSTRUCAO'->>'movSeq')::bigint, 0) >
+           COALESCE((etapas_status->'ETAPA_DIRETORIA_RELATOR'->>'movSeq')::bigint, 0)
+     )
+   )
+   AND COALESCE(etapas_status->'ETAPA_DIRETORIA_RELATOR'->>'devolvidoParaAlteracao', 'false') <> 'true';
+
+UPDATE public.processos_administrativos_fiscais
+   SET etapas_status = jsonb_set(
+         COALESCE(etapas_status, '{}'::jsonb),
+         '{ETAPA_INSTRUCAO}',
+         COALESCE(etapas_status->'ETAPA_INSTRUCAO', '{}'::jsonb) ||
+           jsonb_build_object(
+             'devolvidoParaAlteracao', true,
+             'devolucaoMotivo', COALESCE(
+               NULLIF(BTRIM(diligencias_determinadas), ''),
+               NULLIF(BTRIM(modelo_c_data->>'despachoDiretoriaTexto'), ''),
+               'Diligência determinada pela Diretoria Executiva.'
+             )
+           ),
+         true
+       ),
+       updated_at = timezone('utc'::text, now())
+ WHERE fase_atual = 'AGUARDANDO_INSTRUCAO'
+   AND COALESCE(modelo_c_data->>'diretoriaDecisao', '') = 'BAIXAR_DILIGENCIA'
+   AND COALESCE(etapas_status->'ETAPA_INSTRUCAO'->>'concluida', 'false') = 'true'
+   AND COALESCE(etapas_status->'ETAPA_INSTRUCAO'->>'devolvidoParaAlteracao', 'false') <> 'true';
+
+UPDATE public.processos_administrativos_fiscais
+   SET etapas_status = jsonb_set(
+         COALESCE(etapas_status, '{}'::jsonb),
+         '{ETAPA_DILIGENCIA_SETORIAL}',
+         COALESCE(etapas_status->'ETAPA_DILIGENCIA_SETORIAL', '{}'::jsonb) ||
+           '{"concluida": false, "devolvidoParaAlteracao": false}'::jsonb,
+         true
+       ),
+       updated_at = timezone('utc'::text, now())
+ WHERE fase_atual = 'EM_DILIGENCIA_SETORIAL'
+   AND COALESCE(etapas_status->'ETAPA_DILIGENCIA_SETORIAL'->>'concluida', 'false') = 'true';
 
 NOTIFY pgrst, 'reload schema';
 

@@ -1561,6 +1561,9 @@ export interface PafModeloCData {
   dataDespachoDiretoria?: string;
   despachoDiretoriaTexto?: string;
   dataRetornoFiscalizacao?: string;
+  respostaDiligenciaFiscalizacao?: string;
+  respondidoDiligenciaPor?: string;
+  respondidoDiligenciaEm?: string;
   assinaturaDataUrl?: string;
   assinadoPor?: string;
   assinadoEm?: string;

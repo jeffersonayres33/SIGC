@@ -34,6 +34,7 @@ import {
   markEtapaConcluida,
   proximoDiaUtilYmd,
   registrarMovimentacaoPAF,
+  reopenEtapaStatus,
   resolvePassoAtualPAF,
   resolveResponsavelAtualPAF,
   resolveSetorAtualPAF,
@@ -187,12 +188,16 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
     () =>
       allPafs.filter(p => {
         if (p.faseAtual === 'AGUARDANDO_AD_REFERENDUM') {
-          return !getEtapaCompletionInfo(p, 'ETAPA_AD_REFERENDUM').concluida ||
-            Boolean(getEtapaCompletionInfo(p, 'ETAPA_AD_REFERENDUM').devolvidoParaAlteracao);
+          const info = getEtapaCompletionInfo(p, 'ETAPA_AD_REFERENDUM');
+          return !info.concluida || Boolean(info.devolvidoParaAlteracao);
         }
         if (p.faseAtual === 'AGUARDANDO_RELATOR_DIRETORIA') {
-          return !getEtapaCompletionInfo(p, 'ETAPA_DIRETORIA_RELATOR').concluida ||
-            Boolean(getEtapaCompletionInfo(p, 'ETAPA_DIRETORIA_RELATOR').devolvidoParaAlteracao);
+          const info = getEtapaCompletionInfo(p, 'ETAPA_DIRETORIA_RELATOR');
+          return (
+            !info.concluida ||
+            Boolean(info.devolvidoParaAlteracao) ||
+            p.modeloC?.diretoriaDecisao === 'BAIXAR_DILIGENCIA'
+          );
         }
         return false;
       }),
@@ -202,15 +207,17 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
   const pafsDiretoriaConcluidos = useMemo(
     () =>
       allPafs.filter(p => {
-        const modAConcluido = getEtapaCompletionInfo(p, 'ETAPA_AD_REFERENDUM').concluida;
-        const modCConcluido = getEtapaCompletionInfo(p, 'ETAPA_DIRETORIA_RELATOR').concluida;
+        const modAInfo = getEtapaCompletionInfo(p, 'ETAPA_AD_REFERENDUM');
+        const modCInfo = getEtapaCompletionInfo(p, 'ETAPA_DIRETORIA_RELATOR');
+        const pendenteDir = pafsDiretoriaPendentes.some(pend => pend.id === p.id);
+        if (pendenteDir) return false;
         return (
-          (modAConcluido && p.faseAtual !== 'AGUARDANDO_AD_REFERENDUM') ||
-          (modCConcluido && p.faseAtual !== 'AGUARDANDO_RELATOR_DIRETORIA') ||
+          (modAInfo.concluida && p.faseAtual !== 'AGUARDANDO_AD_REFERENDUM') ||
+          (modCInfo.concluida && p.faseAtual !== 'AGUARDANDO_RELATOR_DIRETORIA') ||
           Boolean(p.suspensaoDiretoriaArt32?.suspenso)
         );
       }),
-    [allPafs]
+    [allPafs, pafsDiretoriaPendentes]
   );
 
   const pafsElegiveisSuspensaoArt32 = useMemo(
@@ -416,6 +423,14 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
       isEditOnly: isEditMode
     });
 
+    if (!isEditMode && updated.etapasStatus?.ETAPA_PLENARIA?.concluida) {
+      reopenEtapaStatus(updated, 'ETAPA_PLENARIA', {
+        motivo: `Voto do Relator atualizado para Sessão Plenária (${votoConclusao}).`,
+        usuario: relatorNome,
+        setorOrigem: 'Conselheiro Relator'
+      });
+    }
+
     storageService.savePaf(updated);
     setIsEditingVoto(false);
     toastService.success(
@@ -484,6 +499,14 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
     paf: ProcessoAdministrativoFiscal,
     editTarget: 'ETAPA_AD_REFERENDUM' | 'ETAPA_DIRETORIA_RELATOR' | null = null
   ) => {
+    const dirInfo = getEtapaCompletionInfo(paf, 'ETAPA_DIRETORIA_RELATOR');
+    const returnedFromDiligencia =
+      paf.faseAtual === 'AGUARDANDO_RELATOR_DIRETORIA' &&
+      !editTarget &&
+      (paf.modeloC?.diretoriaDecisao === 'BAIXAR_DILIGENCIA' ||
+        Boolean(dirInfo.devolvidoParaAlteracao) ||
+        Boolean(paf.modeloC?.respostaDiligenciaFiscalizacao));
+
     setPafDiretoriaAtivoId(paf.id);
     setIsEditingDiretoria(Boolean(editTarget));
     setDiretoriaEditTargetEtapa(editTarget);
@@ -491,9 +514,17 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
     setDevolucaoEtapaAlvo('');
     setDevolucaoMotivo('');
     setSelectedConselheiroId(paf.conselheiroRelatorId || conselheirosAtivos[0]?.profissionalId || '');
-    setDiretoriaDecisaoC(paf.modeloC?.diretoriaDecisao || 'DESIGNAR_RELATOR');
-    setDespachoDiretoriaTexto(paf.modeloC?.despachoDiretoriaTexto || '');
-    setModeloCAssinatura(paf.modeloC?.assinaturaDataUrl);
+    setDiretoriaDecisaoC(
+      returnedFromDiligencia
+        ? 'DESIGNAR_RELATOR'
+        : (paf.modeloC?.diretoriaDecisao || 'DESIGNAR_RELATOR')
+    );
+    setDespachoDiretoriaTexto(
+      returnedFromDiligencia ? '' : (paf.modeloC?.despachoDiretoriaTexto || '')
+    );
+    setModeloCAssinatura(
+      returnedFromDiligencia ? undefined : paf.modeloC?.assinaturaDataUrl
+    );
     setAdRefValorMulta(String(paf.modeloA?.valorMultaMinimo ?? paf.valorMulta ?? council.pafValorMulta1 ?? 880));
     setAdRefObservacoes(paf.modeloA?.observacoes || '');
     setAdRefAssinatura(paf.modeloA?.assinaturaDataUrl);
@@ -637,6 +668,10 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
       toastService.error('Conselheiro Obrigatório', 'Selecione um Conselheiro vigente na lista.');
       return;
     }
+    if (diretoriaDecisaoC === 'BAIXAR_DILIGENCIA' && !despachoDiretoriaTexto.trim()) {
+      toastService.error('Despacho Obrigatório', 'Informe o motivo/questionamento da diligência para a Fiscalização.');
+      return;
+    }
     if (!modeloCAssinatura) {
       toastService.error('Assinatura Obrigatória', 'Capture a assinatura digital da Diretoria antes de emitir o Modelo C.');
       return;
@@ -654,6 +689,7 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
         ? 'Plenário / Secretaria (Pauta Direta)'
         : `Conselheiro Relator (${conselheiro?.profissionalNome || 'Plenário'})`;
 
+    const diligTextTrimmed = despachoDiretoriaTexto.trim();
     const updated: ProcessoAdministrativoFiscal = {
       ...pafDiretoriaAtivo,
       motivosInfracao: [...(pafDiretoriaAtivo.motivosInfracao || [])],
@@ -665,16 +701,21 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
       conselheiroRelatorInscricao: conselheiro?.profissionalInscricao || pafDiretoriaAtivo.conselheiroRelatorInscricao,
       conselheiroRelatorNome: conselheiro?.profissionalNome || pafDiretoriaAtivo.conselheiroRelatorNome,
       conselheiroRelatorDataDesignacao: pafDiretoriaAtivo.conselheiroRelatorDataDesignacao || toYmd(new Date()),
+      diligenciasDeterminadas:
+        diretoriaDecisaoC === 'BAIXAR_DILIGENCIA'
+          ? (diligTextTrimmed || 'Diligência determinada pela Diretoria Executiva.')
+          : undefined,
       passoAtual: isEditMode ? pafDiretoriaAtivo.passoAtual : novoPasso,
       modeloC: {
         ...(pafDiretoriaAtivo.modeloC || {}),
         diretoriaDecisao: diretoriaDecisaoC,
+        motivoEnvio: diretoriaDecisaoC === 'BAIXAR_DILIGENCIA' ? 'DILIGENCIA' : 'DESIGNACAO_RELATOR',
         conselheiroRelatorId: conselheiro?.profissionalId,
         conselheiroRelatorNome: conselheiro?.profissionalNome,
         diretorAssinanteNome: diretorNome,
         diretorAssinanteCargo: meuMandato?.cargoDiretoria || 'Diretoria Executiva',
-        dataDespachoDiretoria: pafDiretoriaAtivo.modeloC?.dataDespachoDiretoria || toYmd(new Date()),
-        despachoDiretoriaTexto: despachoDiretoriaTexto.trim() || undefined,
+        dataDespachoDiretoria: toYmd(new Date()),
+        despachoDiretoriaTexto: diligTextTrimmed || undefined,
         assinaturaDataUrl: modeloCAssinatura,
         assinadoPor: diretorNome,
         assinadoEm: nowStr
@@ -688,7 +729,7 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
         diretoriaDecisaoC === 'DESIGNAR_RELATOR'
           ? `Designado(a) Conselheiro(a) Relator(a): ${conselheiro?.profissionalNome} (Assinado digitalmente)`
           : diretoriaDecisaoC === 'BAIXAR_DILIGENCIA'
-          ? `Processo baixado em diligência à Fiscalização.`
+          ? `Processo baixado em diligência à Fiscalização: ${diligTextTrimmed}`
           : `Encaminhado ao Plenário.`,
       conteudoCompletoHtml: buildHtmlModeloC(updated, council, diretoriaDocs),
       assinadoPor: diretorNome,
@@ -703,12 +744,14 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
         ? 'Despacho Diretoria Retificado (Modelo C)'
         : diretoriaDecisaoC === 'DESIGNAR_RELATOR'
         ? `Relator: ${conselheiro?.profissionalNome}`
-        : 'Despacho Diretoria (Modelo C)',
+        : diretoriaDecisaoC === 'BAIXAR_DILIGENCIA'
+        ? 'BAIXADO EM DILIGÊNCIA (MODELO C)'
+        : 'REMESSA AO PLENÁRIO (MODELO C)',
       descricao: isEditMode
         ? `Modelo C alterado por ${diretorNome} (${setorDestino}).`
         : diretoriaDecisaoC === 'DESIGNAR_RELATOR'
         ? `Modelo C assinado por ${diretorNome}: ${conselheiro?.profissionalNome} designado(a) como Relator(a). Etapa da Diretoria concluída.`
-        : `Modelo C assinado por ${diretorNome}: ${despachoDiretoriaTexto.trim() || 'Diligência determinada pela Diretoria.'}`,
+        : `Modelo C assinado por ${diretorNome}: ${diligTextTrimmed || 'Diligência determinada pela Diretoria.'}`,
       usuario: diretorNome,
       etapaId: 'ETAPA_DIRETORIA_RELATOR',
       tipoMovimento: isEditMode ? 'EDICAO' : 'AVANCO'
@@ -729,6 +772,32 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
       movSeq: mov.seq,
       isEditOnly: isEditMode
     });
+
+    if (!isEditMode) {
+      if (diretoriaDecisaoC === 'BAIXAR_DILIGENCIA') {
+        // Reabre explicitamente ETAPA_INSTRUCAO para que a Fiscalização possa responder à diligência
+        reopenEtapaStatus(updated, 'ETAPA_INSTRUCAO', {
+          motivo: diligTextTrimmed || 'Diligência determinada pela Diretoria Executiva.',
+          usuario: diretorNome,
+          setorOrigem: 'Diretoria Executiva'
+        });
+      } else {
+        if (updated.etapasStatus?.ETAPA_VOTO_RELATOR?.concluida) {
+          reopenEtapaStatus(updated, 'ETAPA_VOTO_RELATOR', {
+            motivo: `Novo despacho da Diretoria (${setorDestino})`,
+            usuario: diretorNome,
+            setorOrigem: 'Diretoria Executiva'
+          });
+        }
+        if (updated.etapasStatus?.ETAPA_PLENARIA?.concluida) {
+          reopenEtapaStatus(updated, 'ETAPA_PLENARIA', {
+            motivo: `Novo despacho da Diretoria (${setorDestino})`,
+            usuario: diretorNome,
+            setorOrigem: 'Diretoria Executiva'
+          });
+        }
+      }
+    }
 
     storageService.savePaf(updated);
     setIsEditingDiretoria(false);
@@ -948,13 +1017,45 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
       );
     }
 
-    // Se etapa está devolvida ou editável agora
+    // Se etapa está devolvida, reaberta após diligência ou editável agora
+    const isRetornoPosDiligencia =
+      etapaId === 'ETAPA_DIRETORIA_RELATOR' &&
+      (paf.modeloC?.diretoriaDecisao === 'BAIXAR_DILIGENCIA' ||
+        Boolean(paf.modeloC?.respostaDiligenciaFiscalizacao));
     return (
       <div className="space-y-4">
         {lock.isReturnedForEdit && (
-          <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-950">
-            <strong>Devolvido para Alteração</strong> por {lock.completionInfo.devolvidoPor || 'Setor Posterior'}:{' '}
-            {lock.completionInfo.devolucaoMotivo}
+          <div className={`p-3.5 border rounded-xl text-xs space-y-1 ${isRetornoPosDiligencia ? 'bg-emerald-50 border-emerald-300 text-emerald-950' : 'bg-amber-50 border-amber-300 text-amber-950'}`}>
+            <div className="font-bold flex items-center gap-1.5">
+              <CheckCircle2 className={`w-4 h-4 shrink-0 ${isRetornoPosDiligencia ? 'text-emerald-600' : 'text-amber-600'}`} />
+              <span>
+                {isRetornoPosDiligencia
+                  ? 'Retorno da Fiscalização após Diligência — Pronto para Novo Despacho / Designação de Relator'
+                  : 'Devolvido para Alteração'}
+              </span>
+            </div>
+            {(paf.diligenciasDeterminadas || paf.modeloC?.despachoDiretoriaTexto) && isRetornoPosDiligencia && (
+              <p className="text-[11px] opacity-90">
+                <strong>Diligência solicitada anteriormente:</strong>{' '}
+                {paf.diligenciasDeterminadas || paf.modeloC?.despachoDiretoriaTexto}
+              </p>
+            )}
+            <p className="text-[11px]">
+              <strong>{isRetornoPosDiligencia ? 'Resposta / Encaminhamento' : 'Motivo'}:</strong>{' '}
+              {paf.modeloC?.respostaDiligenciaFiscalizacao ||
+                lock.completionInfo.devolucaoMotivo ||
+                paf.modeloC?.resumoFiscalizacao ||
+                'Reencaminhado para nova decisão da Diretoria.'}
+              {(paf.modeloC?.respondidoDiligenciaPor || lock.completionInfo.devolvidoPor) && (
+                <span className="opacity-75">
+                  {' '}
+                  · por {paf.modeloC?.respondidoDiligenciaPor || lock.completionInfo.devolvidoPor}
+                  {(paf.modeloC?.respondidoDiligenciaEm || lock.completionInfo.devolvidoEm)
+                    ? ` (${paf.modeloC?.respondidoDiligenciaEm || lock.completionInfo.devolvidoEm})`
+                    : ''}
+                </span>
+              )}
+            </p>
           </div>
         )}
 
