@@ -4724,6 +4724,45 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
               )}
 
               {/* ETAPA 5-DILIGÊNCIA: LOOP FECHADO DE DILIGÊNCIA SETORIAL */}
+              {paf.faseAtual === 'EM_DILIGENCIA_SETORIAL' && !activeDiligencia && (
+                <div className="bg-white rounded-2xl border border-amber-300 p-5 space-y-3 shadow-xs">
+                  <div className="text-sm font-bold text-amber-950 flex items-center gap-2">
+                    <MessageSquareMore className="w-4 h-4 text-amber-600" />
+                    Diligência Digital Pendente — {paf.modeloB?.diligenciaDestinoSetor || 'Setor Designado'}
+                  </div>
+                  <p className="text-xs text-slate-700">
+                    {paf.modeloB?.diligenciaMotivo || paf.diligenciasDeterminadas || 'Solicitação de diligência registrada pelo Conselheiro Relator.'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const clone = clonePaf();
+                      const nowStr = new Date().toLocaleString('pt-BR');
+                      const newDilig = {
+                        id: `dilig-rec-${Date.now()}`,
+                        pafId: clone.id,
+                        setorDestino: clone.modeloB?.diligenciaDestinoSetor || 'FISCALIZACAO',
+                        setorDestinoNome: clone.modeloB?.diligenciaDestinoSetor || 'Fiscalização',
+                        questionamento: clone.modeloB?.diligenciaMotivo || clone.diligenciasDeterminadas || 'Diligência em aberto',
+                        solicitadoPor: clone.conselheiroRelatorNome || 'Conselheiro Relator',
+                        solicitadoEm: nowStr,
+                        relatorIdRetorno: clone.conselheiroRelatorId,
+                        relatorNomeRetorno: clone.conselheiroRelatorNome,
+                        relatorCpfRetorno: clone.conselheiroRelatorCpf,
+                        relatorInscricaoRetorno: clone.conselheiroRelatorInscricao,
+                        status: 'EM_DILIGENCIA_SETORIAL' as const
+                      };
+                      clone.diligenciasRelator = [newDilig, ...(clone.diligenciasRelator || [])];
+                      clone.diligenciaAtivaId = newDilig.id;
+                      storageService.savePaf(clone);
+                      toastService.success('Diligência Restaurada', 'Formulário de resposta habilitado.');
+                    }}
+                    className="inline-flex items-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" /> Habilitar Formulário de Resposta da Diligência
+                  </button>
+                </div>
+              )}
               {paf.faseAtual === 'EM_DILIGENCIA_SETORIAL' && activeDiligencia && (
                 <div className="bg-white rounded-2xl border border-amber-200 p-5 space-y-4 shadow-xs">
                   {renderStageAccessBanner('ETAPA_DILIGENCIA_SETORIAL', lockDiligencia)}

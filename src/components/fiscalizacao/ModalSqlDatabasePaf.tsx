@@ -161,6 +161,7 @@ CREATE TABLE IF NOT EXISTS public.processos_administrativos_fiscais (
     movimentacoes JSONB DEFAULT '[]'::jsonb,
     etapas_status JSONB DEFAULT '{}'::jsonb,
     devolucoes_alteracao JSONB DEFAULT '[]'::jsonb,
+    devolutivas_ciencia JSONB DEFAULT '[]'::jsonb,
     diligencias_relator JSONB DEFAULT '[]'::jsonb,
     diligencia_ativa_id TEXT,
     codigo_rastreamento_notificacao VARCHAR(80),
@@ -199,6 +200,7 @@ ALTER TABLE public.processos_administrativos_fiscais ADD COLUMN IF NOT EXISTS mo
 ALTER TABLE public.processos_administrativos_fiscais ADD COLUMN IF NOT EXISTS modelo_g_data JSONB;
 ALTER TABLE public.processos_administrativos_fiscais ADD COLUMN IF NOT EXISTS etapas_status JSONB DEFAULT '{}'::jsonb;
 ALTER TABLE public.processos_administrativos_fiscais ADD COLUMN IF NOT EXISTS devolucoes_alteracao JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE public.processos_administrativos_fiscais ADD COLUMN IF NOT EXISTS devolutivas_ciencia JSONB DEFAULT '[]'::jsonb;
 ALTER TABLE public.processos_administrativos_fiscais ADD COLUMN IF NOT EXISTS diligencias_relator JSONB DEFAULT '[]'::jsonb;
 ALTER TABLE public.processos_administrativos_fiscais ADD COLUMN IF NOT EXISTS diligencia_ativa_id TEXT;
 ALTER TABLE public.processos_administrativos_fiscais ADD COLUMN IF NOT EXISTS codigo_rastreamento_notificacao VARCHAR(80);
@@ -482,17 +484,29 @@ CREATE INDEX IF NOT EXISTS idx_paf_diligencia_setor ON public.paf_diligencia_rel
 CREATE OR REPLACE FUNCTION public.fn_paf_loop_diligencia_relator()
 RETURNS TRIGGER AS $$
 BEGIN
-    IF NEW.status = 'RESPONDIDA_DEVOLVIDA' AND COALESCE(BTRIM(NEW.resposta_texto), '') <> '' THEN
-        UPDATE public.processos_administrativos_fiscais
+    IF NEW.status = 'RESPONDIDA_DEVOLVIDA'
+       AND COALESCE(BTRIM(NEW.resposta_texto), '') <> ''
+       AND (TG_OP = 'INSERT' OR COALESCE(OLD.status, '') <> 'RESPONDIDA_DEVOLVIDA') THEN
+        UPDATE public.processos_administrativos_fiscais paf
            SET fase_atual = 'AGUARDANDO_PLENARIA',
                passo_atual = 6,
                diligencia_ativa_id = NULL,
-               conselheiro_relator_id = COALESCE(NULLIF(BTRIM(NEW.relator_id_retorno), ''), conselheiro_relator_id),
-               conselheiro_relator_nome = COALESCE(NULLIF(BTRIM(NEW.relator_nome_retorno), ''), conselheiro_relator_nome),
-               conselheiro_relator_cpf = COALESCE(NULLIF(BTRIM(NEW.relator_cpf_retorno), ''), conselheiro_relator_cpf),
-               conselheiro_relator_inscricao = COALESCE(NULLIF(BTRIM(NEW.relator_inscricao_retorno), ''), conselheiro_relator_inscricao)
-         WHERE id = NEW.paf_id
-           AND (fase_atual = 'EM_DILIGENCIA_SETORIAL' OR diligencia_ativa_id = NEW.id);
+               conselheiro_relator_id = COALESCE(NULLIF(BTRIM(NEW.relator_id_retorno), ''), paf.conselheiro_relator_id),
+               conselheiro_relator_nome = COALESCE(NULLIF(BTRIM(NEW.relator_nome_retorno), ''), paf.conselheiro_relator_nome),
+               conselheiro_relator_cpf = COALESCE(NULLIF(BTRIM(NEW.relator_cpf_retorno), ''), paf.conselheiro_relator_cpf),
+               conselheiro_relator_inscricao = COALESCE(NULLIF(BTRIM(NEW.relator_inscricao_retorno), ''), paf.conselheiro_relator_inscricao)
+         WHERE paf.id = NEW.paf_id
+           AND (
+                 paf.diligencia_ativa_id = NEW.id
+                 OR (paf.diligencia_ativa_id IS NULL AND paf.fase_atual = 'EM_DILIGENCIA_SETORIAL')
+               )
+           AND NOT EXISTS (
+                 SELECT 1
+                   FROM public.paf_diligencia_relator other_d
+                  WHERE other_d.paf_id = NEW.paf_id
+                    AND other_d.id <> NEW.id
+                    AND other_d.status = 'EM_DILIGENCIA_SETORIAL'
+               );
     END IF;
     RETURN NEW;
 END;

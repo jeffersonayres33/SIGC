@@ -601,6 +601,8 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
     });
 
     storageService.savePaf(updated);
+    setShowDiligenciaBox(false);
+    setDiligenciaMotivo('');
     toastService.info(
       'Diligência Digital Enviada!',
       `PAF encaminhado ao setor ${setorDestLabel}. Retornará automaticamente para você após a resposta.`

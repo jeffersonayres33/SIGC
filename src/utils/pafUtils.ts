@@ -2005,11 +2005,27 @@ export function normalizePafWorkflowState(paf: ProcessoAdministrativoFiscal): Pr
 
   let rawEtapas = paf.etapasStatus ? { ...(paf.etapasStatus as Record<string, any>) } : undefined;
   let embeddedDevolutivas: PafDevolutivaCienciaItem[] | undefined;
-  if (rawEtapas && '_devolutivasCiencia' in rawEtapas) {
-    if (Array.isArray(rawEtapas._devolutivasCiencia)) {
-      embeddedDevolutivas = rawEtapas._devolutivasCiencia;
+  let embeddedDiligencias: PafDiligenciaRelator[] | undefined;
+  let embeddedDiligenciaAtivaId: string | undefined;
+  if (rawEtapas) {
+    if ('_devolutivasCiencia' in rawEtapas) {
+      if (Array.isArray(rawEtapas._devolutivasCiencia)) {
+        embeddedDevolutivas = rawEtapas._devolutivasCiencia;
+      }
+      delete rawEtapas._devolutivasCiencia;
     }
-    delete rawEtapas._devolutivasCiencia;
+    if ('_diligenciasRelator' in rawEtapas) {
+      if (Array.isArray(rawEtapas._diligenciasRelator)) {
+        embeddedDiligencias = rawEtapas._diligenciasRelator;
+      }
+      delete rawEtapas._diligenciasRelator;
+    }
+    if ('_diligenciaAtivaId' in rawEtapas) {
+      if (typeof rawEtapas._diligenciaAtivaId === 'string' && rawEtapas._diligenciaAtivaId) {
+        embeddedDiligenciaAtivaId = rawEtapas._diligenciaAtivaId;
+      }
+      delete rawEtapas._diligenciaAtivaId;
+    }
   }
 
   let nextEtapas = rawEtapas as Partial<Record<PafEtapaId, PafEtapaHistoricoStatus>> | undefined;
@@ -2017,8 +2033,19 @@ export function normalizePafWorkflowState(paf: ProcessoAdministrativoFiscal): Pr
     Array.isArray(paf.devolutivasCiencia) && paf.devolutivasCiencia.length > 0
       ? paf.devolutivasCiencia
       : embeddedDevolutivas;
+  const resolvedDiligencias =
+    Array.isArray(paf.diligenciasRelator) && paf.diligenciasRelator.length > 0
+      ? paf.diligenciasRelator
+      : embeddedDiligencias;
+  const resolvedDiligenciaAtivaId = paf.diligenciaAtivaId || embeddedDiligenciaAtivaId;
 
-  if (paf.faseAtual === 'EM_DILIGENCIA_SETORIAL' && getActiveDiligenciaPaf(paf)) {
+  const pafWithResolved: ProcessoAdministrativoFiscal = {
+    ...paf,
+    ...(resolvedDiligencias ? { diligenciasRelator: resolvedDiligencias } : {}),
+    ...(resolvedDiligenciaAtivaId ? { diligenciaAtivaId: resolvedDiligenciaAtivaId } : {})
+  };
+
+  if (pafWithResolved.faseAtual === 'EM_DILIGENCIA_SETORIAL' && getActiveDiligenciaPaf(pafWithResolved)) {
     const prevDil = nextEtapas?.ETAPA_DILIGENCIA_SETORIAL;
     if (prevDil?.concluida) {
       nextEtapas = {
@@ -2053,7 +2080,7 @@ export function normalizePafWorkflowState(paf: ProcessoAdministrativoFiscal): Pr
   }
 
   return {
-    ...paf,
+    ...pafWithResolved,
     ...(nextEtapas ? { etapasStatus: nextEtapas } : {}),
     ...(resolvedDevolutivas ? { devolutivasCiencia: resolvedDevolutivas } : {})
   };

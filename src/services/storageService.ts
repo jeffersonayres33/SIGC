@@ -1388,6 +1388,62 @@ class StorageService {
   private recentlyProcessedRemoteEvents = new Map<string, number>();
   private recentlyToastedEvents = new Map<string, number>();
   private lastSeenRemoteUpdatedAt = new Map<string, string>();
+  private missingTableColumns = new Map<string, Set<string>>();
+  private syncedRespondedDiligenciaIds = new Set<string>();
+
+  private extractMissingColumnName(error: any): string | null {
+    const msg = String(error?.message || error?.details || '');
+    if (!msg) return null;
+    const pgrstMatch = msg.match(/Could not find the '([^']+)' column/i);
+    if (pgrstMatch?.[1]) return pgrstMatch[1];
+    const pgMatchQuoted = msg.match(/column "([^"]+)"(?: of relation "[^"]+")? does not exist/i);
+    if (pgMatchQuoted?.[1]) return pgMatchQuoted[1];
+    const pgMatchBare = msg.match(/column (?:[a-zA-Z0-9_]+\.)?([a-zA-Z0-9_]+) does not exist/i);
+    if (pgMatchBare?.[1]) return pgMatchBare[1];
+    return null;
+  }
+
+  private async upsertRowResilient(
+    table: string,
+    rawPayload: Record<string, any>,
+    onConflict: string
+  ): Promise<{ error: any }> {
+    const payload: Record<string, any> = { ...rawPayload };
+    const cachedMissing = this.missingTableColumns.get(table);
+    if (cachedMissing) {
+      cachedMissing.forEach(col => {
+        delete payload[col];
+      });
+    }
+
+    let lastError: any = null;
+    for (let attempt = 0; attempt < 25; attempt++) {
+      const { error } = await supabase.from(table).upsert(payload, { onConflict });
+      if (!error) return { error: null };
+      lastError = error;
+
+      const msg = String(error.message || '');
+      const isMissingCol =
+        error.code === '42703' ||
+        error.code === 'PGRST204' ||
+        msg.includes('schema cache') ||
+        msg.includes('does not exist') ||
+        msg.includes('column');
+      if (!isMissingCol) return { error };
+
+      const colName = this.extractMissingColumnName(error);
+      if (colName && colName in payload) {
+        if (!this.missingTableColumns.has(table)) {
+          this.missingTableColumns.set(table, new Set());
+        }
+        this.missingTableColumns.get(table)!.add(colName);
+        delete payload[colName];
+        continue;
+      }
+      return { error };
+    }
+    return { error: lastError };
+  }
 
   private markLocalMutation(table: string, id: string) {
     if (!id) return;
@@ -1754,8 +1810,14 @@ class StorageService {
       parecerJuridicoResponsavel: r.parecer_juridico_responsavel || undefined,
       parecerJuridicoSugestao: r.parecer_juridico_sugestao || undefined,
       diligenciasDeterminadas: r.diligencias_determinadas || undefined,
-      diligenciasRelator: Array.isArray(r.diligencias_relator) ? r.diligencias_relator : undefined,
-      diligenciaAtivaId: r.diligencia_ativa_id || undefined,
+      diligenciasRelator: Array.isArray(r.diligencias_relator)
+        ? r.diligencias_relator
+        : (r.etapas_status && Array.isArray(r.etapas_status._diligenciasRelator) ? r.etapas_status._diligenciasRelator : undefined),
+      diligenciaAtivaId:
+        r.diligencia_ativa_id ||
+        (r.etapas_status && typeof r.etapas_status._diligenciaAtivaId === 'string' && r.etapas_status._diligenciaAtivaId
+          ? r.etapas_status._diligenciaAtivaId
+          : undefined),
       conselheiroRelatorId: r.conselheiro_relator_id || undefined,
       conselheiroRelatorCpf: r.conselheiro_relator_cpf || undefined,
       conselheiroRelatorInscricao: r.conselheiro_relator_inscricao || undefined,
@@ -1988,6 +2050,10 @@ class StorageService {
       const mapped = this.mapPafRow(row);
       const idx = this.pafs.findIndex(p => p.id === mapped.id);
       const prev = idx >= 0 ? this.pafs[idx] : undefined;
+      // Protege o estado recém-salvo localmente contra ecos de realtime / triggers / fetch incremental
+      if (!fromRemoteOther && prev) {
+        return;
+      }
       if (idx >= 0) this.pafs[idx] = mapped;
       else this.pafs.unshift(mapped);
       safeSetLocalStorage(STORAGE_KEYS.PAFS, this.pafs);
@@ -2659,11 +2725,16 @@ class StorageService {
       }
 
       if (!pafRes.error && Array.isArray(pafRes.data)) {
+        const localById = new Map(this.pafs.map(p => [p.id, p]));
         const remotePafs = pafRes.data
           .filter((r: any) => !this.isPendingDelete('processos_administrativos_fiscais', r.id))
           .map((r: any) => {
             if (r.updated_at) this.lastSeenRemoteUpdatedAt.set(`processos_administrativos_fiscais:${r.id}`, String(r.updated_at));
-            return this.mapPafRow(r);
+            const mapped = this.mapPafRow(r);
+            if (this.isRecentLocalMutation('processos_administrativos_fiscais', mapped.id, 15000)) {
+              return localById.get(mapped.id) || mapped;
+            }
+            return mapped;
           });
         const remoteIds = new Set(remotePafs.map(rp => rp.id));
         const pendingLocalPafs = this.pafs.filter(
@@ -3854,11 +3925,16 @@ class StorageService {
           console.warn('Erro ao carregar processos_administrativos_fiscais do Supabase:', pafErr.message);
         } else if (pafData && Array.isArray(pafData)) {
           const offlineIds = new Set(this.offlineQueue.map(q => q.id));
+          const localById = new Map(this.pafs.map(p => [p.id, p]));
           const remotePafs: ProcessoAdministrativoFiscal[] = pafData
             .filter((r: any) => !this.isPendingDelete('processos_administrativos_fiscais', r.id))
             .map((r: any) => {
               if (r.updated_at) this.lastSeenRemoteUpdatedAt.set(`processos_administrativos_fiscais:${r.id}`, String(r.updated_at));
-              return this.mapPafRow(r);
+              const mapped = this.mapPafRow(r);
+              if (this.isRecentLocalMutation('processos_administrativos_fiscais', mapped.id, 15000)) {
+                return localById.get(mapped.id) || mapped;
+              }
+              return mapped;
             });
 
           const remoteIds = new Set(remotePafs.map(rp => rp.id));
@@ -8684,49 +8760,15 @@ class StorageService {
           movimentacoes: paf.movimentacoes || [],
           etapas_status: {
             ...(paf.etapasStatus || {}),
-            _devolutivasCiencia: paf.devolutivasCiencia || []
+            _devolutivasCiencia: paf.devolutivasCiencia || [],
+            _diligenciasRelator: paf.diligenciasRelator || [],
+            _diligenciaAtivaId: paf.diligenciaAtivaId || null
           },
           devolucoes_alteracao: paf.devolucoesAlteracao || [],
           devolutivas_ciencia: paf.devolutivasCiencia || [],
           updated_at_local: paf.updatedAt || new Date().toLocaleString('pt-BR')
         };
-        let { error } = await supabase.from('processos_administrativos_fiscais').upsert(payload, { onConflict: 'id' });
-        if (error && (error.code === '42703' || error.message.includes('column') || error.message.includes('schema cache'))) {
-          const {
-            defesa_pendente_acao: _d1,
-            defesa_recebida_em: _d2,
-            defesa_resposta_formulario_id: _d3,
-            novo_auto_pendente_acao: _n1,
-            novo_auto_criado_em: _n2,
-            origem_instauracao: _n3,
-            regras_aplicadas: _n4,
-            alerta_regra_texto: _n5,
-            setor_atribuido_regra: _n6,
-            conselheiro_relator_id: _c1,
-            conselheiro_relator_cpf: _c2,
-            conselheiro_relator_inscricao: _c3,
-            pauta_plenaria_id: _p1,
-            passo_atual: _p2,
-            suspensao_diretoria_art32: _p3,
-            modelo_a_data: _ma,
-            modelo_b_data: _mb,
-            modelo_c_data: _mc,
-            modelo_d_data: _md,
-            modelo_e_data: _me,
-            modelo_f_data: _mf,
-            modelo_g_data: _mg,
-            etapas_status: _es,
-            devolucoes_alteracao: _da,
-            devolutivas_ciencia: _dc1,
-            diligencias_relator: _dr1,
-            diligencia_ativa_id: _dr2,
-            codigo_rastreamento_notificacao: _cr1,
-            qr_code_pix_payload: _qr1,
-            ...legacyPayload
-          } = payload;
-          const retry = await supabase.from('processos_administrativos_fiscais').upsert(legacyPayload, { onConflict: 'id' });
-          error = retry.error;
-        }
+        const { error } = await this.upsertRowResilient('processos_administrativos_fiscais', payload, 'id');
         if (error) {
           console.warn('Aviso Supabase ao salvar PAF:', error.message);
         }
@@ -8767,8 +8809,22 @@ class StorageService {
         }, { onConflict: 'paf_id' });
       }
       if (Array.isArray(paf.diligenciasRelator) && paf.diligenciasRelator.length > 0) {
-        for (const d of paf.diligenciasRelator) {
-          await supabase.from('paf_diligencia_relator').upsert({
+        const inActiveDiligencia =
+          paf.faseAtual === 'EM_DILIGENCIA_SETORIAL' || Boolean(paf.diligenciaAtivaId);
+        const diligenciasToSync = paf.diligenciasRelator.filter(d => {
+          // Nunca re-envia diligências antigas RESPONDIDA_DEVOLVIDA enquanto houver nova diligência ativa
+          // (evita que triggers de versões anteriores devolvam o PAF erroneamente ao Relator)
+          if (inActiveDiligencia) {
+            return d.status === 'EM_DILIGENCIA_SETORIAL' || d.id === paf.diligenciaAtivaId;
+          }
+          if (d.status === 'RESPONDIDA_DEVOLVIDA' && this.syncedRespondedDiligenciaIds.has(d.id)) {
+            return false;
+          }
+          return true;
+        });
+
+        for (const d of diligenciasToSync) {
+          const { error: dilErr } = await supabase.from('paf_diligencia_relator').upsert({
             id: d.id,
             paf_id: paf.id,
             setor_destino: d.setorDestino,
@@ -8786,6 +8842,9 @@ class StorageService {
             respondido_em: d.respondidoEm || null,
             anexos_resposta: d.anexosResposta || []
           }, { onConflict: 'id' });
+          if (!dilErr && d.status === 'RESPONDIDA_DEVOLVIDA') {
+            this.syncedRespondedDiligenciaIds.add(d.id);
+          }
         }
       }
       if (paf.modeloB) {
