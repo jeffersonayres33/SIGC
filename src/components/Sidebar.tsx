@@ -38,6 +38,11 @@ import { CouncilConfig, storageService } from '../services/storageService';
 import { toastService } from '../services/toastService';
 import { hasModulePermission, isMasterDeveloper } from '../utils/permissionUtils';
 import { evaluatePafVisualRules } from '../utils/pafRuleEngine';
+import {
+  canUserGiveCienciaDevolutiva,
+  getPendingDevolutivasCienciaPaf,
+  resolveUserPafCompetencias
+} from '../utils/pafUtils';
 import { SIGCON_LOGO } from '../constants/assets';
 
 export type MainSection = 
@@ -154,6 +159,43 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const supabaseInfo = storageService.getSupabaseStatus();
   const pafsAll = storageService.getPafs();
+  const funcionariosSidebar = storageService.getFuncionarios();
+  const mandatosVigentesSidebar = authUser
+    ? storageService
+        .getMandatosByProfissional(authUser.id, authUser.documentoLimpo || authUser.documento, authUser.numeroInscricao)
+        .filter(m => storageService.isMandatoVigente(m))
+    : [];
+  const pafAccessInterno = resolveUserPafCompetencias({
+    authUser,
+    currentRole,
+    viewerContext: 'INTERNO',
+    funcionarios: funcionariosSidebar,
+    mandatosUsuario: mandatosVigentesSidebar
+  });
+  const pafAccessConselheiro = resolveUserPafCompetencias({
+    authUser,
+    currentRole,
+    viewerContext: 'PORTAL_CONSELHEIRO',
+    funcionarios: funcionariosSidebar,
+    mandatosUsuario: mandatosVigentesSidebar
+  });
+  const pafAccessDiretoria = resolveUserPafCompetencias({
+    authUser,
+    currentRole,
+    viewerContext: 'PORTAL_DIRETORIA',
+    funcionarios: funcionariosSidebar,
+    mandatosUsuario: mandatosVigentesSidebar
+  });
+
+  const pafsDevolutivaInternoCount =
+    isInternalAdmin && checkPerm('paf')
+      ? pafsAll.filter(p =>
+          getPendingDevolutivasCienciaPaf(p).some(item =>
+            canUserGiveCienciaDevolutiva(p, item, pafAccessInterno, authUser)
+          )
+        ).length
+      : 0;
+
   const pafsDefesaPendenteCount = (isInternalAdmin && checkPerm('paf')) ? pafsAll.filter(p => Boolean(p.defesaPendenteAcao)).length : 0;
   const pafsNovoAutoCount = (isInternalAdmin && checkPerm('paf'))
     ? pafsAll.filter(p => evaluatePafVisualRules(p, councilConfig.pafRegrasVisuais).notifyBlueMenu).length
@@ -161,6 +203,37 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const canAccessConselheiro = checkPerm('portal_profissional_conselheiro');
   const canAccessDiretoria = checkPerm('portal_profissional_diretoria');
   const userDocLimpo = (authUser?.documentoLimpo || authUser?.documento || '').replace(/\D/g, '');
+  const pafsDevolutivaConselheiroCount = canAccessConselheiro
+    ? pafsAll.filter(p => {
+        const pending = getPendingDevolutivasCienciaPaf(p);
+        if (pending.length === 0) return false;
+        const forConselheiro = pending.some(
+          item =>
+            item.destinoCompetencia === 'CONSELHEIRO' ||
+            item.solicitanteCompetencia === 'CONSELHEIRO' ||
+            p.faseAtual === 'AGUARDANDO_PLENARIA'
+        );
+        if (!forConselheiro) return false;
+        if (isInternalAdmin) return true;
+        return pending.some(item => canUserGiveCienciaDevolutiva(p, item, pafAccessConselheiro, authUser));
+      }).length
+    : 0;
+  const pafsDevolutivaDiretoriaCount = canAccessDiretoria
+    ? pafsAll.filter(p => {
+        const pending = getPendingDevolutivasCienciaPaf(p);
+        if (pending.length === 0) return false;
+        const forDiretoria = pending.some(
+          item =>
+            item.destinoCompetencia === 'DIRETORIA' ||
+            item.solicitanteCompetencia === 'DIRETORIA' ||
+            p.faseAtual === 'AGUARDANDO_AD_REFERENDUM' ||
+            p.faseAtual === 'AGUARDANDO_RELATOR_DIRETORIA'
+        );
+        if (!forDiretoria) return false;
+        if (isInternalAdmin) return true;
+        return pending.some(item => canUserGiveCienciaDevolutiva(p, item, pafAccessDiretoria, authUser));
+      }).length
+    : 0;
   const pafsConselheiroCount = canAccessConselheiro
     ? pafsAll.filter(p => {
         if (p.faseAtual !== 'AGUARDANDO_PLENARIA') return false;
@@ -179,6 +252,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         p => p.faseAtual === 'AGUARDANDO_AD_REFERENDUM' || p.faseAtual === 'AGUARDANDO_RELATOR_DIRETORIA'
       ).length
     : 0;
+  const portalInscritoDevolutivaCount = pafsDevolutivaConselheiroCount + pafsDevolutivaDiretoriaCount;
 
   return (
     <>
@@ -452,6 +526,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <div className="flex items-center space-x-2">
                   <Scale className="w-3.5 h-3.5 text-purple-600" />
                   <span>Jurídico & Dívida Ativa</span>
+                  {!openGroups.juridico && checkPerm('paf') && pafsDevolutivaInternoCount > 0 && (
+                    <span
+                      className="w-2.5 h-2.5 rounded-full bg-violet-600 border border-violet-800 animate-pulse shadow-2xs shrink-0"
+                      title={`${pafsDevolutivaInternoCount} devolutiva(s) de diligência/devolução aguardando ciência no PAF`}
+                    />
+                  )}
                   {!openGroups.juridico && checkPerm('paf') && pafsNovoAutoCount > 0 && (
                     <span
                       className="w-2.5 h-2.5 rounded-full bg-blue-600 border border-blue-800 shadow-2xs shrink-0"
@@ -500,8 +580,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         )}
                         <span className="truncate">PAF – Proc. Admin. Fiscal</span>
                       </span>
-                      {(pafsNovoAutoCount > 0 || pafsDefesaPendenteCount > 0) && (
+                      {(pafsDevolutivaInternoCount > 0 || pafsNovoAutoCount > 0 || pafsDefesaPendenteCount > 0) && (
                         <span className="ml-1.5 inline-flex items-center gap-1 shrink-0">
+                          {pafsDevolutivaInternoCount > 0 && (
+                            <span
+                              className="inline-flex items-center gap-0.5 bg-violet-600 text-white px-1.5 py-0.5 rounded-full text-[10px] font-extrabold tabular-nums animate-pulse"
+                              title={`${pafsDevolutivaInternoCount} retorno(s) de diligência/devolução aguardando ciência`}
+                            >
+                              {pafsDevolutivaInternoCount}
+                            </span>
+                          )}
                           {pafsNovoAutoCount > 0 && (
                             <span
                               className="text-[10px] font-extrabold text-blue-800 bg-blue-100 px-1 rounded tabular-nums"
@@ -540,6 +628,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <div className="flex items-center space-x-2">
                   <Compass className="w-3.5 h-3.5 text-emerald-600" />
                   <span>Fiscalização</span>
+                  {!openGroups.fiscalizacao && checkPerm('paf') && pafsDevolutivaInternoCount > 0 && (
+                    <span
+                      className="w-2.5 h-2.5 rounded-full bg-violet-600 border border-violet-800 animate-pulse shadow-2xs shrink-0"
+                      title={`${pafsDevolutivaInternoCount} devolutiva(s) aguardando ciência no PAF`}
+                    />
+                  )}
                   {!openGroups.fiscalizacao && checkPerm('paf') && pafsNovoAutoCount > 0 && (
                     <span
                       className="w-2.5 h-2.5 rounded-full bg-blue-600 border border-blue-800 shadow-2xs shrink-0"
@@ -617,8 +711,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         )}
                         <span className="truncate">PAF – Processo Admin. Fiscal</span>
                       </span>
-                      {(pafsNovoAutoCount > 0 || pafsDefesaPendenteCount > 0) && (
+                      {(pafsDevolutivaInternoCount > 0 || pafsNovoAutoCount > 0 || pafsDefesaPendenteCount > 0) && (
                         <span className="ml-1.5 inline-flex items-center gap-1 shrink-0">
+                          {pafsDevolutivaInternoCount > 0 && (
+                            <span
+                              className="inline-flex items-center gap-0.5 bg-violet-600 text-white px-1.5 py-0.5 rounded-full text-[10px] font-extrabold tabular-nums animate-pulse"
+                              title={`${pafsDevolutivaInternoCount} retorno(s) de diligência/devolução aguardando ciência`}
+                            >
+                              {pafsDevolutivaInternoCount}
+                            </span>
+                          )}
                           {pafsNovoAutoCount > 0 && (
                             <span
                               className="text-[10px] font-extrabold text-blue-800 bg-blue-100 px-1 rounded tabular-nums"
@@ -790,6 +892,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <div className="flex items-center space-x-2">
                   <UserCheck className="w-4 h-4 text-cyan-500" />
                   <span>Portal do Inscrito</span>
+                  {!openGroups.portalInscrito && portalInscritoDevolutivaCount > 0 && (
+                    <span
+                      className="px-1.5 py-0.2 rounded-full bg-violet-600 text-white text-[10px] font-extrabold tabular-nums animate-pulse"
+                      title={`${portalInscritoDevolutivaCount} devolutiva(s) aguardando ciência`}
+                    >
+                      {portalInscritoDevolutivaCount}
+                    </span>
+                  )}
                 </div>
                 {openGroups.portalInscrito ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
               </button>
@@ -810,6 +920,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         <div className="flex items-center space-x-2">
                           <User className="w-3.5 h-3.5 text-cyan-600" />
                           <span>Profissional</span>
+                          {!openGroups.portalProfissional && portalInscritoDevolutivaCount > 0 && (
+                            <span
+                              className="px-1.5 py-0.2 rounded-full bg-violet-600 text-white text-[10px] font-extrabold tabular-nums animate-pulse"
+                              title={`${portalInscritoDevolutivaCount} devolutiva(s) aguardando ciência`}
+                            >
+                              {portalInscritoDevolutivaCount}
+                            </span>
+                          )}
                         </div>
                         {openGroups.portalProfissional ? <ChevronDown className="w-3 h-3 text-slate-400" /> : <ChevronRight className="w-3 h-3 text-slate-400" />}
                       </button>
@@ -899,15 +1017,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                 <Gavel className="w-3 h-3" />
                                 <span>Conselheiro</span>
                               </span>
-                              {pafsConselheiroCount > 0 && (
-                                <span
-                                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums ${
-                                    activeSection === 'portal_profissional_conselheiro'
-                                      ? 'bg-white/20 text-white'
-                                      : 'bg-indigo-100 text-indigo-800'
-                                  }`}
-                                >
-                                  {pafsConselheiroCount}
+                              {(pafsDevolutivaConselheiroCount > 0 || pafsConselheiroCount > 0) && (
+                                <span className="inline-flex items-center gap-1">
+                                  {pafsDevolutivaConselheiroCount > 0 && (
+                                    <span
+                                      className="px-1.5 py-0.2 rounded-full text-[10px] font-extrabold tabular-nums bg-violet-600 text-white animate-pulse"
+                                      title={`${pafsDevolutivaConselheiroCount} devolutiva(s) aguardando ciência`}
+                                    >
+                                      {pafsDevolutivaConselheiroCount}
+                                    </span>
+                                  )}
+                                  {pafsConselheiroCount > 0 && (
+                                    <span
+                                      className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums ${
+                                        activeSection === 'portal_profissional_conselheiro'
+                                          ? 'bg-white/20 text-white'
+                                          : 'bg-indigo-100 text-indigo-800'
+                                      }`}
+                                    >
+                                      {pafsConselheiroCount}
+                                    </span>
+                                  )}
                                 </span>
                               )}
                             </button>
@@ -926,15 +1056,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                 <Landmark className="w-3 h-3" />
                                 <span>Diretoria</span>
                               </span>
-                              {pafsDiretoriaCount > 0 && (
-                                <span
-                                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums ${
-                                    activeSection === 'portal_profissional_diretoria'
-                                      ? 'bg-white/20 text-white'
-                                      : 'bg-amber-100 text-amber-800'
-                                  }`}
-                                >
-                                  {pafsDiretoriaCount}
+                              {(pafsDevolutivaDiretoriaCount > 0 || pafsDiretoriaCount > 0) && (
+                                <span className="inline-flex items-center gap-1">
+                                  {pafsDevolutivaDiretoriaCount > 0 && (
+                                    <span
+                                      className="px-1.5 py-0.2 rounded-full text-[10px] font-extrabold tabular-nums bg-violet-600 text-white animate-pulse"
+                                      title={`${pafsDevolutivaDiretoriaCount} devolutiva(s) aguardando ciência`}
+                                    >
+                                      {pafsDevolutivaDiretoriaCount}
+                                    </span>
+                                  )}
+                                  {pafsDiretoriaCount > 0 && (
+                                    <span
+                                      className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums ${
+                                        activeSection === 'portal_profissional_diretoria'
+                                          ? 'bg-white/20 text-white'
+                                          : 'bg-amber-100 text-amber-800'
+                                      }`}
+                                    >
+                                      {pafsDiretoriaCount}
+                                    </span>
+                                  )}
                                 </span>
                               )}
                             </button>

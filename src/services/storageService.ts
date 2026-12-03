@@ -1475,7 +1475,7 @@ class StorageService {
   }
 
   private shouldNotifyUserForRemoteEvent(
-    kind: 'PAF_DEFESA' | 'PAF_NOVO_AUTO' | 'PAF_MOVIMENTACAO' | 'PROTOCOLO_NOVO' | 'PROTOCOLO_ATUALIZADO' | 'TERMO_ONLINE',
+    kind: 'PAF_DEFESA' | 'PAF_NOVO_AUTO' | 'PAF_MOVIMENTACAO' | 'PAF_DEVOLUTIVA' | 'PROTOCOLO_NOVO' | 'PROTOCOLO_ATUALIZADO' | 'TERMO_ONLINE',
     data: any
   ): boolean {
     const user = this.currentAuthUser;
@@ -1493,9 +1493,9 @@ class StorageService {
     if (user.tipo === 'PROFISSIONAL' || user.role === 'PORTAL_PROFISSIONAL') {
       const targetDoc = this.normDigitsOnly(data?.documentoInteressado || data?.autorDocumento);
       if (userDoc && targetDoc && userDoc === targetDoc) return true;
-      // Conselheiros/Diretoria com acesso PAF recebem alertas de PAFs encaminhados para relatoria/plenária/diretoria
+      // Conselheiros/Diretoria com acesso PAF recebem alertas de PAFs encaminhados para relatoria/plenária/diretoria ou devolutivas
       if (
-        (kind === 'PAF_MOVIMENTACAO' || kind === 'PAF_DEFESA') &&
+        (kind === 'PAF_MOVIMENTACAO' || kind === 'PAF_DEFESA' || kind === 'PAF_DEVOLUTIVA') &&
         this.mandatosConselheiroDiretoria.some(
           m => m.ativo && this.normDigitsOnly(m.profissionalCpf) === userDoc
         )
@@ -1510,10 +1510,23 @@ class StorageService {
   }
 
   private emitRemoteMovementToast(
-    kind: 'PAF_DEFESA' | 'PAF_NOVO_AUTO' | 'PAF_MOVIMENTACAO' | 'PROTOCOLO_NOVO' | 'PROTOCOLO_ATUALIZADO' | 'TERMO_ONLINE',
+    kind: 'PAF_DEFESA' | 'PAF_NOVO_AUTO' | 'PAF_MOVIMENTACAO' | 'PAF_DEVOLUTIVA' | 'PROTOCOLO_NOVO' | 'PROTOCOLO_ATUALIZADO' | 'TERMO_ONLINE',
     data: any
   ) {
     if (!this.shouldNotifyUserForRemoteEvent(kind, data)) return;
+
+    if (kind === 'PAF_DEVOLUTIVA') {
+      const latestPending = Array.isArray(data?.devolutivasCiencia)
+        ? data.devolutivasCiencia.find((d: any) => Boolean(d?.pendenteCiencia))
+        : undefined;
+      const key = `PAF_DEVOLUTIVA:${data?.id}:${latestPending?.id || ''}`;
+      if (!this.shouldToastEvent(key)) return;
+      const desc = latestPending
+        ? `PAF nº ${data.numeroProcessoFisc} (${data.empresaRazaoSocial}): ${latestPending.titulo} — ${latestPending.setorOrigem} → ${latestPending.setorDestino}. Abra o PAF para dar ciência.`
+        : `PAF nº ${data.numeroProcessoFisc} (${data.empresaRazaoSocial}) possui retorno de diligência/devolução aguardando ciência.`;
+      toastService.warning('Devolutiva no PAF Aguardando Ciência', desc);
+      return;
+    }
 
     if (kind === 'PAF_DEFESA') {
       const key = `PAF_DEFESA:${data.id}:${data.defesaProtocoloNumero || data.defesaRecebidaEm || ''}`;
@@ -1817,6 +1830,9 @@ class StorageService {
       movimentacoes: Array.isArray(r.movimentacoes) ? r.movimentacoes : [],
       etapasStatus: r.etapas_status || undefined,
       devolucoesAlteracao: Array.isArray(r.devolucoes_alteracao) ? r.devolucoes_alteracao : undefined,
+      devolutivasCiencia: Array.isArray(r.devolutivas_ciencia)
+        ? r.devolutivas_ciencia
+        : (r.etapas_status && Array.isArray(r.etapas_status._devolutivasCiencia) ? r.etapas_status._devolutivasCiencia : undefined),
       updatedAt: r.updated_at_local || undefined
     });
   }
@@ -1977,7 +1993,15 @@ class StorageService {
       safeSetLocalStorage(STORAGE_KEYS.PAFS, this.pafs);
 
       if (notifyToast && fromRemoteOther) {
-        if (mapped.defesaPendenteAcao && (!prev || !prev.defesaPendenteAcao || prev.defesaRespostaFormularioId !== mapped.defesaRespostaFormularioId)) {
+        const prevPendingIds = new Set(
+          (prev?.devolutivasCiencia || []).filter(d => d.pendenteCiencia).map(d => d.id)
+        );
+        const hasNewDevolutiva = (mapped.devolutivasCiencia || []).some(
+          d => d.pendenteCiencia && !prevPendingIds.has(d.id)
+        );
+        if (hasNewDevolutiva) {
+          this.emitRemoteMovementToast('PAF_DEVOLUTIVA', mapped);
+        } else if (mapped.defesaPendenteAcao && (!prev || !prev.defesaPendenteAcao || prev.defesaRespostaFormularioId !== mapped.defesaRespostaFormularioId)) {
           this.emitRemoteMovementToast('PAF_DEFESA', mapped);
         } else if (!prev && mapped.novoAutoPendenteAcao) {
           this.emitRemoteMovementToast('PAF_NOVO_AUTO', mapped);
@@ -2670,7 +2694,15 @@ class StorageService {
         this.pafs = normalizedPafs;
         normalizedPafs.forEach((p: ProcessoAdministrativoFiscal) => {
           const prev = prevMap.get(p.id);
-          if (p.defesaPendenteAcao && (!prev || !prev.defesaPendenteAcao || prev.defesaRespostaFormularioId !== p.defesaRespostaFormularioId)) {
+          const prevPendingIds = new Set(
+            (prev?.devolutivasCiencia || []).filter(d => d.pendenteCiencia).map(d => d.id)
+          );
+          const hasNewDevolutiva = (p.devolutivasCiencia || []).some(
+            d => d.pendenteCiencia && !prevPendingIds.has(d.id)
+          );
+          if (hasNewDevolutiva) {
+            this.emitRemoteMovementToast('PAF_DEVOLUTIVA', p);
+          } else if (p.defesaPendenteAcao && (!prev || !prev.defesaPendenteAcao || prev.defesaRespostaFormularioId !== p.defesaRespostaFormularioId)) {
             this.emitRemoteMovementToast('PAF_DEFESA', p);
           } else if (!prev && p.novoAutoPendenteAcao) {
             this.emitRemoteMovementToast('PAF_NOVO_AUTO', p);
@@ -8650,8 +8682,12 @@ class StorageService {
           status_geral: paf.statusGeral,
           pecas_processuais: paf.pecasProcessuais || [],
           movimentacoes: paf.movimentacoes || [],
-          etapas_status: paf.etapasStatus || null,
+          etapas_status: {
+            ...(paf.etapasStatus || {}),
+            _devolutivasCiencia: paf.devolutivasCiencia || []
+          },
           devolucoes_alteracao: paf.devolucoesAlteracao || [],
+          devolutivas_ciencia: paf.devolutivasCiencia || [],
           updated_at_local: paf.updatedAt || new Date().toLocaleString('pt-BR')
         };
         let { error } = await supabase.from('processos_administrativos_fiscais').upsert(payload, { onConflict: 'id' });
@@ -8681,6 +8717,7 @@ class StorageService {
             modelo_g_data: _mg,
             etapas_status: _es,
             devolucoes_alteracao: _da,
+            devolutivas_ciencia: _dc1,
             diligencias_relator: _dr1,
             diligencia_ativa_id: _dr2,
             codigo_rastreamento_notificacao: _cr1,

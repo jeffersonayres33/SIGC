@@ -16,13 +16,27 @@ import {
   ChevronDown,
   Menu,
   LogOut,
-  Briefcase
+  Briefcase,
+  Bell,
+  ArrowRight
 } from 'lucide-react';
 import { UserRole, AuthUser } from '../types';
 import { CouncilConfig, storageService } from '../services/storageService';
 import { toastService } from '../services/toastService';
 import { isMasterDeveloper } from '../utils/permissionUtils';
 import { SIGCON_LOGO } from '../constants/assets';
+
+export interface PafDevolutivaNotificationItem {
+  id: string;
+  pafId: string;
+  numeroProcessoFisc: string;
+  empresaRazaoSocial: string;
+  titulo: string;
+  resumo: string;
+  respondidoPor: string;
+  respondidoEm: string;
+  targetSection: 'paf' | 'conselheiro' | 'diretoria';
+}
 
 interface NavbarProps {
   currentRole: UserRole;
@@ -38,6 +52,8 @@ interface NavbarProps {
   onLogout?: () => void;
   onSwitchProfile?: (targetTipo: 'FUNCIONARIO' | 'PROFISSIONAL') => void;
   onOpenUserProfile?: () => void;
+  pafDevolutivaNotifications?: PafDevolutivaNotificationItem[];
+  onOpenDevolutivaNotification?: (item: PafDevolutivaNotificationItem) => void;
 }
 
 const ROLES_LIST: { role: UserRole; label: string; icon: any; color: string; badgeColor: string }[] = [
@@ -63,9 +79,12 @@ export const Navbar: React.FC<NavbarProps> = ({
   authUser,
   onLogout,
   onSwitchProfile,
-  onOpenUserProfile
+  onOpenUserProfile,
+  pafDevolutivaNotifications = [],
+  onOpenDevolutivaNotification
 }) => {
   const [showRoleMenu, setShowRoleMenu] = useState(false);
+  const [showDevolutivaMenu, setShowDevolutivaMenu] = useState(false);
 
   const activeRoleConfig = ROLES_LIST.find(r => r.role === currentRole) || ROLES_LIST[0];
   const Icon = activeRoleConfig.icon;
@@ -192,10 +211,92 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
         </div>
 
-        {/* Right: Profile Switcher, Role & Sair */}
+        {/* Right: Notifications, Profile Switcher, Role & Sair */}
         <div className="flex items-center space-x-1.5 sm:space-x-2 shrink-0">
+          {pafDevolutivaNotifications.length > 0 && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowDevolutivaMenu(prev => !prev)}
+                className="relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-violet-50 hover:bg-violet-100 text-violet-900 border border-violet-300 text-xs font-bold transition-colors cursor-pointer shadow-2xs"
+                title={`${pafDevolutivaNotifications.length} retorno(s) de diligência ou devolução aguardando ciência`}
+              >
+                <Bell className="w-4 h-4 text-violet-600 animate-bounce shrink-0" />
+                <span className="hidden lg:inline">Devolutivas PAF</span>
+                <span className="px-1.5 py-0.5 rounded-full bg-violet-600 text-white text-[10px] font-extrabold tabular-nums">
+                  {pafDevolutivaNotifications.length}
+                </span>
+              </button>
 
-
+              {showDevolutivaMenu && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setShowDevolutivaMenu(false)}
+                    aria-hidden="true"
+                  />
+                  <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-2xl border border-violet-200 shadow-2xl z-50 overflow-hidden">
+                    <div className="bg-violet-600 text-white px-4 py-2.5 flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Bell className="w-4 h-4 shrink-0" />
+                        <span className="text-xs font-extrabold uppercase tracking-wide">
+                          Devolutivas Aguardando Ciência ({pafDevolutivaNotifications.length})
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowDevolutivaMenu(false)}
+                        className="text-violet-100 hover:text-white text-xs font-bold cursor-pointer"
+                      >
+                        Fechar
+                      </button>
+                    </div>
+                    <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                      {pafDevolutivaNotifications.map(item => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            setShowDevolutivaMenu(false);
+                            onOpenDevolutivaNotification?.(item);
+                          }}
+                          className="w-full text-left px-4 py-3 hover:bg-violet-50/80 transition-colors cursor-pointer flex items-start justify-between gap-3"
+                        >
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono text-xs font-extrabold text-violet-900">
+                                PAF {item.numeroProcessoFisc}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded bg-violet-100 text-violet-800 text-[10px] font-bold">
+                                {item.targetSection === 'conselheiro'
+                                  ? 'Conselheiro'
+                                  : item.targetSection === 'diretoria'
+                                  ? 'Diretoria'
+                                  : 'PAF'}
+                              </span>
+                            </div>
+                            <p className="text-[11px] font-bold text-slate-900 truncate">
+                              {item.titulo}
+                            </p>
+                            <p className="text-[11px] text-slate-600 line-clamp-2">
+                              {item.empresaRazaoSocial} — {item.resumo}
+                            </p>
+                            <p className="text-[10px] text-slate-400">
+                              Por {item.respondidoPor} · {item.respondidoEm}
+                            </p>
+                          </div>
+                          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-violet-600 text-white text-[10px] font-bold shrink-0 mt-1">
+                            <span>Abrir</span>
+                            <ArrowRight className="w-3 h-3" />
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
 
           {/* Perfil de Acesso Ativo (Informativo - Simulação no Menu Lateral) */}
           <div className={`flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold ${activeRoleConfig.color}`}>

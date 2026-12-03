@@ -1262,17 +1262,49 @@ export interface PafEtapaHistoricoStatus {
   devolvidoEm?: string;
 }
 
+export type PafDevolutivaTipo =
+  | 'DILIGENCIA_RELATOR'
+  | 'DILIGENCIA_DIRETORIA'
+  | 'RETORNO_DEVOLUCAO';
+
+export interface PafDevolutivaCienciaItem {
+  id: string;
+  tipo: PafDevolutivaTipo;
+  titulo: string;
+  setorOrigem: string;
+  setorDestino: string;
+  destinoCompetencia?: PafCompetenciaSetor;
+  solicitanteCompetencia?: PafCompetenciaSetor;
+  etapaOrigem?: PafEtapaId;
+  etapaDestino?: PafEtapaId;
+  solicitacaoOriginal?: string;
+  respostaTexto: string;
+  respondidoPor: string;
+  respondidoEm: string;
+  diligenciaId?: string;
+  devolucaoId?: string;
+  pendenteCiencia: boolean;
+  cientePor?: string;
+  cienteEm?: string;
+  cienteSetor?: string;
+}
+
 export interface PafDevolucaoAlteracao {
   id: string;
   etapaAlvo: PafEtapaId;
   etapaTitulo: string;
   setorOrigem: string;
   setorDestino: string;
+  solicitadoPorCompetencia?: PafCompetenciaSetor;
+  etapaSolicitante?: PafEtapaId;
   faseAnterior: FasePAF;
   faseRestaurada: FasePAF;
   motivo: string;
   usuario: string;
   dataHora: string;
+  retornadoEm?: string;
+  retornadoPor?: string;
+  retornadoResumo?: string;
 }
 
 export interface MovimentacaoPAF {
@@ -1465,9 +1497,10 @@ export interface ProcessoAdministrativoFiscal {
   alertaRegraTexto?: string;
   setorAtribuidoRegra?: string;
 
-  // Controle de Competência, Etapas Concluídas, Bloqueios e Devoluções
+  // Controle de Competência, Etapas Concluídas, Bloqueios, Devoluções e Ciência em Devolutivas
   etapasStatus?: Partial<Record<PafEtapaId, PafEtapaHistoricoStatus>>;
   devolucoesAlteracao?: PafDevolucaoAlteracao[];
+  devolutivasCiencia?: PafDevolutivaCienciaItem[];
 
   // Estado Global e Peças Paginadas
   faseAtual: FasePAF;

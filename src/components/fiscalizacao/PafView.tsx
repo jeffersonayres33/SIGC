@@ -20,7 +20,9 @@ import {
   Building2,
   UserCheck,
   AlertCircle,
-  RotateCcw
+  RotateCcw,
+  Bell,
+  CheckCircle2
 } from 'lucide-react';
 import { AuthUser, FasePAF, PafRegraVisual, ProcessoAdministrativoFiscal, UserRole } from '../../types';
 import { storageService } from '../../services/storageService';
@@ -33,6 +35,8 @@ import {
   getActiveDiligenciaPaf,
   getDiligenciaTargetCompetencia,
   getMacroEtapaPAF,
+  getPendingDevolutivasCienciaPaf,
+  hasPendingDevolutivaCiencia,
   parseAnyDateToYmd,
   resolveResponsavelAtualPAF,
   resolveSetorAtualPAF,
@@ -62,6 +66,7 @@ interface PafViewProps {
 
 type SetorQueueFilter =
   | 'TODOS'
+  | 'DEVOLUTIVA_CIENCIA'
   | 'NOVOS_AUTOS'
   | 'DEFESA_PENDENTE'
   | 'DILIGENCIA_SETORIAL'
@@ -152,13 +157,52 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
     [selectedIntegralPaf, allPafs]
   );
 
-  // Auto-open if initialPafId provided
+  // Auto-open if initialPafId provided or via notification redirect
   useEffect(() => {
     if (initialPafId) {
       const found = allPafs.find(p => p.id === initialPafId);
-      if (found) setSelectedPaf(found);
+      if (found) {
+        setMainViewTab('processos');
+        setSelectedPaf(found);
+      }
     }
   }, [initialPafId, allPafs]);
+
+  useEffect(() => {
+    const tryConsumePendingOpen = () => {
+      try {
+        const pendingId = window.sessionStorage.getItem('sigcon_pending_open_paf');
+        if (!pendingId) return;
+        const found = allPafs.find(p => p.id === pendingId);
+        if (found) {
+          window.sessionStorage.removeItem('sigcon_pending_open_paf');
+          setMainViewTab('processos');
+          setSelectedPaf(found);
+        }
+      } catch {
+        // ignore storage access issues
+      }
+    };
+    tryConsumePendingOpen();
+
+    const handler = (ev: Event) => {
+      const customEv = ev as CustomEvent<{ pafId?: string }>;
+      const targetId = customEv?.detail?.pafId;
+      if (!targetId) return;
+      const found = storageService.getPafs().find(p => p.id === targetId);
+      if (found) {
+        try {
+          window.sessionStorage.removeItem('sigcon_pending_open_paf');
+        } catch {
+          // ignore
+        }
+        setMainViewTab('processos');
+        setSelectedPaf(found);
+      }
+    };
+    window.addEventListener('sigcon:open-paf', handler);
+    return () => window.removeEventListener('sigcon:open-paf', handler);
+  }, [allPafs]);
 
   // Config modal state
   const [cfgState, setCfgState] = useState({
@@ -244,6 +288,7 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
     let defesasPendentes = 0;
     let novosAutosFiscais = 0;
     let diligenciasSetoriais = 0;
+    let devolutivasCiencia = 0;
     let cdaAlerta120d = 0;
     const macroCounts: Record<1 | 2 | 3 | 4 | 5, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
 
@@ -252,6 +297,9 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
       const macro = getMacroEtapaPAF(p);
       macroCounts[macro.etapaNumero] += 1;
 
+      if (hasPendingDevolutivaCiencia(p)) {
+        devolutivasCiencia += 1;
+      }
       if (p.defesaPendenteAcao) {
         defesasPendentes += 1;
       }
@@ -293,6 +341,7 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
 
     return {
       total: allPafs.length,
+      devolutivasCiencia,
       defesasPendentes,
       novosAutosFiscais,
       diligenciasSetoriais,
@@ -316,6 +365,7 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
           p.faseAtual === 'EM_DILIGENCIA_SETORIAL'
             ? getDiligenciaTargetCompetencia(getActiveDiligenciaPaf(p)?.setorDestino)
             : null;
+        if (queueFilter === 'DEVOLUTIVA_CIENCIA' && !hasPendingDevolutivaCiencia(p)) return false;
         if (queueFilter === 'DEFESA_PENDENTE' && !p.defesaPendenteAcao) return false;
         if (queueFilter === 'NOVOS_AUTOS' && !(ev?.notifyBlueMenu || ev?.highlightBlueRow)) return false;
         if (queueFilter === 'DILIGENCIA_SETORIAL' && p.faseAtual !== 'EM_DILIGENCIA_SETORIAL') return false;
@@ -383,6 +433,11 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
         return true;
       })
       .sort((a, b) => {
+        const devA = hasPendingDevolutivaCiencia(a);
+        const devB = hasPendingDevolutivaCiencia(b);
+        if (devA !== devB) {
+          return devA ? -1 : 1;
+        }
         if (Boolean(a.defesaPendenteAcao) !== Boolean(b.defesaPendenteAcao)) {
           return a.defesaPendenteAcao ? -1 : 1;
         }
@@ -600,6 +655,16 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
   };
 
   const pendingAlerts = [
+    kpis.devolutivasCiencia > 0
+      ? {
+          id: 'DEVOLUTIVA_CIENCIA' as SetorQueueFilter,
+          label: 'Devolutivas aguardando ciência',
+          count: kpis.devolutivasCiencia,
+          dotClass: 'bg-violet-600 animate-pulse',
+          idleClass: 'bg-violet-50 text-violet-950 border-violet-300 hover:bg-violet-100',
+          activeClass: 'bg-violet-600 text-white border-violet-600'
+        }
+      : null,
     kpis.novosAutosFiscais > 0
       ? {
           id: 'NOVOS_AUTOS' as SetorQueueFilter,
@@ -776,6 +841,63 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
         />
       ) : (
         <>
+          {kpis.devolutivasCiencia > 0 && (
+            <div className="bg-violet-50 border-2 border-violet-300 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-violet-600 text-white flex items-center justify-center shrink-0">
+                  <Bell className="w-5 h-5 animate-bounce" />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-sm font-extrabold text-violet-950">
+                      {kpis.devolutivasCiencia} processo(s) com retorno de Diligência ou Devolução aguardando Ciência
+                    </h2>
+                    <span className="px-2 py-0.5 rounded-full bg-violet-600 text-white text-[10px] font-bold uppercase animate-pulse">
+                      Ação Obrigatória
+                    </span>
+                  </div>
+                  <p className="text-xs text-violet-800 mt-0.5">
+                    Clique em <strong>Dar Ciência</strong> no processo destacado abaixo para visualizar o histórico da resposta e liberar a continuidade do rito.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setQueueFilter(queueFilter === 'DEVOLUTIVA_CIENCIA' ? 'TODOS' : 'DEVOLUTIVA_CIENCIA')
+                  }
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                    queueFilter === 'DEVOLUTIVA_CIENCIA'
+                      ? 'bg-violet-900 text-white border-violet-900'
+                      : 'bg-white hover:bg-violet-100 text-violet-900 border-violet-300'
+                  }`}
+                >
+                  <Filter className="w-3.5 h-3.5" />
+                  <span>
+                    {queueFilter === 'DEVOLUTIVA_CIENCIA'
+                      ? 'Mostrar Todos'
+                      : `Filtrar Devolutivas (${kpis.devolutivasCiencia})`}
+                  </span>
+                </button>
+                {(() => {
+                  const firstPending = allPafs.find(p => hasPendingDevolutivaCiencia(p));
+                  if (!firstPending) return null;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPaf(firstPending)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-violet-600 hover:bg-violet-700 text-white shadow-xs cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Abrir PAF {firstPending.numeroProcessoFisc}</span>
+                    </button>
+                  );
+                })()}
+              </div>
+            </div>
+          )}
+
           {/* Linha do Tempo Intuitiva — 5 Etapas Simples */}
           <div className="bg-white rounded-2xl border border-slate-200/90 p-3.5 sm:p-4">
             <div className="flex items-center justify-between mb-2.5 px-0.5">
@@ -1062,17 +1184,27 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
                       const setorAtual = resolveSetorAtualPAF(paf);
                       const responsavelAtual = resolveResponsavelAtualPAF(paf, diretoriaDocs);
                       const macro = getMacroEtapaPAF(paf);
+                      const pendingDevs = getPendingDevolutivasCienciaPaf(paf);
+                      const isDevolutivaPendente = pendingDevs.length > 0;
                       const isPendenteAcao = Boolean(paf.defesaPendenteAcao);
                       const ev = evaluationsByPafId.get(paf.id);
                       const isNovoAutoAzul = Boolean(ev?.highlightBlueRow || ev?.notifyBlueMenu);
-                      const effectiveColor = isPendenteAcao
+                      const effectiveColor = isDevolutivaPendente
+                        ? null
+                        : isPendenteAcao
                         ? 'amarelo'
                         : ev?.rowColor || (isNovoAutoAzul ? 'azul' : null);
                       const colorStyle = effectiveColor ? PAF_ROW_COLOR_STYLES[effectiveColor] : null;
                       const alertTags = ev?.alerts || [];
 
                       // Destaque único e legível quando houver pendência imediata
-                      const destaqueAviso = isPendenteAcao
+                      const destaqueAviso = isDevolutivaPendente
+                        ? {
+                            texto: `Devolutiva p/ Dar Ciência (${pendingDevs.length})`,
+                            subtitulo: pendingDevs[0]?.titulo,
+                            cls: 'bg-violet-600 text-white border-violet-700 animate-pulse'
+                          }
+                        : isPendenteAcao
                         ? { texto: 'Defesa recebida — analisar', cls: 'bg-amber-100 text-amber-900 border-amber-200' }
                         : isNovoAutoAzul
                         ? { texto: 'Novo auto eletrônico', cls: 'bg-sky-100 text-sky-900 border-sky-200' }
@@ -1089,7 +1221,9 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
                           key={paf.id}
                           onClick={() => setSelectedPaf(paf)}
                           className={`transition-colors cursor-pointer ${
-                            isPendenteAcao
+                            isDevolutivaPendente
+                              ? 'bg-violet-50/75 hover:bg-violet-100/80'
+                              : isPendenteAcao
                               ? 'bg-amber-50/45 hover:bg-amber-50/80'
                               : isNovoAutoAzul
                               ? 'bg-sky-50/40 hover:bg-sky-50/75'
@@ -1099,17 +1233,24 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
                           {/* 1. Processo / Auto */}
                           <td className="px-4 py-3.5 whitespace-nowrap align-top">
                             <div className="flex items-center gap-2">
-                              {colorStyle && (
+                              {isDevolutivaPendente ? (
                                 <span
-                                  className={`w-2 h-2 rounded-full shrink-0 ${
-                                    isPendenteAcao
-                                      ? 'bg-amber-500'
-                                      : isNovoAutoAzul
-                                      ? 'bg-sky-500'
-                                      : 'bg-indigo-500'
-                                  }`}
-                                  title={colorStyle.label}
+                                  className="w-2.5 h-2.5 rounded-full shrink-0 bg-violet-600 animate-ping"
+                                  title="Retorno de Diligência/Devolução aguardando Ciência"
                                 />
+                              ) : (
+                                colorStyle && (
+                                  <span
+                                    className={`w-2 h-2 rounded-full shrink-0 ${
+                                      isPendenteAcao
+                                        ? 'bg-amber-500'
+                                        : isNovoAutoAzul
+                                        ? 'bg-sky-500'
+                                        : 'bg-indigo-500'
+                                    }`}
+                                    title={colorStyle.label}
+                                  />
+                                )
                               )}
                               <span className="font-mono font-bold text-slate-900 tabular-nums text-[13px]">
                                 {paf.numeroProcessoFisc}
@@ -1124,8 +1265,19 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
                               </div>
                             )}
                             {destaqueAviso && (
-                              <div className={`mt-1.5 inline-block px-2 py-0.5 rounded-md border text-[10px] font-semibold max-w-[200px] truncate ${destaqueAviso.cls}`}>
-                                {destaqueAviso.texto}
+                              <div className="mt-1.5 space-y-0.5">
+                                <div
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold max-w-[220px] truncate ${destaqueAviso.cls}`}
+                                  title={destaqueAviso.subtitulo || destaqueAviso.texto}
+                                >
+                                  {isDevolutivaPendente && <Bell className="w-2.5 h-2.5 shrink-0" />}
+                                  <span className="truncate">{destaqueAviso.texto}</span>
+                                </div>
+                                {isDevolutivaPendente && destaqueAviso.subtitulo && (
+                                  <div className="text-[10px] text-violet-800 font-semibold max-w-[220px] truncate">
+                                    {destaqueAviso.subtitulo}
+                                  </div>
+                                )}
                               </div>
                             )}
                           </td>
@@ -1242,15 +1394,17 @@ export const PafView: React.FC<PafViewProps> = ({ initialPafId, currentRole, aut
                               <button
                                 onClick={() => setSelectedPaf(paf)}
                                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                                  isPendenteAcao
+                                  isDevolutivaPendente
+                                    ? 'bg-violet-600 hover:bg-violet-700 text-white shadow-xs'
+                                    : isPendenteAcao
                                     ? 'bg-amber-500 hover:bg-amber-600 text-slate-950'
                                     : isNovoAutoAzul
                                     ? 'bg-sky-600 hover:bg-sky-700 text-white'
                                     : 'bg-indigo-600 hover:bg-indigo-700 text-white'
                                 }`}
                               >
-                                <Eye className="w-3.5 h-3.5" />
-                                {isPendenteAcao ? 'Analisar' : isNovoAutoAzul ? 'Conferir' : 'Abrir'}
+                                {isDevolutivaPendente ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                                {isDevolutivaPendente ? 'Dar Ciência' : isPendenteAcao ? 'Analisar' : isNovoAutoAzul ? 'Conferir' : 'Abrir'}
                               </button>
                               <button
                                 type="button"

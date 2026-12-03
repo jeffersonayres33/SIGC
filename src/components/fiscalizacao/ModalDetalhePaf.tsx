@@ -67,10 +67,13 @@ import {
   getEtapaLockState,
   getEtapasAnterioresDevolviveis,
   getMacroEtapaPAF,
+  getPendingDevolutivasCienciaPaf,
   getResumoEmpresaPAF,
   markEtapaConcluida,
   parseAnyDateToYmd,
   proximoDiaUtilYmd,
+  registrarCienciaDevolutivaPAF,
+  registrarDevolutivaPendenteCiencia,
   registrarMovimentacaoPAF,
   reopenEtapaStatus,
   resolvePassoAtualPAF,
@@ -78,6 +81,7 @@ import {
   resolveSetorAtualPAF,
   resolveUserPafCompetencias,
   responderDiligenciaRelatorPAF,
+  canUserGiveCienciaDevolutiva,
   canUserReturnPreviousStage,
   toYmd,
   ymdToBr
@@ -520,6 +524,52 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
   const canReturnPrev = canUserReturnPreviousStage(paf, userAccess, currentUser);
   const etapasDevolviveis = canReturnPrev ? getEtapasAnterioresDevolviveis(paf) : [];
 
+  const pendingDevolutivas = getPendingDevolutivasCienciaPaf(paf);
+  const acknowledgedDevolutivas = (paf.devolutivasCiencia || []).filter(d => !d.pendenteCiencia);
+  const requiresCienciaDevolutiva = pendingDevolutivas.length > 0;
+  const canConfirmarDevolutiva = pendingDevolutivas.some(d =>
+    canUserGiveCienciaDevolutiva(paf, d, userAccess, currentUser)
+  );
+
+  const ensureCienciaDevolutiva = (): boolean => {
+    if (!requiresCienciaDevolutiva) return true;
+    toastService.warning(
+      'Ciência Obrigatória na Devolutiva',
+      'Confirme a ciência na devolutiva destacada no topo desta tela antes de tramitar ou alterar esta etapa.'
+    );
+    return false;
+  };
+
+  const handleConfirmarCienciaDevolutiva = (devolutivaId?: string) => {
+    const targetItems = devolutivaId
+      ? pendingDevolutivas.filter(d => d.id === devolutivaId)
+      : pendingDevolutivas;
+    const allowed = targetItems.some(d =>
+      canUserGiveCienciaDevolutiva(paf, d, userAccess, currentUser)
+    );
+    if (!allowed) {
+      toastService.error(
+        'Competência Restrita',
+        'A ciência na devolutiva deve ser confirmada pelo setor ou relator destinatário do retorno (ou administrador).'
+      );
+      return;
+    }
+    const clone = clonePaf();
+    const res = registrarCienciaDevolutivaPAF(clone, {
+      devolutivaId,
+      usuario: usuarioNome,
+      setorLabel: userAccess.setorLabel
+    });
+    if (!res.ok) return;
+    storageService.savePaf(clone);
+    toastService.success(
+      res.count > 1 ? 'Ciências Registradas!' : 'Ciência Registrada!',
+      res.count > 1
+        ? `${res.count} devolutivas confirmadas. A tramitação desta etapa foi liberada.`
+        : 'Ciência na devolutiva confirmada. A tramitação desta etapa foi liberada.'
+    );
+  };
+
   const denyEtapaAction = (etapaId: PafEtapaId) => {
     const etapaMeta = PAF_ETAPAS_MAP[etapaId];
     const msg = `Ação exclusiva do setor: ${etapaMeta.setorResponsavelLabel}. Você possui acesso somente leitura nesta etapa.`;
@@ -610,6 +660,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
   };
 
   const handleRegistrarDefesaAnexoI = () => {
+    if (!ensureCienciaDevolutiva()) return;
     if (!lockDefesa.canActNow) {
       denyEtapaAction('ETAPA_DEFESA');
       return;
@@ -693,6 +744,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
   };
 
   const handleEncerrarSemDefesa = () => {
+    if (!ensureCienciaDevolutiva()) return;
     if (!lockDefesa.canActNow) {
       denyEtapaAction('ETAPA_DEFESA');
       return;
@@ -745,6 +797,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
   };
 
   const handleEncaminharRapido = (destino: 'DIRETORIA_AD_REF' | 'DIRETORIA_RELATOR' | 'PLENARIO') => {
+    if (!ensureCienciaDevolutiva()) return;
     if (!canQuickForward) {
       toastService.error('Competência Restrita', 'Você não possui permissão para encaminhamento rápido nesta fase do PAF.');
       return;
@@ -845,7 +898,25 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
           encaminhadoParaSetor: 'Diretoria Executiva (Designação de Relator — Modelo C)',
           encaminhadoParaCompetencia: 'DIRETORIA',
           faseDestino: 'AGUARDANDO_RELATOR_DIRETORIA',
-          movSeq: mov.seq
+          movSeq: mov.seq,
+          skipAutoDevolutiva: veioDeDiligenciaDir,
+          retornoResumo: respText
+        });
+      }
+      if (veioDeDiligenciaDir) {
+        registrarDevolutivaPendenteCiencia(clone, {
+          tipo: 'DILIGENCIA_DIRETORIA',
+          titulo: 'Retorno de Diligência Solicitada pela Diretoria',
+          setorOrigem: userAccess.setorLabel,
+          setorDestino: 'Diretoria Executiva (Modelo C)',
+          destinoCompetencia: 'DIRETORIA',
+          solicitanteCompetencia: 'DIRETORIA',
+          etapaOrigem: etapaAtualOrigem || 'ETAPA_INSTRUCAO',
+          etapaDestino: 'ETAPA_DIRETORIA_RELATOR',
+          solicitacaoOriginal: clone.diligenciasDeterminadas || clone.modeloC?.despachoDiretoriaTexto,
+          respostaTexto: respText,
+          respondidoPor: usuarioNome,
+          respondidoEm: nowStr
         });
       }
       reopenEtapaStatus(clone, 'ETAPA_DIRETORIA_RELATOR', {
@@ -899,6 +970,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
   };
 
   const handleConcluirInstrucaoAnexoII = () => {
+    if (!ensureCienciaDevolutiva()) return;
     if (!lockInstrucao.canActNow) {
       denyEtapaAction('ETAPA_INSTRUCAO');
       return;
@@ -1009,6 +1081,12 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
       tipoMovimento: 'AVANCO'
     });
 
+    const veioDeDiligenciaDirConcl = !isSemOuIntempestiva && clone.modeloC?.diretoriaDecisao === 'BAIXAR_DILIGENCIA';
+    const respostaFinalInstrucao =
+      respostaDiligenciaDirTexto.trim() ||
+      modBResumo.trim() ||
+      destinoLabel;
+
     markEtapaConcluida(clone, {
       etapaId: 'ETAPA_INSTRUCAO',
       usuario: usuarioNome,
@@ -1016,11 +1094,30 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
       encaminhadoParaSetor: setorDest,
       encaminhadoParaCompetencia: 'DIRETORIA',
       faseDestino: proximaFase,
-      movSeq: mov.seq
+      movSeq: mov.seq,
+      skipAutoDevolutiva: veioDeDiligenciaDirConcl,
+      retornoResumo: respostaFinalInstrucao
     });
 
+    if (veioDeDiligenciaDirConcl) {
+      registrarDevolutivaPendenteCiencia(clone, {
+        tipo: 'DILIGENCIA_DIRETORIA',
+        titulo: 'Retorno de Diligência Solicitada pela Diretoria',
+        setorOrigem: 'Departamento de Fiscalização (DEFIS)',
+        setorDestino: 'Diretoria Executiva (Modelo C)',
+        destinoCompetencia: 'DIRETORIA',
+        solicitanteCompetencia: 'DIRETORIA',
+        etapaOrigem: 'ETAPA_INSTRUCAO',
+        etapaDestino: 'ETAPA_DIRETORIA_RELATOR',
+        solicitacaoOriginal: clone.diligenciasDeterminadas || clone.modeloC?.despachoDiretoriaTexto,
+        respostaTexto: respostaFinalInstrucao,
+        respondidoPor: usuarioNome,
+        respondidoEm: clone.dataInstrucao || new Date().toLocaleString('pt-BR')
+      });
+    }
+
     reopenEtapaStatus(clone, isSemOuIntempestiva ? 'ETAPA_AD_REFERENDUM' : 'ETAPA_DIRETORIA_RELATOR', {
-      motivo: respostaDiligenciaDirTexto.trim() || modBResumo.trim() || destinoLabel,
+      motivo: respostaFinalInstrucao,
       usuario: usuarioNome,
       setorOrigem: 'Setor de Fiscalização (DEFIS)'
     });
@@ -1034,6 +1131,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
   };
 
   const handleResponderDiligenciaDiretoria = () => {
+    if (!ensureCienciaDevolutiva()) return;
     if (!lockInstrucao.canActNow) {
       denyEtapaAction('ETAPA_INSTRUCAO');
       return;
@@ -1095,7 +1193,24 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
       encaminhadoParaSetor: setorDest,
       encaminhadoParaCompetencia: 'DIRETORIA',
       faseDestino: 'AGUARDANDO_RELATOR_DIRETORIA',
-      movSeq: mov.seq
+      movSeq: mov.seq,
+      skipAutoDevolutiva: true,
+      retornoResumo: resposta
+    });
+
+    registrarDevolutivaPendenteCiencia(clone, {
+      tipo: 'DILIGENCIA_DIRETORIA',
+      titulo: 'Retorno de Diligência Solicitada pela Diretoria',
+      setorOrigem: 'Departamento de Fiscalização (DEFIS)',
+      setorDestino: 'Diretoria Executiva (Modelo C)',
+      destinoCompetencia: 'DIRETORIA',
+      solicitanteCompetencia: 'DIRETORIA',
+      etapaOrigem: 'ETAPA_INSTRUCAO',
+      etapaDestino: 'ETAPA_DIRETORIA_RELATOR',
+      solicitacaoOriginal: perguntaAnterior,
+      respostaTexto: resposta,
+      respondidoPor: usuarioNome,
+      respondidoEm: nowStr
     });
 
     reopenEtapaStatus(clone, 'ETAPA_DIRETORIA_RELATOR', {
@@ -1113,6 +1228,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
   };
 
   const handleHomologarAdReferendum = () => {
+    if (!ensureCienciaDevolutiva()) return;
     if (!lockAdRef.canActNow) {
       denyEtapaAction('ETAPA_AD_REFERENDUM');
       return;
@@ -1213,6 +1329,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
   };
 
   const handleEmitirParecerJuridico = () => {
+    if (!ensureCienciaDevolutiva()) return;
     if (!lockJuridico.canActNow) {
       denyEtapaAction('ETAPA_PARECER_JURIDICO');
       return;
@@ -1286,6 +1403,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
   };
 
   const handleDesignarRelatorDiretoria = () => {
+    if (!ensureCienciaDevolutiva()) return;
     if (!lockDirRelator.canActNow) {
       denyEtapaAction('ETAPA_DIRETORIA_RELATOR');
       return;
@@ -1426,6 +1544,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
   };
 
   const handleSalvarVotoRelatorModeloD = () => {
+    if (!ensureCienciaDevolutiva()) return;
     if (!lockVotoRelator.canActNow) {
       denyEtapaAction('ETAPA_VOTO_RELATOR');
       return;
@@ -1520,6 +1639,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
   };
 
   const handleSolicitarDiligenciaRelatorModal = () => {
+    if (!ensureCienciaDevolutiva()) return;
     if (!lockVotoRelator.canActNow) {
       denyEtapaAction('ETAPA_VOTO_RELATOR');
       return;
@@ -1571,6 +1691,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
   };
 
   const handleResponderDiligenciaSetorial = () => {
+    if (!ensureCienciaDevolutiva()) return;
     if (!lockDiligencia.canActNow) {
       denyEtapaAction('ETAPA_DILIGENCIA_SETORIAL');
       return;
@@ -1596,6 +1717,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
   };
 
   const handleRegistrarDecisaoPlenaria = () => {
+    if (!ensureCienciaDevolutiva()) return;
     if (!lockPlenaria.canActNow) {
       denyEtapaAction('ETAPA_PLENARIA');
       return;
@@ -1756,6 +1878,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
   };
 
   const handleGerarAutoMultaENotificacao = () => {
+    if (!ensureCienciaDevolutiva()) return;
     if (!lockMulta.canActNow) {
       denyEtapaAction('ETAPA_NOTIFICACAO_MULTA');
       return;
@@ -1812,6 +1935,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
   };
 
   const handleRegistrarJuntadaAR = () => {
+    if (!ensureCienciaDevolutiva()) return;
     if (!lockAr.canActNow) {
       denyEtapaAction('ETAPA_JUNTADA_AR');
       return;
@@ -1864,6 +1988,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
   };
 
   const handleProcessarPosAR = () => {
+    if (!ensureCienciaDevolutiva()) return;
     if (!lockPosAr.canActNow) {
       denyEtapaAction('ETAPA_POS_AR_CFF');
       return;
@@ -2112,6 +2237,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
   };
 
   const handleRegistrarResultadoCff = () => {
+    if (!ensureCienciaDevolutiva()) return;
     if (!lockResCff.canActNow) {
       denyEtapaAction('ETAPA_RESULTADO_CFF');
       return;
@@ -2225,6 +2351,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
   };
 
   const handleConfirmarPagamentoBoleto = () => {
+    if (!ensureCienciaDevolutiva()) return;
     if (!lockTesouraria.canActNow) {
       denyEtapaAction('ETAPA_TESOURARIA');
       return;
@@ -2261,6 +2388,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
   };
 
   const handleEnviarDividaAtiva = () => {
+    if (!ensureCienciaDevolutiva()) return;
     if (!lockTesouraria.canActNow) {
       denyEtapaAction('ETAPA_TESOURARIA');
       return;
@@ -2286,6 +2414,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
   };
 
   const handleSalvarModeloGDividaAtiva = () => {
+    if (!ensureCienciaDevolutiva()) return;
     if (!lockDividaAtiva.hasCompetency && !userAccess.isFullAdminOverride) {
       denyEtapaAction('ETAPA_DIVIDA_ATIVA');
       return;
@@ -2358,6 +2487,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
   };
 
   const handleDevolverEtapaAnterior = () => {
+    if (!ensureCienciaDevolutiva()) return;
     if (!canReturnPrev) {
       toastService.error('Competência Restrita', 'Apenas o setor que está atualmente com o PAF pode devolvê-lo para alteração.');
       return;
@@ -2677,32 +2807,71 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
       }
     }
 
+    const openDevs = (clone.devolucoesAlteracao || []).filter(
+      d => d.etapaAlvo === etapaId && !d.retornadoEm
+    );
+    const hasOpenReturn = openDevs.length > 0;
+    const targetFase =
+      hasOpenReturn && openDevs[0].faseAnterior
+        ? openDevs[0].faseAnterior
+        : keepFase;
+    const destSetor =
+      hasOpenReturn && openDevs[0].setorOrigem
+        ? openDevs[0].setorOrigem
+        : completion.encaminhadoParaSetor || 'Próximo Setor';
+    const destComp =
+      hasOpenReturn && openDevs[0].solicitadoPorCompetencia
+        ? openDevs[0].solicitadoPorCompetencia
+        : completion.encaminhadoParaCompetencia;
+
     const etapaMeta = PAF_ETAPAS_MAP[etapaId];
+    const resumoEdit =
+      String(
+        editDraft.resumo ||
+          editDraft.texto ||
+          editDraft.despachoTexto ||
+          editDraft.votoTexto ||
+          editDraft.observacoes ||
+          editDraft.motivos ||
+          ''
+      ).trim() ||
+      `Etapa "${etapaMeta.titulo}" alterada por ${usuarioNome} (${userAccess.setorLabel}).`;
+
     const mov = registrarMovimentacaoPAF(clone, {
       setorOrigem: userAccess.setorLabel,
-      setorDestino: completion.encaminhadoParaSetor || userAccess.setorLabel,
-      faseNova: keepFase,
-      situacao: `ETAPA EDITADA (${etapaMeta.modelo || etapaMeta.titulo})`,
-      descricao: `Etapa "${etapaMeta.titulo}" alterada por ${usuarioNome} (${userAccess.setorLabel}).`,
+      setorDestino: destSetor,
+      faseNova: targetFase,
+      situacao: hasOpenReturn
+        ? `RETORNO DE DEVOLUÇÃO (${etapaMeta.modelo || etapaMeta.titulo})`
+        : `ETAPA EDITADA (${etapaMeta.modelo || etapaMeta.titulo})`,
+      descricao: hasOpenReturn
+        ? `Etapa "${etapaMeta.titulo}" retificada por ${usuarioNome} (${userAccess.setorLabel}) e devolvida para ${destSetor}: ${resumoEdit}`
+        : `Etapa "${etapaMeta.titulo}" alterada por ${usuarioNome} (${userAccess.setorLabel}).`,
       usuario: usuarioNome,
       etapaId,
-      tipoMovimento: 'EDICAO'
+      tipoMovimento: hasOpenReturn ? 'AVANCO' : 'EDICAO'
     });
 
     markEtapaConcluida(clone, {
       etapaId,
       usuario: usuarioNome,
-      setorOrigem: etapaMeta.setorResponsavelLabel,
-      encaminhadoParaSetor: completion.encaminhadoParaSetor || 'Próximo Setor',
-      encaminhadoParaCompetencia: completion.encaminhadoParaCompetencia,
-      faseDestino: completion.faseDestino || keepFase,
+      setorOrigem: userAccess.setorLabel || etapaMeta.setorResponsavelLabel,
+      encaminhadoParaSetor: destSetor,
+      encaminhadoParaCompetencia: destComp,
+      faseDestino: targetFase,
       movSeq: mov.seq,
-      isEditOnly: true
+      isEditOnly: !hasOpenReturn,
+      retornoResumo: resumoEdit
     });
 
     storageService.savePaf(clone);
     setEditingEtapaId(null);
-    toastService.success('Etapa Atualizada!', `Alterações em "${etapaMeta.titulo}" salvas com sucesso.`);
+    toastService.success(
+      hasOpenReturn ? 'Alteração Concluída & Devolvida!' : 'Etapa Atualizada!',
+      hasOpenReturn
+        ? `As correções em "${etapaMeta.titulo}" foram salvas e retornaram para ciência de ${destSetor}.`
+        : `Alterações em "${etapaMeta.titulo}" salvas com sucesso.`
+    );
   };
 
   const handleDelete = () => {
@@ -2763,6 +2932,21 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
     lock: ReturnType<typeof getEtapaLockState>
   ) => {
     const etapaMeta = PAF_ETAPAS_MAP[etapaId];
+    if (requiresCienciaDevolutiva && lock.canActNow) {
+      return (
+        <div className="rounded-xl border-2 border-violet-300 bg-violet-50/90 p-3.5 text-xs text-violet-950 flex items-start gap-2.5">
+          <Lock className="w-4 h-4 text-violet-700 shrink-0 mt-0.5" />
+          <div className="space-y-0.5">
+            <div className="font-extrabold text-xs text-violet-950">
+              Tramitação aguardando ciência na devolutiva destacada acima
+            </div>
+            <p className="text-[11px] text-violet-800">
+              Este processo recebeu retorno de diligência ou de devolução ao setor anterior. Confirme a ciência no card em destaque no topo para liberar os formulários e botões desta etapa.
+            </p>
+          </div>
+        </div>
+      );
+    }
     if (lock.isReturnedForEdit && lock.canActNow) {
       return (
         <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3.5 text-xs text-amber-950 flex items-start gap-2.5">
@@ -2964,6 +3148,21 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                 <ShieldCheck className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
                 <span>Seu Acesso: {userAccess.setorLabel}</span>
               </span>
+
+              {requiresCienciaDevolutiva && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('tramitacao')}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-violet-600 hover:bg-violet-700 text-white font-bold text-[11px] shadow-xs animate-pulse cursor-pointer"
+                >
+                  <Bell className="w-3 h-3 shrink-0" />
+                  <span>
+                    {pendingDevolutivas.length === 1
+                      ? '1 Devolutiva p/ Dar Ciência'
+                      : `${pendingDevolutivas.length} Devolutivas p/ Dar Ciência`}
+                  </span>
+                </button>
+              )}
             </div>
 
             {reincidencia && (
@@ -3038,6 +3237,137 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
           <div className="sm:flex-1 sm:min-h-0 sm:overflow-y-auto p-3.5 sm:p-5 bg-slate-50/70 space-y-4 sm:space-y-5">
             {activeTab === 'tramitacao' && (
               <div className="space-y-4 sm:space-y-5">
+                {requiresCienciaDevolutiva && (
+                  <div className="rounded-2xl border-2 border-violet-500 bg-linear-to-br from-violet-50 via-fuchsia-50/80 to-white p-4 sm:p-5 shadow-md space-y-3.5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-violet-200 pb-3">
+                      <div className="flex items-start gap-2.5">
+                        <div className="w-9 h-9 rounded-xl bg-violet-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                          <Bell className="w-5 h-5 animate-bounce" />
+                        </div>
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-extrabold text-violet-950">
+                              Devolutiva / Retorno de Solicitação Aguardando Ciência
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full bg-violet-600 text-white text-[10px] font-extrabold uppercase tracking-wide">
+                              {pendingDevolutivas.length === 1
+                                ? '1 pendente'
+                                : `${pendingDevolutivas.length} pendentes`}
+                            </span>
+                          </div>
+                          <p className="text-xs text-violet-900 mt-0.5">
+                            Confira o retorno abaixo e clique em <strong>Dar Ciência na Devolutiva</strong> para registrar o recebimento e liberar os botões desta etapa.
+                          </p>
+                        </div>
+                      </div>
+
+                      {pendingDevolutivas.length > 1 && canConfirmarDevolutiva && (
+                        <button
+                          type="button"
+                          onClick={() => handleConfirmarCienciaDevolutiva()}
+                          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-violet-700 hover:bg-violet-800 text-white rounded-xl text-xs font-extrabold shadow-sm shrink-0 cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                          Dar Ciência em Todas ({pendingDevolutivas.length})
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="space-y-3">
+                      {pendingDevolutivas.map(dev => {
+                        const tipoLabel =
+                          dev.tipo === 'DILIGENCIA_RELATOR'
+                            ? 'Retorno de Diligência do Relator'
+                            : dev.tipo === 'DILIGENCIA_DIRETORIA'
+                            ? 'Retorno de Diligência da Diretoria'
+                            : 'Retorno de PAF Devolvido ao Setor Anterior';
+                        const canThisItem = canUserGiveCienciaDevolutiva(
+                          paf,
+                          dev,
+                          userAccess,
+                          currentUser
+                        );
+                        return (
+                          <div
+                            key={dev.id}
+                            className="bg-white rounded-xl border border-violet-200 p-3.5 sm:p-4 space-y-2.5 shadow-2xs"
+                          >
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="px-2 py-0.5 rounded-md bg-violet-100 text-violet-900 border border-violet-200 text-[10px] font-extrabold uppercase">
+                                  {tipoLabel}
+                                </span>
+                                <span className="text-xs font-bold text-slate-900">
+                                  {dev.titulo}
+                                </span>
+                              </div>
+                              <span className="text-[11px] font-semibold text-slate-500 tabular-nums shrink-0">
+                                {dev.respondidoPor} · {dev.respondidoEm}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
+                              <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 font-semibold text-slate-700">
+                                Origem: {dev.setorOrigem}
+                              </span>
+                              <ArrowRight className="w-3.5 h-3.5 text-violet-500" />
+                              <span className="px-2 py-0.5 rounded bg-violet-50 border border-violet-200 font-bold text-violet-900">
+                                Destino: {dev.setorDestino}
+                              </span>
+                            </div>
+
+                            {dev.solicitacaoOriginal && (
+                              <div className="rounded-lg bg-amber-50/70 border border-amber-200/80 px-3 py-2 text-xs text-amber-950">
+                                <span className="font-bold">Solicitação / Motivo Original:</span>{' '}
+                                <span className="whitespace-pre-wrap">{dev.solicitacaoOriginal}</span>
+                              </div>
+                            )}
+
+                            <div className="rounded-lg bg-violet-50/70 border border-violet-200 px-3 py-2.5 text-xs text-slate-900">
+                              <div className="text-[11px] font-extrabold uppercase text-violet-800 mb-0.5">
+                                Retorno / Resposta / Alteração Realizada:
+                              </div>
+                              <p className="whitespace-pre-wrap leading-relaxed font-medium">
+                                {dev.respostaTexto}
+                              </p>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                              {canThisItem ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleConfirmarCienciaDevolutiva(dev.id)}
+                                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white rounded-xl text-xs font-extrabold shadow-sm cursor-pointer"
+                                >
+                                  <CheckCircle2 className="w-4 h-4" />
+                                  Dar Ciência na Devolutiva
+                                </button>
+                              ) : (
+                                <span className="px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-slate-600 text-[11px] font-semibold">
+                                  Aguardando ciência de: {dev.setorDestino}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {!requiresCienciaDevolutiva && acknowledgedDevolutivas.length > 0 && (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-950">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span className="truncate">
+                        <strong>Última devolutiva ciente:</strong> {acknowledgedDevolutivas[0].titulo} — ciente por{' '}
+                        <strong>{acknowledgedDevolutivas[0].cientePor || 'Responsável'}</strong> em{' '}
+                        {acknowledgedDevolutivas[0].cienteEm || '---'}.
+                      </span>
+                    </div>
+                  </div>
+                )}
+
                 {paf.novoAutoPendenteAcao && (
                   <div className="bg-sky-50/70 border border-sky-200 rounded-xl p-4 space-y-2.5">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -3178,16 +3508,18 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                         <>
                           <button
                             type="button"
+                            disabled={requiresCienciaDevolutiva}
                             onClick={() => handleEncaminharRapido('DIRETORIA_RELATOR')}
-                            className="px-2.5 py-1.5 rounded-xl bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-800 text-[11px] font-semibold cursor-pointer transition-colors"
+                            className="px-2.5 py-1.5 rounded-xl bg-violet-50 hover:bg-violet-100 disabled:opacity-45 border border-violet-200 text-violet-800 text-[11px] font-semibold cursor-pointer transition-colors"
                             title="Enviar este PAF para a fila da Diretoria (Portal da Diretoria)"
                           >
                             Encaminhar Diretoria
                           </button>
                           <button
                             type="button"
+                            disabled={requiresCienciaDevolutiva}
                             onClick={() => handleEncaminharRapido('PLENARIO')}
-                            className="px-2.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-800 text-[11px] font-semibold cursor-pointer transition-colors"
+                            className="px-2.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 disabled:opacity-45 border border-sky-200 text-sky-800 text-[11px] font-semibold cursor-pointer transition-colors"
                             title="Colocar este PAF em pauta no Plenário (Conselheiros)"
                           >
                             Encaminhar Plenário
@@ -3335,7 +3667,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                           </p>
                         </div>
                       </div>
-                      <fieldset disabled={!lockDefesa.canActNow} className="space-y-4">
+                      <fieldset disabled={!lockDefesa.canActNow || requiresCienciaDevolutiva} className="space-y-4">
 
                     {protocolosEmpresa.length > 0 && (
                       <div className="bg-sky-50 border border-sky-200 rounded-lg p-3">
@@ -3495,7 +3827,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                     </div>
                     <button
                       type="button"
-                      disabled={!lockDefesa.canActNow}
+                      disabled={!lockDefesa.canActNow || requiresCienciaDevolutiva}
                       onClick={handleEncerrarSemDefesa}
                       className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
                     >
@@ -3534,7 +3866,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                           lockInstrucao.completionInfo.devolucaoMotivo ||
                           'Responder diligência solicitada pela Diretoria Executiva.'}
                       </div>
-                      <fieldset disabled={!lockInstrucao.canActNow} className="space-y-2.5">
+                      <fieldset disabled={!lockInstrucao.canActNow || requiresCienciaDevolutiva} className="space-y-2.5">
                         <div>
                           <label className="block text-xs font-bold text-amber-950 mb-1">
                             Resposta Técnica da Fiscalização à Diligência da Diretoria *
@@ -3613,7 +3945,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                   </div>
 
                   {/* Quesitos editáveis do Modelo B */}
-                  <fieldset disabled={!lockInstrucao.canActNow} className={`space-y-4 ${!lockInstrucao.canActNow ? 'opacity-70' : ''}`}>
+                  <fieldset disabled={!lockInstrucao.canActNow || requiresCienciaDevolutiva} className={`space-y-4 ${(!lockInstrucao.canActNow || requiresCienciaDevolutiva) ? 'opacity-70' : ''}`}>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
                     <div>
                       <label className="block text-[11px] font-bold text-slate-700 mb-1">1. Estabelecimento regular?</label>
@@ -3709,7 +4041,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                     </div>
                   </div>
 
-                  <fieldset disabled={!lockAdRef.canActNow} className={`space-y-4 ${!lockAdRef.canActNow ? 'opacity-70' : ''}`}>
+                  <fieldset disabled={!lockAdRef.canActNow || requiresCienciaDevolutiva} className={`space-y-4 ${(!lockAdRef.canActNow || requiresCienciaDevolutiva) ? 'opacity-70' : ''}`}>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1">Decisão Ad Referendum</label>
@@ -3807,7 +4139,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                     </button>
                   </div>
 
-                  <fieldset disabled={!lockJuridico.canActNow} className={`space-y-4 ${!lockJuridico.canActNow ? 'opacity-70' : ''}`}>
+                  <fieldset disabled={!lockJuridico.canActNow || requiresCienciaDevolutiva} className={`space-y-4 ${(!lockJuridico.canActNow || requiresCienciaDevolutiva) ? 'opacity-70' : ''}`}>
                     <div>
                       <label className="block text-xs font-bold text-slate-700 mb-1">Conclusão / Sugestão Jurídica</label>
                       <select
@@ -3907,7 +4239,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                     </div>
                   )}
 
-                  <fieldset disabled={!lockDirRelator.canActNow} className={`space-y-4 ${!lockDirRelator.canActNow ? 'opacity-70' : ''}`}>
+                  <fieldset disabled={!lockDirRelator.canActNow || requiresCienciaDevolutiva} className={`space-y-4 ${(!lockDirRelator.canActNow || requiresCienciaDevolutiva) ? 'opacity-70' : ''}`}>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1">Decisão da Diretoria (Modelo C) *</label>
@@ -4088,7 +4420,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                       </div>
                     )}
 
-                    <fieldset disabled={!lockVotoRelator.canActNow} className={`space-y-4 ${!lockVotoRelator.canActNow ? 'opacity-70' : ''}`}>
+                    <fieldset disabled={!lockVotoRelator.canActNow || requiresCienciaDevolutiva} className={`space-y-4 ${(!lockVotoRelator.canActNow || requiresCienciaDevolutiva) ? 'opacity-70' : ''}`}>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                           <label className="block text-xs font-bold text-slate-700 mb-1">Conclusão do Voto do Relator</label>
@@ -4257,7 +4589,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                       </button>
                     </div>
 
-                    <fieldset disabled={!lockPlenaria.canActNow} className={`space-y-4 ${!lockPlenaria.canActNow ? 'opacity-70' : ''}`}>
+                    <fieldset disabled={!lockPlenaria.canActNow || requiresCienciaDevolutiva} className={`space-y-4 ${(!lockPlenaria.canActNow || requiresCienciaDevolutiva) ? 'opacity-70' : ''}`}>
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                         <div>
                           <label className="block text-xs font-bold text-slate-700 mb-1">Resultado da Plenária</label>
@@ -4415,7 +4747,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                     <p className="whitespace-pre-wrap leading-relaxed">{activeDiligencia.questionamento}</p>
                   </div>
 
-                  <fieldset disabled={!lockDiligencia.canActNow} className={`space-y-4 ${!lockDiligencia.canActNow ? 'opacity-70' : ''}`}>
+                  <fieldset disabled={!lockDiligencia.canActNow || requiresCienciaDevolutiva} className={`space-y-4 ${(!lockDiligencia.canActNow || requiresCienciaDevolutiva) ? 'opacity-70' : ''}`}>
                     <div>
                       <label className="block text-xs font-bold text-slate-700 mb-1">Resposta / Esclarecimento Técnico do Setor *</label>
                       <textarea
@@ -4516,7 +4848,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                     </div>
                   </div>
 
-                  <fieldset disabled={!lockMulta.canActNow} className={`space-y-4 ${!lockMulta.canActNow ? 'opacity-70' : ''}`}>
+                  <fieldset disabled={!lockMulta.canActNow || requiresCienciaDevolutiva} className={`space-y-4 ${(!lockMulta.canActNow || requiresCienciaDevolutiva) ? 'opacity-70' : ''}`}>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1">Enquadramento (Reincidência 5 Anos)</label>
@@ -4650,7 +4982,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                     </div>
                   </div>
 
-                  <fieldset disabled={!lockAr.canActNow} className={`space-y-4 ${!lockAr.canActNow ? 'opacity-70' : ''}`}>
+                  <fieldset disabled={!lockAr.canActNow || requiresCienciaDevolutiva} className={`space-y-4 ${(!lockAr.canActNow || requiresCienciaDevolutiva) ? 'opacity-70' : ''}`}>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1">Código AR / Protocolo Ciência *</label>
@@ -4708,7 +5040,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                     </p>
                   </div>
 
-                  <fieldset disabled={!lockPosAr.canActNow} className={`space-y-4 ${!lockPosAr.canActNow ? 'opacity-70' : ''}`}>
+                  <fieldset disabled={!lockPosAr.canActNow || requiresCienciaDevolutiva} className={`space-y-4 ${(!lockPosAr.canActNow || requiresCienciaDevolutiva) ? 'opacity-70' : ''}`}>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <button
                         type="button"
@@ -4832,7 +5164,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                     </button>
                   </div>
 
-                  <fieldset disabled={!lockResCff.canActNow} className={`space-y-4 ${!lockResCff.canActNow ? 'opacity-70' : ''}`}>
+                  <fieldset disabled={!lockResCff.canActNow || requiresCienciaDevolutiva} className={`space-y-4 ${(!lockResCff.canActNow || requiresCienciaDevolutiva) ? 'opacity-70' : ''}`}>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1">Data da Remessa Digital ao CFF</label>
@@ -4928,7 +5260,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                   <div className="flex flex-wrap gap-3">
                     <button
                       type="button"
-                      disabled={!lockTesouraria.canActNow}
+                      disabled={!lockTesouraria.canActNow || requiresCienciaDevolutiva}
                       onClick={handleConfirmarPagamentoBoleto}
                       className="inline-flex items-center gap-2 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
                     >
@@ -4937,7 +5269,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                     </button>
                     <button
                       type="button"
-                      disabled={!lockTesouraria.canActNow}
+                      disabled={!lockTesouraria.canActNow || requiresCienciaDevolutiva}
                       onClick={handleEnviarDividaAtiva}
                       className="inline-flex items-center gap-2 px-5 py-2.5 bg-red-700 hover:bg-red-800 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
                     >
@@ -5001,7 +5333,7 @@ export const ModalDetalhePaf: React.FC<ModalDetalhePafProps> = ({
                     })()
                   )}
 
-                  <fieldset disabled={!lockDividaAtiva.hasCompetency && !userAccess.isFullAdminOverride} className={`space-y-4 ${(!lockDividaAtiva.hasCompetency && !userAccess.isFullAdminOverride) ? 'opacity-70' : ''}`}>
+                  <fieldset disabled={(!lockDividaAtiva.hasCompetency && !userAccess.isFullAdminOverride) || requiresCienciaDevolutiva} className={`space-y-4 ${((!lockDividaAtiva.hasCompetency && !userAccess.isFullAdminOverride) || requiresCienciaDevolutiva) ? 'opacity-70' : ''}`}>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1">Número da CDA *</label>

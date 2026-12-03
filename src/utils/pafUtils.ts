@@ -7,6 +7,8 @@ import {
   MandatoConselheiroDiretoria,
   MovimentacaoPAF,
   PafCompetenciaSetor,
+  PafDevolutivaCienciaItem,
+  PafDevolutivaTipo,
   PafDiligenciaRelator,
   PafDiligenciaSetorDestino,
   PafEtapaHistoricoStatus,
@@ -1695,6 +1697,185 @@ export function getEtapaLockState(
   };
 }
 
+export function getEtapaIdFromFase(fase: FasePAF): PafEtapaId | undefined {
+  switch (fase) {
+    case 'PRAZO_DEFESA':
+      return 'ETAPA_DEFESA';
+    case 'AGUARDANDO_INSTRUCAO':
+      return 'ETAPA_INSTRUCAO';
+    case 'AGUARDANDO_AD_REFERENDUM':
+      return 'ETAPA_AD_REFERENDUM';
+    case 'AGUARDANDO_PARECER_JURIDICO':
+      return 'ETAPA_PARECER_JURIDICO';
+    case 'AGUARDANDO_RELATOR_DIRETORIA':
+      return 'ETAPA_DIRETORIA_RELATOR';
+    case 'EM_DILIGENCIA_SETORIAL':
+      return 'ETAPA_DILIGENCIA_SETORIAL';
+    case 'AGUARDANDO_PLENARIA':
+      return 'ETAPA_PLENARIA';
+    case 'AGUARDANDO_NOTIFICACAO_MULTA':
+      return 'ETAPA_NOTIFICACAO_MULTA';
+    case 'AGUARDANDO_AR_NOTIFICACAO':
+      return 'ETAPA_JUNTADA_AR';
+    case 'PRAZO_RECURSO_CFF':
+      return 'ETAPA_POS_AR_CFF';
+    case 'RECURSO_CFF_PROTOCOLADO':
+      return 'ETAPA_RESULTADO_CFF';
+    case 'EM_COBRANCA_TESOURARIA':
+      return 'ETAPA_TESOURARIA';
+    case 'DIVIDA_ATIVA_JURIDICO':
+      return 'ETAPA_DIVIDA_ATIVA';
+    default:
+      return undefined;
+  }
+}
+
+export function getPendingDevolutivasCienciaPaf(
+  paf: ProcessoAdministrativoFiscal | null | undefined
+): PafDevolutivaCienciaItem[] {
+  if (!paf || !Array.isArray(paf.devolutivasCiencia)) return [];
+  return paf.devolutivasCiencia.filter(d => Boolean(d?.pendenteCiencia));
+}
+
+export function hasPendingDevolutivaCiencia(paf: ProcessoAdministrativoFiscal | null | undefined): boolean {
+  return getPendingDevolutivasCienciaPaf(paf).length > 0;
+}
+
+export function canUserGiveCienciaDevolutiva(
+  paf: ProcessoAdministrativoFiscal,
+  item: PafDevolutivaCienciaItem,
+  access: UserPafAccess,
+  authUser?: AuthUser | null
+): boolean {
+  if (access.isFullAdminOverride) return true;
+
+  if (item.destinoCompetencia === 'CONSELHEIRO') {
+    if (access.competencias.includes('CONSELHEIRO') && isUserAssignedRelator(paf, authUser, access.mandatosVigentes)) {
+      return true;
+    }
+    if (access.competencias.includes('SECRETARIA_PLENARIO') && item.tipo === 'RETORNO_DEVOLUCAO') {
+      return true;
+    }
+    return false;
+  }
+
+  if (item.destinoCompetencia && access.competencias.includes(item.destinoCompetencia)) {
+    return true;
+  }
+  if (item.solicitanteCompetencia && access.competencias.includes(item.solicitanteCompetencia)) {
+    if (item.solicitanteCompetencia === 'CONSELHEIRO') {
+      return isUserAssignedRelator(paf, authUser, access.mandatosVigentes);
+    }
+    return true;
+  }
+
+  const holderComps = getCompetenciasDaFaseAtual(paf.faseAtual, paf);
+  return holderComps.some(c => {
+    if (c === 'CONSELHEIRO') {
+      return access.competencias.includes('CONSELHEIRO') && isUserAssignedRelator(paf, authUser, access.mandatosVigentes);
+    }
+    return access.competencias.includes(c);
+  });
+}
+
+export function registrarDevolutivaPendenteCiencia(
+  paf: ProcessoAdministrativoFiscal,
+  params: {
+    tipo: PafDevolutivaTipo;
+    titulo: string;
+    setorOrigem: string;
+    setorDestino: string;
+    destinoCompetencia?: PafCompetenciaSetor;
+    solicitanteCompetencia?: PafCompetenciaSetor;
+    etapaOrigem?: PafEtapaId;
+    etapaDestino?: PafEtapaId;
+    solicitacaoOriginal?: string;
+    respostaTexto: string;
+    respondidoPor: string;
+    respondidoEm?: string;
+    diligenciaId?: string;
+    devolucaoId?: string;
+  }
+): PafDevolutivaCienciaItem {
+  const existing = Array.isArray(paf.devolutivasCiencia) ? [...paf.devolutivasCiencia] : [];
+  const dup = existing.find(
+    d =>
+      d.pendenteCiencia &&
+      ((params.diligenciaId && d.diligenciaId === params.diligenciaId) ||
+        (params.devolucaoId && d.devolucaoId === params.devolucaoId))
+  );
+  if (dup) return dup;
+
+  const item: PafDevolutivaCienciaItem = {
+    id: `devol-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    tipo: params.tipo,
+    titulo: params.titulo,
+    setorOrigem: params.setorOrigem,
+    setorDestino: params.setorDestino,
+    destinoCompetencia: params.destinoCompetencia,
+    solicitanteCompetencia: params.solicitanteCompetencia,
+    etapaOrigem: params.etapaOrigem,
+    etapaDestino: params.etapaDestino,
+    solicitacaoOriginal: params.solicitacaoOriginal,
+    respostaTexto: params.respostaTexto.trim(),
+    respondidoPor: params.respondidoPor,
+    respondidoEm: params.respondidoEm || new Date().toLocaleString('pt-BR'),
+    diligenciaId: params.diligenciaId,
+    devolucaoId: params.devolucaoId,
+    pendenteCiencia: true
+  };
+  paf.devolutivasCiencia = [item, ...existing];
+  return item;
+}
+
+export function registrarCienciaDevolutivaPAF(
+  paf: ProcessoAdministrativoFiscal,
+  params: {
+    devolutivaId?: string;
+    usuario: string;
+    setorLabel: string;
+  }
+): { ok: boolean; count: number; items: PafDevolutivaCienciaItem[] } {
+  const list = Array.isArray(paf.devolutivasCiencia) ? [...paf.devolutivasCiencia] : [];
+  const nowStr = new Date().toLocaleString('pt-BR');
+  const acknowledged: PafDevolutivaCienciaItem[] = [];
+
+  paf.devolutivasCiencia = list.map(item => {
+    if (!item.pendenteCiencia) return item;
+    if (params.devolutivaId && item.id !== params.devolutivaId) return item;
+    const updated: PafDevolutivaCienciaItem = {
+      ...item,
+      pendenteCiencia: false,
+      cientePor: params.usuario,
+      cienteEm: nowStr,
+      cienteSetor: params.setorLabel
+    };
+    acknowledged.push(updated);
+    return updated;
+  });
+
+  if (acknowledged.length === 0) {
+    return { ok: false, count: 0, items: [] };
+  }
+
+  const resumoItens = acknowledged
+    .map(a => `${a.titulo} (${a.setorOrigem} → ${a.setorDestino})`)
+    .join('; ');
+
+  registrarMovimentacaoPAF(paf, {
+    setorOrigem: params.setorLabel,
+    setorDestino: PAF_ETAPAS_MAP[getEtapaIdFromFase(paf.faseAtual) || 'ETAPA_INSTRUCAO']?.setorResponsavelLabel || params.setorLabel,
+    faseNova: paf.faseAtual,
+    situacao: 'CIÊNCIA REGISTRADA NA DEVOLUTIVA',
+    descricao: `${params.usuario} (${params.setorLabel}) confirmou ciência na(s) devolutiva(s): ${resumoItens}.`,
+    usuario: params.usuario,
+    etapaId: getEtapaIdFromFase(paf.faseAtual),
+    tipoMovimento: 'CIENCIA'
+  });
+
+  return { ok: true, count: acknowledged.length, items: acknowledged };
+}
+
 export function markEtapaConcluida(
   paf: ProcessoAdministrativoFiscal,
   params: {
@@ -1706,11 +1887,57 @@ export function markEtapaConcluida(
     faseDestino: FasePAF;
     movSeq?: number;
     isEditOnly?: boolean;
+    skipAutoDevolutiva?: boolean;
+    retornoResumo?: string;
   }
 ) {
   const current = paf.etapasStatus || {};
   const prev = current[params.etapaId];
   const nowStr = new Date().toLocaleString('pt-BR');
+
+  // Detecta se esta etapa estava com devolução aberta para setor anterior e registra o retorno/devolutiva
+  const openDevs = Array.isArray(paf.devolucoesAlteracao)
+    ? paf.devolucoesAlteracao.filter(d => d.etapaAlvo === params.etapaId && !d.retornadoEm)
+    : [];
+
+  if (openDevs.length > 0 && Array.isArray(paf.devolucoesAlteracao)) {
+    const resumoRetorno =
+      (params.retornoResumo || '').trim() ||
+      `Etapa "${PAF_ETAPAS_MAP[params.etapaId]?.titulo || params.etapaId}" atualizada e reencaminhada por ${params.usuario} (${params.setorOrigem}).`;
+
+    paf.devolucoesAlteracao = paf.devolucoesAlteracao.map(d =>
+      d.etapaAlvo === params.etapaId && !d.retornadoEm
+        ? {
+            ...d,
+            retornadoEm: nowStr,
+            retornadoPor: params.usuario,
+            retornadoResumo: resumoRetorno
+          }
+        : d
+    );
+
+    if (!params.skipAutoDevolutiva) {
+      const latestDev = openDevs[0];
+      registrarDevolutivaPendenteCiencia(paf, {
+        tipo: 'RETORNO_DEVOLUCAO',
+        titulo: `Retorno de PAF Devolvido — ${latestDev.etapaTitulo}`,
+        setorOrigem: params.setorOrigem,
+        setorDestino: latestDev.setorOrigem || params.encaminhadoParaSetor,
+        destinoCompetencia:
+          params.faseDestino === latestDev.faseAnterior
+            ? latestDev.solicitadoPorCompetencia || params.encaminhadoParaCompetencia
+            : params.encaminhadoParaCompetencia || latestDev.solicitadoPorCompetencia,
+        solicitanteCompetencia: latestDev.solicitadoPorCompetencia,
+        etapaOrigem: params.etapaId,
+        etapaDestino: latestDev.etapaSolicitante || getEtapaIdFromFase(params.faseDestino),
+        solicitacaoOriginal: latestDev.motivo,
+        respostaTexto: resumoRetorno,
+        respondidoPor: params.usuario,
+        respondidoEm: nowStr,
+        devolucaoId: latestDev.id
+      });
+    }
+  }
 
   paf.etapasStatus = {
     ...current,
@@ -1776,7 +2003,20 @@ export function normalizePafWorkflowState(paf: ProcessoAdministrativoFiscal): Pr
     DIVIDA_ATIVA_JURIDICO: 'ETAPA_DIVIDA_ATIVA'
   };
 
-  let nextEtapas = paf.etapasStatus ? { ...paf.etapasStatus } : undefined;
+  let rawEtapas = paf.etapasStatus ? { ...(paf.etapasStatus as Record<string, any>) } : undefined;
+  let embeddedDevolutivas: PafDevolutivaCienciaItem[] | undefined;
+  if (rawEtapas && '_devolutivasCiencia' in rawEtapas) {
+    if (Array.isArray(rawEtapas._devolutivasCiencia)) {
+      embeddedDevolutivas = rawEtapas._devolutivasCiencia;
+    }
+    delete rawEtapas._devolutivasCiencia;
+  }
+
+  let nextEtapas = rawEtapas as Partial<Record<PafEtapaId, PafEtapaHistoricoStatus>> | undefined;
+  const resolvedDevolutivas =
+    Array.isArray(paf.devolutivasCiencia) && paf.devolutivasCiencia.length > 0
+      ? paf.devolutivasCiencia
+      : embeddedDevolutivas;
 
   if (paf.faseAtual === 'EM_DILIGENCIA_SETORIAL' && getActiveDiligenciaPaf(paf)) {
     const prevDil = nextEtapas?.ETAPA_DILIGENCIA_SETORIAL;
@@ -1812,7 +2052,11 @@ export function normalizePafWorkflowState(paf: ProcessoAdministrativoFiscal): Pr
     }
   }
 
-  return nextEtapas ? { ...paf, etapasStatus: nextEtapas } : paf;
+  return {
+    ...paf,
+    ...(nextEtapas ? { etapasStatus: nextEtapas } : {}),
+    ...(resolvedDevolutivas ? { devolutivasCiencia: resolvedDevolutivas } : {})
+  };
 }
 
 export function getEtapasAnterioresDevolviveis(paf: ProcessoAdministrativoFiscal): PafEtapaMeta[] {
@@ -1882,6 +2126,9 @@ export function executarDevolucaoParaAlteracao(
     }
   };
 
+  const solicitanteComps = getCompetenciasDaFaseAtual(faseAnterior, paf);
+  const etapaSolicitante = getEtapaIdFromFase(faseAnterior);
+
   paf.devolucoesAlteracao = [
     {
       id: `dev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -1889,6 +2136,8 @@ export function executarDevolucaoParaAlteracao(
       etapaTitulo: metaAlvo.titulo,
       setorOrigem: params.setorAtualLabel,
       setorDestino: metaAlvo.setorResponsavelLabel,
+      solicitadoPorCompetencia: solicitanteComps[0],
+      etapaSolicitante,
       faseAnterior,
       faseRestaurada,
       motivo,
@@ -2066,7 +2315,24 @@ export function responderDiligenciaRelatorPAF(
     encaminhadoParaSetor: `Conselheiro Relator (${relatorLabel})`,
     encaminhadoParaCompetencia: 'CONSELHEIRO',
     faseDestino: 'AGUARDANDO_PLENARIA',
-    movSeq: mov.seq
+    movSeq: mov.seq,
+    skipAutoDevolutiva: true
+  });
+
+  registrarDevolutivaPendenteCiencia(paf, {
+    tipo: 'DILIGENCIA_RELATOR',
+    titulo: `Retorno de Diligência Digital (${setorLabel})`,
+    setorOrigem: setorLabel,
+    setorDestino: `Conselheiro Relator (${relatorLabel})`,
+    destinoCompetencia: 'CONSELHEIRO',
+    solicitanteCompetencia: 'CONSELHEIRO',
+    etapaOrigem: 'ETAPA_DILIGENCIA_SETORIAL',
+    etapaDestino: 'ETAPA_VOTO_RELATOR',
+    solicitacaoOriginal: updatedDilig.questionamento,
+    respostaTexto: resposta,
+    respondidoPor: params.respondidoPor,
+    respondidoEm: nowStr,
+    diligenciaId: updatedDilig.id
   });
 
   return { ok: true, diligencia: updatedDilig, mov };

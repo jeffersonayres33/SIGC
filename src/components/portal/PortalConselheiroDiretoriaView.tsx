@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowRight,
+  Bell,
   CheckCircle2,
   Edit3,
   Eye,
@@ -23,6 +25,7 @@ import {
   addDaysYmd,
   adicionarPecaPaginada,
   analisarReincidencia5Anos,
+  canUserGiveCienciaDevolutiva,
   criarDiligenciaRelatorPAF,
   executarDevolucaoParaAlteracao,
   getActiveDiligenciaPaf,
@@ -31,8 +34,11 @@ import {
   getEtapaLockState,
   getEtapasAnterioresDevolviveis,
   getMacroEtapaPAF,
+  getPendingDevolutivasCienciaPaf,
+  hasPendingDevolutivaCiencia,
   markEtapaConcluida,
   proximoDiaUtilYmd,
+  registrarCienciaDevolutivaPAF,
   registrarMovimentacaoPAF,
   reopenEtapaStatus,
   resolvePassoAtualPAF,
@@ -325,9 +331,84 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
     setDiligenciaMotivo('');
   };
 
+  useEffect(() => {
+    const tryOpenPaf = (pafId?: string | null) => {
+      if (!pafId) return;
+      const found = storageService.getPafs().find(x => x.id === pafId);
+      if (!found) return;
+      setActiveQueueTab('PENDENTES');
+      if (mode === 'DIRETORIA') {
+        openDiretoriaAction(found);
+      } else {
+        openVotoConselheiro(found, false);
+      }
+    };
+
+    const pendingId = sessionStorage.getItem('sigcon_pending_open_paf');
+    if (pendingId) {
+      sessionStorage.removeItem('sigcon_pending_open_paf');
+      tryOpenPaf(pendingId);
+    }
+
+    const handler = (e: Event) => {
+      const detail = (e as CustomEvent<{ pafId?: string }>).detail;
+      if (detail?.pafId) {
+        sessionStorage.removeItem('sigcon_pending_open_paf');
+        tryOpenPaf(detail.pafId);
+      }
+    };
+    window.addEventListener('sigcon:open-paf', handler);
+    return () => window.removeEventListener('sigcon:open-paf', handler);
+  }, [mode, conselheirosAtivos.length]);
+
+  const handleConfirmarCienciaDevolutivaPortal = (
+    targetPaf: ProcessoAdministrativoFiscal,
+    devolutivaId?: string
+  ) => {
+    const pendingList = getPendingDevolutivasCienciaPaf(targetPaf);
+    const targetItems = devolutivaId
+      ? pendingList.filter(d => d.id === devolutivaId)
+      : pendingList;
+    const allowed = targetItems.some(d =>
+      canUserGiveCienciaDevolutiva(targetPaf, d, userAccess, authUser)
+    );
+    if (!allowed) {
+      toastService.error(
+        'Competência Restrita',
+        'Apenas o responsável destinatário da devolutiva (ou administrador) pode confirmar ciência.'
+      );
+      return;
+    }
+    const clone: ProcessoAdministrativoFiscal = {
+      ...targetPaf,
+      motivosInfracao: [...(targetPaf.motivosInfracao || [])],
+      defesaAnexos: [...(targetPaf.defesaAnexos || [])],
+      pecasProcessuais: [...(targetPaf.pecasProcessuais || [])],
+      movimentacoes: [...(targetPaf.movimentacoes || [])]
+    };
+    const res = registrarCienciaDevolutivaPAF(clone, {
+      devolutivaId,
+      usuario: authUser?.nome || (mode === 'DIRETORIA' ? 'Diretoria Executiva' : 'Conselheiro Relator'),
+      setorLabel: mode === 'DIRETORIA' ? 'Portal da Diretoria' : 'Portal do Conselheiro'
+    });
+    if (!res.ok) return;
+    storageService.savePaf(clone);
+    toastService.success(
+      res.count > 1 ? 'Ciências Registradas!' : 'Ciência Registrada!',
+      'Devolutiva confirmada com sucesso. Os formulários e botões deste PAF foram liberados.'
+    );
+  };
+
   const handleSalvarVotoModeloD = (e: React.FormEvent) => {
     e.preventDefault();
     if (!pafVotoAtivo) return;
+    if (hasPendingDevolutivaCiencia(pafVotoAtivo)) {
+      toastService.warning(
+        'Ciência Obrigatória na Devolutiva',
+        'Confirme primeiro a ciência na devolutiva destacada no topo deste painel antes de protocolar o voto.'
+      );
+      return;
+    }
     if (!canEmitirVotoModD) {
       toastService.warning(
         'Recurso Bloqueado',
@@ -462,6 +543,13 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
 
   const handleSolicitarDiligenciaConselheiro = () => {
     if (!pafVotoAtivo) return;
+    if (hasPendingDevolutivaCiencia(pafVotoAtivo)) {
+      toastService.warning(
+        'Ciência Obrigatória na Devolutiva',
+        'Confirme primeiro a ciência na devolutiva pendente antes de solicitar nova diligência.'
+      );
+      return;
+    }
     if (!canSolicitarDiligencia) {
       toastService.warning(
         'Recurso Bloqueado',
@@ -559,6 +647,13 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
 
   const handleExecutarAdReferendum = () => {
     if (!pafDiretoriaAtivo) return;
+    if (hasPendingDevolutivaCiencia(pafDiretoriaAtivo)) {
+      toastService.warning(
+        'Ciência Obrigatória na Devolutiva',
+        'Confirme primeiro a ciência na devolutiva destacada antes de registrar o despacho Ad Referendum.'
+      );
+      return;
+    }
     if (!canDespacharModA) {
       toastService.warning(
         'Recurso Bloqueado',
@@ -668,6 +763,13 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
 
   const handleExecutarModeloCDiretoria = () => {
     if (!pafDiretoriaAtivo) return;
+    if (hasPendingDevolutivaCiencia(pafDiretoriaAtivo)) {
+      toastService.warning(
+        'Ciência Obrigatória na Devolutiva',
+        'Confirme primeiro a ciência na devolutiva destacada antes de emitir o despacho Modelo C.'
+      );
+      return;
+    }
     if (!canDespacharModC) {
       toastService.warning(
         'Recurso Bloqueado',
@@ -835,6 +937,13 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
 
   const handleSuspenderArt32 = () => {
     if (!pafDiretoriaAtivo) return;
+    if (hasPendingDevolutivaCiencia(pafDiretoriaAtivo)) {
+      toastService.warning(
+        'Ciência Obrigatória na Devolutiva',
+        'Confirme primeiro a ciência na devolutiva destacada antes de aplicar suspensão regimental.'
+      );
+      return;
+    }
     if (!canSuspenderArt32) {
       toastService.warning(
         'Recurso Bloqueado',
@@ -891,6 +1000,13 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
   };
 
   const handleDevolverParaAlteracao = (targetPaf: ProcessoAdministrativoFiscal) => {
+    if (hasPendingDevolutivaCiencia(targetPaf)) {
+      toastService.warning(
+        'Ciência Obrigatória na Devolutiva',
+        'Confirme primeiro a ciência na devolutiva destacada antes de devolver o processo.'
+      );
+      return;
+    }
     const canDevNow = mode === 'DIRETORIA' ? canDevolverDiretoria : canDevolverConselheiro;
     if (!canDevNow) {
       toastService.warning(
@@ -933,15 +1049,24 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
   };
 
   const queueList = useMemo(() => {
-    if (mode === 'DIRETORIA') {
-      if (activeQueueTab === 'CONCLUIDOS') return pafsDiretoriaConcluidos;
-      if (activeQueueTab === 'SUSPENSAO_ART32') return pafsElegiveisSuspensaoArt32;
-      return pafsDiretoriaPendentes;
-    }
-    if (activeQueueTab === 'EM_DILIGENCIA') return pafsConselheiroEmDiligencia;
-    if (activeQueueTab === 'CONCLUIDOS') return pafsConselheiroConcluidos;
-    if (activeQueueTab === 'TODOS_PLENARIO') return pafsEmPlenarioGeral;
-    return pafsConselheiroMeus;
+    const raw =
+      mode === 'DIRETORIA'
+        ? activeQueueTab === 'CONCLUIDOS'
+          ? pafsDiretoriaConcluidos
+          : activeQueueTab === 'SUSPENSAO_ART32'
+          ? pafsElegiveisSuspensaoArt32
+          : pafsDiretoriaPendentes
+        : activeQueueTab === 'EM_DILIGENCIA'
+        ? pafsConselheiroEmDiligencia
+        : activeQueueTab === 'CONCLUIDOS'
+        ? pafsConselheiroConcluidos
+        : activeQueueTab === 'TODOS_PLENARIO'
+        ? pafsEmPlenarioGeral
+        : pafsConselheiroMeus;
+
+    return [...raw].sort(
+      (a, b) => Number(hasPendingDevolutivaCiencia(b)) - Number(hasPendingDevolutivaCiencia(a))
+    );
   }, [
     mode,
     activeQueueTab,
@@ -953,6 +1078,136 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
     pafsConselheiroConcluidos,
     pafsEmPlenarioGeral
   ]);
+
+  const queuePendingDevolutivas = useMemo(
+    () => queueList.filter(p => hasPendingDevolutivaCiencia(p)),
+    [queueList]
+  );
+
+  const renderDevolutivaCienciaBannerPortal = (targetPaf: ProcessoAdministrativoFiscal) => {
+    const pendingItems = getPendingDevolutivasCienciaPaf(targetPaf);
+    const ackItems = (targetPaf.devolutivasCiencia || []).filter(d => !d.pendenteCiencia);
+
+    if (pendingItems.length === 0) {
+      if (ackItems.length === 0) return null;
+      return (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-[11px] text-emerald-950 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span>
+            <strong>Devolutiva ciente:</strong> {ackItems[0].titulo} — confirmada por{' '}
+            <strong>{ackItems[0].cientePor || 'Responsável'}</strong> em {ackItems[0].cienteEm || '---'}.
+          </span>
+        </div>
+      );
+    }
+
+    const canAll = pendingItems.some(d =>
+      canUserGiveCienciaDevolutiva(targetPaf, d, userAccess, authUser)
+    );
+
+    return (
+      <div className="rounded-2xl border-2 border-violet-500 bg-linear-to-br from-violet-50 via-fuchsia-50/75 to-white p-4 shadow-md space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-violet-200 pb-2.5">
+          <div className="flex items-start gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-violet-600 text-white flex items-center justify-center shrink-0">
+              <Bell className="w-4 h-4 animate-bounce" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs sm:text-sm font-extrabold text-violet-950">
+                  Devolutiva / Retorno Aguardando Ciência Obrigatória
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-violet-600 text-white text-[10px] font-extrabold uppercase">
+                  {pendingItems.length === 1 ? '1 pendente' : `${pendingItems.length} pendentes`}
+                </span>
+              </div>
+              <p className="text-[11px] text-violet-900 mt-0.5">
+                Leia o retorno abaixo e clique em <strong>Dar Ciência na Devolutiva</strong> para liberar as ações deste PAF.
+              </p>
+            </div>
+          </div>
+
+          {pendingItems.length > 1 && canAll && (
+            <button
+              type="button"
+              onClick={() => handleConfirmarCienciaDevolutivaPortal(targetPaf)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-violet-700 hover:bg-violet-800 text-white rounded-xl text-xs font-extrabold shadow-xs shrink-0 cursor-pointer"
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              Dar Ciência em Todas ({pendingItems.length})
+            </button>
+          )}
+        </div>
+
+        <div className="space-y-2.5">
+          {pendingItems.map(dev => {
+            const tipoLabel =
+              dev.tipo === 'DILIGENCIA_RELATOR'
+                ? 'Retorno de Diligência do Relator'
+                : dev.tipo === 'DILIGENCIA_DIRETORIA'
+                ? 'Retorno de Diligência da Diretoria'
+                : 'Retorno de PAF Devolvido';
+            const canThis = canUserGiveCienciaDevolutiva(targetPaf, dev, userAccess, authUser);
+            return (
+              <div key={dev.id} className="bg-white rounded-xl border border-violet-200 p-3 space-y-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="px-2 py-0.5 rounded bg-violet-100 text-violet-900 border border-violet-200 text-[10px] font-extrabold uppercase">
+                      {tipoLabel}
+                    </span>
+                    <span className="font-bold text-slate-900">{dev.titulo}</span>
+                  </div>
+                  <span className="text-[11px] font-semibold text-slate-500">
+                    {dev.respondidoPor} · {dev.respondidoEm}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
+                  <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 font-semibold">
+                    Origem: {dev.setorOrigem}
+                  </span>
+                  <ArrowRight className="w-3.5 h-3.5 text-violet-500" />
+                  <span className="px-2 py-0.5 rounded bg-violet-50 border border-violet-200 font-bold text-violet-900">
+                    Destino: {dev.setorDestino}
+                  </span>
+                </div>
+
+                {dev.solicitacaoOriginal && (
+                  <div className="rounded-lg bg-amber-50/80 border border-amber-200 px-3 py-1.5 text-[11px] text-amber-950">
+                    <strong>Solicitação original:</strong> {dev.solicitacaoOriginal}
+                  </div>
+                )}
+
+                <div className="rounded-lg bg-violet-50/75 border border-violet-200 px-3 py-2 text-xs text-slate-900">
+                  <div className="text-[10px] font-extrabold uppercase text-violet-800 mb-0.5">
+                    Resposta / Alteração Realizada:
+                  </div>
+                  <p className="whitespace-pre-wrap font-medium leading-relaxed">{dev.respostaTexto}</p>
+                </div>
+
+                <div className="flex justify-end">
+                  {canThis ? (
+                    <button
+                      type="button"
+                      onClick={() => handleConfirmarCienciaDevolutivaPortal(targetPaf, dev.id)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white rounded-xl text-xs font-extrabold shadow-xs cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      Dar Ciência na Devolutiva
+                    </button>
+                  ) : (
+                    <span className="px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-slate-600 text-[11px] font-semibold">
+                      Aguardando ciência de: {dev.setorDestino}
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
 
   // Helper para renderizar o banner de conclusão + trava da Diretoria
   const renderDiretoriaCompletionOrForm = (paf: ProcessoAdministrativoFiscal) => {
@@ -1086,11 +1341,12 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
 
         {/* Devolução para setor anterior (somente enquanto a etapa atual ainda pertence à Diretoria e habilitada globalmente) */}
         {canDevolverDiretoria && (paf.faseAtual === 'AGUARDANDO_AD_REFERENDUM' || paf.faseAtual === 'AGUARDANDO_RELATOR_DIRETORIA') && devOptions.length > 0 && (
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs space-y-2">
+          <div className={`bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs space-y-2 ${hasPendingDevolutivaCiencia(paf) ? 'opacity-60 pointer-events-none' : ''}`}>
             <div className="flex items-center justify-between gap-2">
               <span className="font-bold text-slate-700">Encontrou inconsistência na instrução ou parecer anterior?</span>
               <button
                 type="button"
+                disabled={hasPendingDevolutivaCiencia(paf)}
                 onClick={() => setShowDevolucaoBox(v => !v)}
                 className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-100 hover:bg-amber-200 text-amber-950 rounded-lg font-bold cursor-pointer"
               >
@@ -1139,7 +1395,7 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
             </span>
           </div>
         ) : (
-          <div className="space-y-3 text-xs">
+          <fieldset disabled={hasPendingDevolutivaCiencia(paf)} className={`space-y-3 text-xs ${hasPendingDevolutivaCiencia(paf) ? 'opacity-60' : ''}`}>
             <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-900">
               <strong>Modelo A — Homologação Ad Referendum (Art. 7º, §1º Res. CFF 566/2012):</strong> Autos sem defesa ou com defesa intempestiva encaminhados pela Fiscalização.
             </div>
@@ -1199,7 +1455,7 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
                 <span>Imprimir Modelo A (PDF)</span>
               </button>
             </div>
-          </div>
+          </fieldset>
         ))}
 
         {etapaId === 'ETAPA_DIRETORIA_RELATOR' && (!canDespacharModC ? (
@@ -1210,7 +1466,7 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
             </span>
           </div>
         ) : (
-          <div className="space-y-3 text-xs">
+          <fieldset disabled={hasPendingDevolutivaCiencia(paf)} className={`space-y-3 text-xs ${hasPendingDevolutivaCiencia(paf) ? 'opacity-60' : ''}`}>
             <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-lg text-indigo-900">
               <strong>Modelo C — Despacho da Diretoria & Designação de Conselheiro Relator:</strong> Selecione um Conselheiro cadastrado e vigente para relatar a defesa tempestiva.
             </div>
@@ -1287,7 +1543,7 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
                 <span>Imprimir Modelo C (PDF)</span>
               </button>
             </div>
-          </div>
+          </fieldset>
         ))}
       </div>
     );
@@ -1321,12 +1577,55 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
         </div>
 
         <div className="flex items-center gap-3 shrink-0">
+          {queuePendingDevolutivas.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                const first = queuePendingDevolutivas[0];
+                if (mode === 'DIRETORIA') openDiretoriaAction(first);
+                else openVotoConselheiro(first, false);
+              }}
+              className="px-3.5 py-2 bg-violet-600 hover:bg-violet-700 text-white rounded-xl text-xs font-extrabold shadow-sm flex items-center gap-2 cursor-pointer"
+            >
+              <Bell className="w-4 h-4 animate-bounce shrink-0" />
+              <span>
+                {queuePendingDevolutivas.length === 1
+                  ? '1 Devolutiva p/ Dar Ciência'
+                  : `${queuePendingDevolutivas.length} Devolutivas p/ Dar Ciência`}
+              </span>
+            </button>
+          )}
           <div className="px-4 py-2 bg-slate-50/80 border border-slate-200/90 rounded-xl text-right">
             <div className="text-[11px] font-medium text-slate-500">Processos na Fila</div>
             <div className="text-lg font-bold text-slate-900 tabular-nums">{queueList.length}</div>
           </div>
         </div>
       </div>
+
+      {queuePendingDevolutivas.length > 0 && (
+        <div className="rounded-2xl border-2 border-violet-300 bg-violet-50/90 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-xs text-violet-950">
+            <Bell className="w-4 h-4 text-violet-700 shrink-0" />
+            <span>
+              <strong>Atenção — Retorno / Devolutiva Aguardando Ciência:</strong>{' '}
+              {queuePendingDevolutivas.length === 1
+                ? `O PAF ${queuePendingDevolutivas[0].numeroProcessoFisc} recebeu retorno de solicitação e requer sua ciência ao abrir.`
+                : `${queuePendingDevolutivas.length} processos receberam retorno de diligência ou devolução e requerem sua ciência.`}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const first = queuePendingDevolutivas[0];
+              if (mode === 'DIRETORIA') openDiretoriaAction(first);
+              else openVotoConselheiro(first, false);
+            }}
+            className="px-3.5 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold shrink-0 cursor-pointer"
+          >
+            Abrir & Dar Ciência ({queuePendingDevolutivas[0].numeroProcessoFisc})
+          </button>
+        </div>
+      )}
 
       {/* Abas */}
       <div className="bg-white border border-slate-200/90 rounded-2xl overflow-hidden shadow-xs">
@@ -1439,12 +1738,27 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
                     mode === 'DIRETORIA' ? diretoriaEtapaId : 'ETAPA_VOTO_RELATOR';
 
                   const lock = getEtapaLockState(p, myEtapaId, userAccess, authUser);
+                  const pendingDevsRow = getPendingDevolutivasCienciaPaf(p);
+                  const hasDevolutivaPendente = pendingDevsRow.length > 0;
 
                   return (
-                    <tr key={p.id} className="hover:bg-slate-50/70 transition-colors">
+                    <tr
+                      key={p.id}
+                      className={`transition-colors ${
+                        hasDevolutivaPendente
+                          ? 'bg-violet-50/75 hover:bg-violet-100/80'
+                          : 'hover:bg-slate-50/70'
+                      }`}
+                    >
                       <td className="px-4 py-3 whitespace-nowrap">
                         <div className="font-mono font-bold text-slate-900 tabular-nums">{p.numeroProcessoFisc}</div>
                         <div className="text-[11px] text-slate-500 font-mono tabular-nums">AI {p.numeroAutoInfracao}</div>
+                        {hasDevolutivaPendente && (
+                          <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-violet-600 text-white text-[10px] font-extrabold animate-pulse">
+                            <Bell className="w-3 h-3 shrink-0" />
+                            <span>Devolutiva p/ Dar Ciência</span>
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3">
                         <div className="font-semibold text-slate-900">{p.empresaRazaoSocial}</div>
@@ -1559,10 +1873,14 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
                               <button
                                 type="button"
                                 onClick={() => openDiretoriaAction(p)}
-                                className="inline-flex items-center gap-1 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg cursor-pointer"
+                                className={`inline-flex items-center gap-1 px-3 py-1.5 text-white font-bold rounded-lg cursor-pointer ${
+                                  hasDevolutivaPendente
+                                    ? 'bg-violet-600 hover:bg-violet-700'
+                                    : 'bg-indigo-600 hover:bg-indigo-700'
+                                }`}
                               >
-                                <Scale className="w-3.5 h-3.5" />
-                                <span>Despachar</span>
+                                {hasDevolutivaPendente ? <Bell className="w-3.5 h-3.5" /> : <Scale className="w-3.5 h-3.5" />}
+                                <span>{hasDevolutivaPendente ? 'Dar Ciência & Despachar' : 'Despachar'}</span>
                               </button>
                             )
                           ) : (
@@ -1570,20 +1888,26 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
                               type="button"
                               onClick={() => openVotoConselheiro(p, lock.canEdit)}
                               className={`inline-flex items-center gap-1 px-3 py-1.5 font-bold rounded-lg cursor-pointer ${
-                                lock.concluida && !lock.isReturnedForEdit
+                                hasDevolutivaPendente
+                                  ? 'bg-violet-600 hover:bg-violet-700 text-white'
+                                  : lock.concluida && !lock.isReturnedForEdit
                                   ? lock.canEdit
                                     ? 'bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 text-indigo-800'
                                     : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
                                   : 'bg-indigo-600 hover:bg-indigo-700 text-white'
                               }`}
                             >
-                              {lock.concluida && !lock.canEdit && !lock.isReturnedForEdit ? (
+                              {hasDevolutivaPendente ? (
+                                <Bell className="w-3.5 h-3.5" />
+                              ) : lock.concluida && !lock.canEdit && !lock.isReturnedForEdit ? (
                                 <Lock className="w-3.5 h-3.5 text-slate-500" />
                               ) : (
                                 <Gavel className="w-3.5 h-3.5" />
                               )}
                               <span>
-                                {lock.concluida && !lock.isReturnedForEdit
+                                {hasDevolutivaPendente
+                                  ? 'Dar Ciência & Relatar'
+                                  : lock.concluida && !lock.isReturnedForEdit
                                   ? lock.canEdit
                                     ? 'Editar Voto (Mod. D)'
                                     : 'Ver Voto (Bloqueado)'
@@ -1660,6 +1984,8 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
               </button>
             </div>
           </div>
+
+          {renderDevolutivaCienciaBannerPortal(pafDiretoriaAtivo)}
 
           {renderDiretoriaCompletionOrForm(pafDiretoriaAtivo)}
 
@@ -1792,6 +2118,8 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
               </div>
             </div>
 
+            {renderDevolutivaCienciaBannerPortal(pafVotoAtivo)}
+
             {showCompletedReadOnly ? (
               <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-300 space-y-2 text-xs">
                 <div className="flex items-center gap-2 font-extrabold text-emerald-950">
@@ -1918,7 +2246,7 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
                 })()}
 
                 {showDiligenciaBox && canSolicitarDiligencia && (
-                  <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl space-y-3 text-xs">
+                  <fieldset disabled={hasPendingDevolutivaCiencia(pafVotoAtivo)} className={`p-4 bg-amber-50 border border-amber-200 rounded-xl space-y-3 text-xs ${hasPendingDevolutivaCiencia(pafVotoAtivo) ? 'opacity-60' : ''}`}>
                     <div className="font-extrabold text-amber-900 uppercase">
                       Solicitação de Diligência Digital
                     </div>
@@ -1966,7 +2294,7 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
                       <Send className="w-3.5 h-3.5" />
                       <span>Enviar ao Setor em Diligência</span>
                     </button>
-                  </div>
+                  </fieldset>
                 )}
 
                 {!canEmitirVotoModD ? (
@@ -1977,7 +2305,7 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
                     </span>
                   </div>
                 ) : (
-                <form onSubmit={handleSalvarVotoModeloD} className="space-y-4 text-xs">
+                <form onSubmit={handleSalvarVotoModeloD} className={`space-y-4 text-xs ${hasPendingDevolutivaCiencia(pafVotoAtivo) ? 'opacity-60 pointer-events-none' : ''}`}>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block font-bold text-slate-700 mb-1">Tipo de Folha de Voto</label>
@@ -2095,7 +2423,7 @@ export const PortalConselheiroDiretoriaView: React.FC<PortalConselheiroDiretoria
                   <div className="flex justify-end gap-2">
                     <button
                       type="submit"
-                      disabled={!declaracaoNaoImpedimento}
+                      disabled={!declaracaoNaoImpedimento || hasPendingDevolutivaCiencia(pafVotoAtivo)}
                       className="inline-flex items-center gap-1.5 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-bold rounded-lg cursor-pointer transition-colors"
                     >
                       <Gavel className="w-4 h-4" />

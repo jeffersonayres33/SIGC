@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Navbar } from './components/Navbar';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { Navbar, PafDevolutivaNotificationItem } from './components/Navbar';
 import { Sidebar, MainSection } from './components/Sidebar';
 import { DashboardView } from './components/dashboard/DashboardView';
 import { ProfissionaisView } from './components/cadastros/ProfissionaisView';
@@ -36,6 +36,11 @@ import { UserRole, Empresa, LancamentoFinanceiro, ProcessoCobranca, AuthUser } f
 import { storageService } from './services/storageService';
 import { toastService } from './services/toastService';
 import { hasModulePermission, getDefaultAllowedSection, getModuleName } from './utils/permissionUtils';
+import {
+  canUserGiveCienciaDevolutiva,
+  getPendingDevolutivasCienciaPaf,
+  resolveUserPafCompetencias
+} from './utils/pafUtils';
 import { AccessDeniedView } from './components/common/AccessDeniedView';
 
 export default function App() {
@@ -58,6 +63,8 @@ export default function App() {
   const [isUserProfileOpen, setIsUserProfileOpen] = useState(false);
   const [syncErrors, setSyncErrors] = useState(storageService.getSyncErrors());
   const [isSyncErrorModalOpen, setIsSyncErrorModalOpen] = useState(false);
+  const [storageTick, setStorageTick] = useState(0);
+  const notifiedDevolutivasLoginRef = useRef<string | null>(null);
 
   // Modals state
   const [crtEmpresa, setCrtEmpresa] = useState<Empresa | null>(null);
@@ -94,6 +101,7 @@ export default function App() {
       setNetworkStatus(storageService.getNetworkStatus());
       setCouncilConfig(storageService.getCouncilConfig());
       setAuthUser(storageService.getCurrentAuthUser());
+      setStorageTick(t => t + 1);
       
       const newErrors = storageService.getSyncErrors();
       setSyncErrors(newErrors);
@@ -108,6 +116,127 @@ export default function App() {
       unsubscribe();
     };
   }, []);
+
+  const pafDevolutivaNotifications = useMemo<PafDevolutivaNotificationItem[]>(() => {
+    if (!authUser) return [];
+    const allPafs = storageService.getPafs();
+    const funcionarios = storageService.getFuncionarios();
+    const mandatosUsuario = storageService
+      .getMandatosByProfissional(authUser.id, authUser.documentoLimpo || authUser.documento, authUser.numeroInscricao)
+      .filter(m => storageService.isMandatoVigente(m));
+
+    const accessInterno = resolveUserPafCompetencias({
+      authUser,
+      currentRole: currentUserRole,
+      viewerContext: 'INTERNO',
+      funcionarios,
+      mandatosUsuario
+    });
+    const accessConselheiro = resolveUserPafCompetencias({
+      authUser,
+      currentRole: currentUserRole,
+      viewerContext: 'PORTAL_CONSELHEIRO',
+      funcionarios,
+      mandatosUsuario
+    });
+    const accessDiretoria = resolveUserPafCompetencias({
+      authUser,
+      currentRole: currentUserRole,
+      viewerContext: 'PORTAL_DIRETORIA',
+      funcionarios,
+      mandatosUsuario
+    });
+
+    const canPafInterno = hasModulePermission(authUser, 'paf', currentUserRole);
+    const canConselheiro = hasModulePermission(authUser, 'portal_profissional_conselheiro', currentUserRole);
+    const canDiretoria = hasModulePermission(authUser, 'portal_profissional_diretoria', currentUserRole);
+    const isPortalUser = authUser.tipo === 'PROFISSIONAL' || currentUserRole === 'PORTAL_PROFISSIONAL';
+
+    const items: PafDevolutivaNotificationItem[] = [];
+    allPafs.forEach(paf => {
+      const pending = getPendingDevolutivasCienciaPaf(paf);
+      pending.forEach(dev => {
+        let targetSection: 'paf' | 'conselheiro' | 'diretoria' | null = null;
+
+        const isConselheiroScope =
+          dev.destinoCompetencia === 'CONSELHEIRO' ||
+          dev.solicitanteCompetencia === 'CONSELHEIRO' ||
+          paf.faseAtual === 'AGUARDANDO_PLENARIA';
+        const isDiretoriaScope =
+          dev.destinoCompetencia === 'DIRETORIA' ||
+          dev.solicitanteCompetencia === 'DIRETORIA' ||
+          paf.faseAtual === 'AGUARDANDO_AD_REFERENDUM' ||
+          paf.faseAtual === 'AGUARDANDO_RELATOR_DIRETORIA';
+
+        if (isPortalUser) {
+          if (canConselheiro && isConselheiroScope && canUserGiveCienciaDevolutiva(paf, dev, accessConselheiro, authUser)) {
+            targetSection = 'conselheiro';
+          } else if (canDiretoria && isDiretoriaScope && canUserGiveCienciaDevolutiva(paf, dev, accessDiretoria, authUser)) {
+            targetSection = 'diretoria';
+          }
+        } else {
+          if (canPafInterno && canUserGiveCienciaDevolutiva(paf, dev, accessInterno, authUser)) {
+            targetSection = 'paf';
+          } else if (canConselheiro && isConselheiroScope && canUserGiveCienciaDevolutiva(paf, dev, accessConselheiro, authUser)) {
+            targetSection = 'conselheiro';
+          } else if (canDiretoria && isDiretoriaScope && canUserGiveCienciaDevolutiva(paf, dev, accessDiretoria, authUser)) {
+            targetSection = 'diretoria';
+          }
+        }
+
+        if (targetSection) {
+          items.push({
+            id: dev.id,
+            pafId: paf.id,
+            numeroProcessoFisc: paf.numeroProcessoFisc,
+            empresaRazaoSocial: paf.empresaRazaoSocial,
+            titulo: dev.titulo,
+            resumo: dev.respostaTexto,
+            respondidoPor: dev.respondidoPor,
+            respondidoEm: dev.respondidoEm,
+            targetSection
+          });
+        }
+      });
+    });
+
+    return items;
+  }, [authUser, currentUserRole, storageTick]);
+
+  useEffect(() => {
+    if (!authUser) {
+      notifiedDevolutivasLoginRef.current = null;
+      return;
+    }
+    const sessionKey = `${authUser.id}:${currentUserRole}`;
+    if (pafDevolutivaNotifications.length > 0 && notifiedDevolutivasLoginRef.current !== sessionKey) {
+      notifiedDevolutivasLoginRef.current = sessionKey;
+      const primeiro = pafDevolutivaNotifications[0];
+      toastService.warning(
+        `${pafDevolutivaNotifications.length} Devolutiva(s) Aguardando Ciência no PAF`,
+        `PAF ${primeiro.numeroProcessoFisc} (${primeiro.titulo}). Clique no sino no topo para abrir e dar ciência.`
+      );
+    }
+  }, [authUser, currentUserRole, pafDevolutivaNotifications]);
+
+  const handleOpenDevolutivaNotification = (item: PafDevolutivaNotificationItem) => {
+    try {
+      window.sessionStorage.setItem('sigcon_pending_open_paf', item.pafId);
+    } catch {
+      // ignore storage errors
+    }
+    if (item.targetSection === 'conselheiro') {
+      setActiveSection('portal_profissional_conselheiro');
+    } else if (item.targetSection === 'diretoria') {
+      setActiveSection('portal_profissional_diretoria');
+    } else {
+      setActiveSection('fiscalizacao');
+      setFiscalizacaoSubTab('paf');
+    }
+    window.setTimeout(() => {
+      window.dispatchEvent(new CustomEvent('sigcon:open-paf', { detail: { pafId: item.pafId } }));
+    }, 60);
+  };
 
   const handleSyncOffline = () => {
     const syncedCount = storageService.syncOfflineQueue();
@@ -173,10 +302,10 @@ export default function App() {
     <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col font-sans selection:bg-blue-600 selection:text-white">
       {/* Top Navigation with smooth slide-up / slide-down animation */}
       <div 
-        className={`transition-all duration-500 ease-in-out transform origin-top overflow-hidden z-30 shrink-0 ${
+        className={`transition-all duration-500 ease-in-out transform origin-top z-30 shrink-0 ${
           isTopBarHidden && isFiscalizacaoEletronica
-            ? '-translate-y-full max-h-0 opacity-0 pointer-events-none' 
-            : 'translate-y-0 max-h-48 opacity-100'
+            ? '-translate-y-full max-h-0 opacity-0 overflow-hidden pointer-events-none' 
+            : 'translate-y-0 max-h-48 opacity-100 overflow-visible'
         }`}
       >
         <Navbar
@@ -200,6 +329,8 @@ export default function App() {
           onOpenSupabaseModal={() => setIsSupabaseModalOpen(true)}
           onOpenUserProfile={() => setIsUserProfileOpen(true)}
           authUser={authUser}
+          pafDevolutivaNotifications={pafDevolutivaNotifications}
+          onOpenDevolutivaNotification={handleOpenDevolutivaNotification}
           onLogout={() => {
             storageService.logout();
             setAuthUser(null);
